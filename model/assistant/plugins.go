@@ -323,8 +323,9 @@ type PluginTask struct {
 	// 预占）靠它归还，不能只指望 Run 走到结尾。
 	Finish func()
 
-	// resumeID / resumeEventID 只给重启后接着跑的后台任务用：沿用原来的任务号和
-	// 触发消息，事件页上还是原来那一行接着走，不另起一行。
+	// resumeID / resumeEventID 只给后台任务用：重启后接着跑时两个都填，沿用原来的
+	// 任务号和触发消息，事件页上还是原来那一行接着走；事件页上重试只填 resumeEventID，
+	// 新任务号挂在同一条消息下。
 	resumeID      string
 	resumeEventID string
 }

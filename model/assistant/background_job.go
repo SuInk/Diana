@@ -44,16 +44,7 @@ func (r *Runtime) startBackgroundJob(ctx context.Context, event MessageEvent, ti
 	defer r.backgroundStartMu.Unlock()
 	session := sessionKey(event)
 	now := time.Now()
-	r.subagentMu.Lock()
-	r.pruneBackgroundAgentsLocked(now)
-	running := 0
-	for _, state := range r.backgroundAgents {
-		if state.Session == session && state.effectiveKind() == backgroundKindJob && !backgroundAgentFinished(state.Phase) {
-			running++
-		}
-	}
-	r.subagentMu.Unlock()
-	if running >= backgroundJobPerSession {
+	if running := r.runningBackgroundJobs(session, now); running >= backgroundJobPerSession {
 		return "", fmt.Errorf("这个会话已有 %d 个后台脚本 job 在跑，等它们结束或先取消一个", running)
 	}
 	state := &backgroundAgentState{
@@ -83,9 +74,10 @@ func (r *Runtime) launchBackgroundJob(ctx context.Context, state *backgroundAgen
 		handoff = r.runBackgroundHandoff
 	}
 	task := PluginTask{
-		Kind:        backgroundJobKind,
-		Name:        "后台脚本：" + truncateRunes(state.Title, 24),
-		Request:     state.Title,
+		Kind: backgroundJobKind,
+		Name: "后台脚本：" + truncateRunes(state.Title, 24),
+		// 存代码不存标题：事件页重试要拿它整段重跑。
+		Request:     state.Goal,
 		Key:         "bg-job-" + uuid.NewString(),
 		Timeout:     backgroundJobTimeout,
 		Unthrottled: true,
@@ -180,8 +172,8 @@ func (r *Runtime) runBackgroundJobScript(ctx context.Context, state backgroundAg
 		Timeout: backgroundJobTimeout,
 		TraceID: "bg-job-" + state.ID,
 		// 脚本里每次工具调用都进操作日志和这条消息的调试记录，和后台 agent 一个口径，
-		// 事件页才看得到脚本跑到哪一步、哪次调用出了错。
-		Observer: r.agentRunObserver(event),
+		// 事件页才看得到脚本跑到哪一步、哪次调用出了错；每次调用的摘要也记成进展。
+		Observer: r.backgroundJobObserver(event, state.ID),
 	})
 	if err != nil {
 		return "", err
@@ -207,4 +199,42 @@ func (r *Runtime) recordBackgroundJobTrace(ctx context.Context, message string, 
 		metadata["tool_output"] = output
 	}
 	r.recordDebugTrace(state, message, metadata)
+}
+
+// backgroundJobProgressNotes 是后台脚本留在事件页上的进展条数：轮询脚本一跑几百次，
+// 只留最近的。
+const (
+	backgroundJobProgressNotes = 30
+	backgroundJobProgressRunes = 160
+)
+
+// backgroundJobObserver 在主回复的观察器之外，把脚本里每次工具调用记成一条进展。
+func (r *Runtime) backgroundJobObserver(event MessageEvent, id string) agent.RunObserver {
+	base := r.agentRunObserver(event)
+	calls := 0
+	return func(ctx context.Context, runEvent agent.RunEvent) {
+		base(ctx, runEvent)
+		if runEvent.Phase != agent.RunPhaseToolCompleted {
+			return
+		}
+		calls++
+		result := strings.TrimSpace(runEvent.ToolOutput)
+		if runEvent.Error != "" {
+			result = "出错：" + runEvent.Error
+		}
+		_, result = r.maskSecretsForTrace(ctx, nil, strings.Join(strings.Fields(result), " "))
+		note := fmt.Sprintf("第 %d 次调用 %s：%s", calls, runEvent.Tool, truncateRunes(result, backgroundJobProgressRunes))
+		r.subagentMu.Lock()
+		state, ok := r.backgroundAgents[id]
+		r.subagentMu.Unlock()
+		if !ok {
+			return
+		}
+		r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
+			s.Notes = append(s.Notes, note)
+			if len(s.Notes) > backgroundJobProgressNotes {
+				s.Notes = append([]string(nil), s.Notes[len(s.Notes)-backgroundJobProgressNotes:]...)
+			}
+		})
+	}
 }

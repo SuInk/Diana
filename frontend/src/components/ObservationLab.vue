@@ -25,7 +25,7 @@
       </div>
       <p v-if="!loading && !error && !rows.length" class="muted">{{ reason || '这条消息没有调用记录。' }}</p>
       <ol v-if="rows.length" aria-label="调用时间线">
-        <li v-for="row in rows" :key="row.step.id" :class="{failed: row.failed}">
+        <li v-for="row in rows" :key="row.step.id" :class="{failed: row.failed}" :data-step="row.step.id">
           <button class="step" type="button" :aria-expanded="expanded === row.step.id"
             @click="toggle(row.step.id)">
             <ChevronDown :size="15" aria-hidden="true" />
@@ -88,6 +88,9 @@
     <template v-if="!taskId" #footer>
       <button class="btn small" :disabled="loading" @click="showSimulation">{{ state.trace.messages.length ? '继续模拟' : event.reply ? '用这条回复模拟' : '模拟对话' }}</button>
     </template>
+    <template v-else-if="lastTaskModel" #footer>
+      <button class="btn small" :disabled="loading" @click="replayLastRound">重放最后一轮</button>
+    </template>
   </Modal>
   <Modal v-if="!event || simulating" title="模拟" wide initial-focus=".modal-header button"
     @close="event ? simulating = false : emit('close')">
@@ -96,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref } from "vue";
 import { ChevronDown } from "@lucide/vue";
 import { formatClock, formatTime } from "../lib/format";
 import EventMemoryList from "./EventMemoryList.vue";
@@ -124,6 +127,8 @@ const summary = computed(() => selected.value && traceSummary(selected.value.ste
 const searchAPIs = computed(() => selected.value && traceSearchAPIs(selected.value.step));
 const stages = computed(() => replyStages(selected.value?.meta.stages));
 const replyStep = computed(() => [...rows.value].reverse().find(row => row.replayable && row.meta.purpose === "reply" && !row.meta.subtask_id));
+// 后台任务没有「这条回复」可模拟，模拟就是拿它最后一次模型请求重放。
+const lastTaskModel = computed(() => props.taskId ? [...rows.value].reverse().find(row => row.kind === "模型") : undefined);
 const stepErrors = reactive<Record<string, string>>({});
 const stepLoading = new Set<string>();
 
@@ -148,6 +153,13 @@ function toggle(stepID: string) {
   expanded.value = expanded.value === stepID ? "" : stepID;
   const row = rows.value.find(item => item.step.id === stepID);
   if (expanded.value && row && omitted(row.step)) void loadRequest(stepID);
+}
+async function replayLastRound() {
+  const row = lastTaskModel.value;
+  if (!row) return;
+  if (expanded.value !== row.step.id) toggle(row.step.id);
+  await nextTick();
+  document.querySelector(`[data-step="${CSS.escape(row.step.id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 function stepName(row: ReturnType<typeof observationSteps>[number]) {
   const prefix = !props.taskId && row.meta.subtask_id ? "子任务 · " : "";

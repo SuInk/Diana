@@ -355,9 +355,18 @@
                     <span class="badge" :class="subtaskClass(task)">{{ subtaskPhaseLabel(task) }}</span>
                     <span v-if="subtaskProgress(task)" class="muted">{{ subtaskProgress(task) }}</span>
                     <span v-if="subtaskDuration(task)" class="muted">{{ subtaskDuration(task) }}</span>
+                    <span v-if="subtaskUsageText(task)" class="muted">{{ subtaskUsageText(task) }}</span>
                     <span class="muted mono">{{ task.task_id }}</span>
                     <p v-if="task.error" class="event-error">{{ task.error }}</p>
                     <p v-else-if="task.detail" class="muted">{{ task.detail }}</p>
+                    <details v-if="task.progress?.length" class="subtask-progress">
+                      <summary>
+                        进展（{{ task.progress.length }}）<span class="subtask-progress-peek muted">{{ task.progress[task.progress.length - 1] }}</span>
+                      </summary>
+                      <ol>
+                        <li v-for="(note, index) in task.progress" :key="index">{{ note }}</li>
+                      </ol>
+                    </details>
                     <template v-if="subtaskHasTrace(task)">
                       <div class="event-actions subtask-actions">
                         <button class="btn event-action" type="button" @click="observe(event, task)">
@@ -366,6 +375,13 @@
                         <button class="btn event-action event-debug-toggle" type="button"
                           :aria-expanded="debugOpen(event.id, task.task_id)" @click="toggleDebug(event, task.task_id)">
                           调试信息<ChevronDown :size="14" aria-hidden="true" />
+                        </button>
+                        <button v-if="isBackgroundSubtask(task) && task.finished_at" class="btn event-action" type="button"
+                          :disabled="retrying[subtaskRetryKey(event, task)]" title="按原来的目标或代码在这条消息下再跑一遍"
+                          @click="retryBackgroundTask(event, task)">
+                          <LoaderCircle v-if="retrying[subtaskRetryKey(event, task)]" :size="14" class="spin" aria-hidden="true" />
+                          <RotateCcw v-else :size="14" aria-hidden="true" />
+                          重试
                         </button>
                       </div>
                       <EventDebugTrace v-if="debugOpen(event.id, task.task_id)" class="subtask-debug-panel"
@@ -631,6 +647,7 @@ import {
   getAssistantEvents,
   requestBotBackfill,
   retryAssistantEvent,
+  retryAssistantBackgroundTask,
   retryFailedAssistantEvents,
   type AppLogEntry,
   type AssistantEventTraceResponse,
@@ -1520,6 +1537,24 @@ async function retryEvent(event: AssistantEventDetail): Promise<void> {
   }
 }
 
+function subtaskRetryKey(event: AssistantEventDetail, task: AssistantEventSubtask): string {
+  return `${event.id}\u0000${task.task_id}`;
+}
+
+async function retryBackgroundTask(event: AssistantEventDetail, task: AssistantEventSubtask): Promise<void> {
+  const key = subtaskRetryKey(event, task);
+  retrying.value = { ...retrying.value, [key]: true };
+  try {
+    const result = await retryAssistantBackgroundTask(event.id, task.task_id);
+    toastSuccess(`已重新开跑：${result.task_id}`);
+    await load(false);
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "重试失败");
+  } finally {
+    retrying.value = { ...retrying.value, [key]: false };
+  }
+}
+
 const retryingAll = ref(false);
 const failedCount = computed(() => summary.value.errors);
 async function retryAllFailed(): Promise<void> {
@@ -1724,6 +1759,17 @@ const tracedSubtaskKinds = new Set(["subtask", "image", "background_agent", "bac
 
 function subtaskHasTrace(task: AssistantEventSubtask): boolean {
   return tracedSubtaskKinds.has(task.kind);
+}
+
+function isBackgroundSubtask(task: AssistantEventSubtask): boolean {
+  return task.kind === "background_agent" || task.kind === "background_job";
+}
+
+// 后台任务单独记 token：主回复那行的合计里也含它，这里拆出来看这个任务自己花了多少。
+function subtaskUsageText(task: AssistantEventSubtask): string {
+  if (task.kind === "background_job") return "不调模型";
+  if (task.kind !== "background_agent" || !task.tokens) return "";
+  return `Token ${formatNumber(task.tokens)}`;
 }
 
 function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask): string {
@@ -2973,6 +3019,40 @@ onBeforeUnmount(() => {
 
 .subtask-name {
   font-weight: 500;
+}
+
+.subtask-progress {
+  flex-basis: 100%;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.subtask-progress summary {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+  color: var(--muted);
+}
+
+.subtask-progress-peek {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtask-progress[open] .subtask-progress-peek {
+  display: none;
+}
+
+.subtask-progress ol {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .event-delivery.quiet {

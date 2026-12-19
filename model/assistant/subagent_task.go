@@ -45,6 +45,9 @@ type InboundEventSubtask struct {
 	StartedAt  time.Time  `json:"started_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Tokens 和 Progress 只有后台 task / job 有：自己的 token 消耗和逐轮进展。
+	Tokens   int64    `json:"tokens,omitempty"`
+	Progress []string `json:"progress,omitempty"`
 }
 
 // InboundEventSubtaskStore 把子任务挂到触发它的那条入站消息上。可选接口：
@@ -174,6 +177,9 @@ func (r *Runtime) reservePluginTasksForTurn(ctx context.Context, event MessageEv
 		eventID, debugTrace := turnID, debugTraceFromContext(ctx)
 		if task.resumeID != "" {
 			id = task.resumeID
+		}
+		if task.resumeID != "" || task.resumeEventID != "" {
+			// 接着跑和事件页上的重试都挂回原来那条消息。
 			eventID = task.resumeEventID
 			debugTrace = r.resumedTaskDebugTrace(event, eventID)
 		}

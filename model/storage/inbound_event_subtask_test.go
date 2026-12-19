@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -225,5 +226,49 @@ func TestInboundEventProcessingIncludesRunningSubtasks(t *testing.T) {
 	item := loaded[eventID][0]
 	if item.Phase != "interrupted" || item.FinishedAt == nil || item.Error == "" {
 		t.Fatalf("遗留任务没收尾成已中断：%#v", item)
+	}
+}
+
+// 后台任务的消耗和进展单独写，读列表和按任务号取都要带回来；生命周期更新不能把它们冲掉。
+func TestInboundEventSubtaskProgressRoundTrip(t *testing.T) {
+	store := subtaskStore(t)
+	ctx := context.Background()
+	started := time.Now().Add(-time.Minute)
+	save := func(phase string, finished *time.Time) {
+		t.Helper()
+		if err := store.SaveInboundEventSubtask(ctx, assistant.InboundEventSubtask{
+			EventID: "evt-bg", TaskID: "task-1", Kind: "background_agent", Name: "后台任务：整理表格", Request: "把结果整理成表格",
+			Phase: phase, StartedAt: started, UpdatedAt: time.Now(), FinishedAt: finished,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("running", nil)
+	if err := store.SaveInboundEventSubtaskProgress(ctx, "evt-bg", "task-1", 1200, []string{"第一轮", "第二轮"}); err != nil {
+		t.Fatal(err)
+	}
+	// token 只增不减：晚到的旧快照不能把数字改小。
+	if err := store.SaveInboundEventSubtaskProgress(ctx, "evt-bg", "task-1", 800, nil); err != nil {
+		t.Fatal(err)
+	}
+	finished := time.Now()
+	save("completed", &finished)
+
+	item, err := store.LoadInboundEventSubtask(ctx, "evt-bg", "task-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Tokens != 1200 || len(item.Progress) != 2 || item.Progress[1] != "第二轮" || item.Request != "把结果整理成表格" || item.FinishedAt == nil {
+		t.Fatalf("取回的后台任务 = %#v", item)
+	}
+	listed, err := store.LoadInboundEventSubtasks(ctx, []string{"evt-bg"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listed["evt-bg"]; len(got) != 1 || got[0].Tokens != 1200 || len(got[0].Progress) != 2 {
+		t.Fatalf("列表里的后台任务 = %#v", got)
+	}
+	if _, err := store.LoadInboundEventSubtask(ctx, "evt-bg", "missing"); !errors.Is(err, ErrInboundEventSubtaskNotFound) {
+		t.Fatalf("不存在的任务 err = %v", err)
 	}
 }
