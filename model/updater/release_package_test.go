@@ -778,7 +778,7 @@ func TestApplyReleasePlanDelegatesRestartToServiceManager(t *testing.T) {
 			t.Fatal("updater launched its own instance while the service manager owns the restart")
 			return nil, nil
 		},
-		health:         func(context.Context, string) error { return nil },
+		health: func(context.Context, string) error { return nil },
 		restartService: func(s serviceSupervisor, timeout time.Duration) error {
 			restarted = append(restarted, s)
 			restartTimeout = timeout
