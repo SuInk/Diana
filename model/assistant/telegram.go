@@ -355,16 +355,19 @@ func (c *TelegramChannel) dispatch(ctx context.Context, update telegramUpdate) e
 	return nil
 }
 
-func telegramTextParams(msg OutgoingMessage, chatID, text string) (map[string]any, error) {
-	var entities []telegramEntitySpec
-	if !msg.LiteralText {
-		text = telegramPrependMention(text, msg.MentionUserID)
-		// 有可信用户名时用 @username，否则以昵称和用户 ID 提及；Markdown 和
-		// 提及共用 UTF-16 实体坐标，不依赖 parse_mode 或把昵称当成格式解析。
-		text, entities = renderTelegramOutgoingText(text, msg.MentionNames, msg.MentionUsernames)
-	} else {
-		entities = telegramLiteralCodeEntities(text, msg.LiteralCode)
+// telegramRenderText 把出站正文渲染成 Telegram 文本和实体，正文消息和相册说明共用。
+func telegramRenderText(msg OutgoingMessage, text string) (string, []telegramEntitySpec) {
+	if msg.LiteralText {
+		return text, telegramLiteralCodeEntities(text, msg.LiteralCode)
 	}
+	text = telegramPrependMention(text, msg.MentionUserID)
+	// 有可信用户名时用 @username，否则以昵称和用户 ID 提及；Markdown 和
+	// 提及共用 UTF-16 实体坐标，不依赖 parse_mode 或把昵称当成格式解析。
+	return renderTelegramOutgoingText(text, msg.MentionNames, msg.MentionUsernames)
+}
+
+func telegramTextParams(msg OutgoingMessage, chatID, text string) (map[string]any, error) {
+	text, entities := telegramRenderText(msg, text)
 	if utf16Length(text) > telegramTextLimit {
 		return nil, fmt.Errorf("telegram: 文本超过单条消息上限，请降低回复字符上限或允许分条")
 	}

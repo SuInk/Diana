@@ -57,14 +57,14 @@ func TestImageModelsFollowTelegramImageReceiptsAndIgnoreFailedSends(t *testing.T
 	r.SetMessageHistoryStore(store)
 	event := MessageEvent{Platform: PlatformTelegram, ProfileID: "bot-a", Kind: EventKindGroup, GroupID: "same", UserID: "user"}
 	msg := OutgoingMessage{Platform: PlatformTelegram, Text: "caption", ImageURLs: []string{"a", "b"}, GeneratedImageModels: []GeneratedImageModel{{ModelID: "first"}, {ModelID: "fallback"}}}
-	// 多张照片合成一个相册发出，每张的生成模型记到相册里各自那条消息上，正文不记。
+	// 正文作为说明和照片合成一个相册，每张的生成模型记到相册里各自那条消息上。
 	if _, err := r.sendChannelWithRetry(context.Background(), msg, 1, event); err != nil {
 		t.Fatal(err)
 	}
 	if len(store.records) != 2 {
-		t.Fatalf("caption or album was attributed wrongly: %+v", store.records)
+		t.Fatalf("album was attributed wrongly: %+v", store.records)
 	}
-	for id, want := range map[string]string{"2-0": "first", "2-1": "fallback"} {
+	for id, want := range map[string]string{"1-0": "first", "1-1": "fallback"} {
 		event.Quoted = &QuotedMessage{MessageID: id}
 		tool := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event)
 		body, err := tool.Run(context.Background(), map[string]any{"group": "history"})
@@ -73,14 +73,14 @@ func TestImageModelsFollowTelegramImageReceiptsAndIgnoreFailedSends(t *testing.T
 		}
 	}
 	event.ProfileID = "bot-b"
-	body, err := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event).Run(context.Background(), map[string]any{"group": "history", "message_id": "2-0"})
+	body, err := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event).Run(context.Background(), map[string]any{"group": "history", "message_id": "1-0"})
 	if err != nil || !strings.Contains(body, `"found":false`) {
 		t.Fatalf("cross-bot provenance leak: %s %v", body, err)
 	}
 
 	// 相册发送失败时一张也不记。
 	failed := &imageProvenanceTestStore{records: map[string]ImageModelRecord{}}
-	r = NewRuntime(BotConfig{}, &imageProvenanceChannel{failAt: 2}, NewPluginManager(), nil, nil, nil, nil)
+	r = NewRuntime(BotConfig{}, &imageProvenanceChannel{failAt: 1}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetMessageHistoryStore(failed)
 	if _, err := r.sendChannelWithRetry(context.Background(), msg, 1, event); err == nil {
 		t.Fatal("expected album send failure")

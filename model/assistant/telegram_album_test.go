@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -126,32 +127,56 @@ func TestTelegramAlbumAPIErrorIsNotSuccess(t *testing.T) {
 	}
 }
 
-// 订阅推送这类「正文 + 多张图」的消息：正文单独一条，照片合成一个相册。
+// 订阅推送这类「正文 + 多张图」的消息：正文放得进说明就和照片合成一个相册，
+// 放不下的长正文单独在前面发。
 func TestTelegramStepsSendMultiplePhotosAsAlbum(t *testing.T) {
-	var methods []string
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method := filepath.Base(r.URL.Path)
-		methods = append(methods, method)
-		w.Header().Set("Content-Type", "application/json")
-		if method == "sendMediaGroup" {
-			_, _ = w.Write([]byte(`{"ok":true,"result":[{"message_id":31},{"message_id":32}]}`))
-			return
-		}
-		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":30}}`))
-	}))
-	defer api.Close()
-	r := NewRuntime(BotConfig{Platform: PlatformTelegram, BotAccount: "bot"}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100200", UserID: "1", SelfID: "bot", MessageID: "request"}
-	msg := OutgoingMessage{Text: "推文正文", ImageURLs: []string{"https://example.com/a.jpg", "https://example.com/b.jpg"}}
-	if err := r.sendOutgoing(context.Background(), event, msg); err != nil {
-		t.Fatal(err)
-	}
-	if len(methods) != 2 || methods[0] != "sendMessage" || methods[1] != "sendMediaGroup" {
-		t.Fatalf("methods=%v", methods)
+	for name, tc := range map[string]struct {
+		text    string
+		methods []string
+		caption string
+	}{
+		"caption":   {text: "推文正文", methods: []string{"sendMediaGroup"}, caption: "推文正文"},
+		"long text": {text: strings.Repeat("长", telegramCaptionLimit+1), methods: []string{"sendMessage", "sendMediaGroup"}},
+		"no text":   {methods: []string{"sendMediaGroup"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var methods []string
+			var media []map[string]any
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				method := filepath.Base(r.URL.Path)
+				methods = append(methods, method)
+				w.Header().Set("Content-Type", "application/json")
+				if method == "sendMediaGroup" {
+					if err := r.ParseMultipartForm(1 << 20); err == nil {
+						_ = json.Unmarshal([]byte(r.FormValue("media")), &media)
+					}
+					_, _ = w.Write([]byte(`{"ok":true,"result":[{"message_id":31},{"message_id":32}]}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":30}}`))
+			}))
+			defer api.Close()
+			r := NewRuntime(BotConfig{Platform: PlatformTelegram, BotAccount: "bot"}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
+			event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100200", UserID: "1", SelfID: "bot", MessageID: "request"}
+			msg := OutgoingMessage{Text: tc.text, ImageURLs: []string{"https://example.com/a.jpg", "https://example.com/b.jpg"}}
+			if err := r.sendOutgoing(context.Background(), event, msg); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(methods, ",") != strings.Join(tc.methods, ",") {
+				t.Fatalf("methods=%v", methods)
+			}
+			if len(media) != 2 {
+				t.Fatalf("media=%+v", media)
+			}
+			caption, _ := media[0]["caption"].(string)
+			if caption != tc.caption || media[1]["caption"] != nil {
+				t.Fatalf("caption=%q media=%+v", caption, media)
+			}
+		})
 	}
 }
 
-// 相册整组被拒（400）时什么都没发出去，退回逐张发送。
+// 相册整组被拒（400）时什么都没发出去，退回正文加逐张发送。
 func TestTelegramStepsFallBackToSinglePhotosWhenAlbumRejected(t *testing.T) {
 	var methods []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -167,11 +192,11 @@ func TestTelegramStepsFallBackToSinglePhotosWhenAlbumRejected(t *testing.T) {
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram, BotAccount: "bot"}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100200", UserID: "1", SelfID: "bot", MessageID: "request"}
-	msg := OutgoingMessage{ImageURLs: []string{"file-id-one", "file-id-two"}}
+	msg := OutgoingMessage{Text: "推文正文", ImageURLs: []string{"file-id-one", "file-id-two"}}
 	if err := r.sendOutgoing(context.Background(), event, msg); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"sendMediaGroup", "sendPhoto", "sendPhoto"}
+	want := []string{"sendMediaGroup", "sendMessage", "sendPhoto", "sendPhoto"}
 	if len(methods) != len(want) {
 		t.Fatalf("methods=%v", methods)
 	}

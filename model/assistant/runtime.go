@@ -7315,7 +7315,10 @@ func (r *Runtime) sendChannelWithRetry(ctx context.Context, msg OutgoingMessage,
 func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMessage, attempts int, events ...MessageEvent) (map[string]any, error) {
 	// 每一步都经 deliveryProgressStep：订阅补投时已经送达的文字或图片不再发第二遍。
 	var result map[string]any
-	if strings.TrimSpace(msg.Text) != "" {
+	sendText := func() error {
+		if strings.TrimSpace(msg.Text) == "" {
+			return nil
+		}
 		text := msg
 		text.ImageURLs = nil
 		text.VideoURLs = nil
@@ -7324,16 +7327,24 @@ func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMe
 		result, err = deliveryProgressStep(ctx, "text", func() (map[string]any, error) {
 			return r.sendChannelPayloadWithRetry(ctx, text, attempts)
 		})
-		if err != nil {
-			return nil, err
-		}
+		return err
 	}
 	images := msg.ImageURLs
+	textPending := true
 	if telegramPhotoAlbumEligible(msg) {
 		album := msg
 		album.AudioURLs, album.VideoURLs = nil, nil
-		album.Text, album.ReplyMessageID, album.MentionUserID = "", "", ""
 		album.ImageAlbum = true
+		// 正文放得进说明就和相册合成一条；放不下的长正文仍单独在前面发。
+		_, _, fits := telegramAlbumCaption(r.sharedReplyPrefix(album))
+		captioned := strings.TrimSpace(msg.Text) != "" && fits
+		if !captioned {
+			if err := sendText(); err != nil {
+				return nil, err
+			}
+			textPending = false
+			album.Text, album.ReplyMessageID, album.MentionUserID = "", "", ""
+		}
 		albumResult, err := deliveryProgressStep(ctx, "images:album", func() (map[string]any, error) {
 			return r.sendChannelPayloadWithRetry(ctx, album, attempts)
 		})
@@ -7341,6 +7352,9 @@ func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMe
 		switch {
 		case err == nil:
 			images = nil
+			if captioned {
+				result, textPending = albumResult, false
+			}
 			if len(events) > 0 {
 				albumMessages, _ := albumResult["album_messages"].([]map[string]any)
 				for index, sent := range albumMessages {
@@ -7353,11 +7367,16 @@ func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMe
 				}
 			}
 		case errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest:
-			// 相册整组被拒时一张也没发出去，退回逐张发送：单张路径还能在 Telegram
-			// 拉不到图片地址时改为上传本地副本。
+			// 相册整组被拒时一张也没发出去，退回正文加逐张发送：单张路径还能在
+			// Telegram 拉不到图片地址时改为上传本地副本。
 			log.Printf("telegram: photo album rejected, sending images one by one: err=%v", err)
 		default:
 			return result, err
+		}
+	}
+	if textPending {
+		if err := sendText(); err != nil {
+			return nil, err
 		}
 	}
 	for index, image := range images {
