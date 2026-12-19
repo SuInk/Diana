@@ -347,3 +347,43 @@ func TestBlockedUserIsDroppedBeforeScoring(t *testing.T) {
 		t.Fatal("没被屏蔽的人也没进评分，这个用例证明不了屏蔽的位置")
 	}
 }
+
+// 主人在私聊或别的群里带 group_id，工具就照「在那个群里」执行；非主人带 group_id 指别的群直接拒绝。
+// 这条路径走的是各工具共用的 ownerTargetEvent，这里拿 reply_block 做代表。
+func TestReplyBlockOwnerTargetsAnotherGroup(t *testing.T) {
+	runtime, _, _ := newReplyBlockRuntime(nil, nil, "member")
+	private := MessageEvent{ProfileID: "bot-1", Platform: PlatformOneBotV11, Kind: EventKindPrivate, UserID: "10001", SelfID: "42"}
+	raw, err := newDianaReplyBlockTool(runtime, private).Run(context.Background(), map[string]any{"operation": "block", "group_id": "g1", "user_id": "20001"})
+	if err != nil {
+		t.Fatalf("主人私聊屏蔽 g1 群友：%v", err)
+	}
+	var result replyBlockResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil || result.Scope != "group" || !result.Changed {
+		t.Fatalf("result = %s err=%v", raw, err)
+	}
+	cfg := runtime.effectiveConfigForEvent(replyBlockEvent("10001"))
+	if runtime.replyGateAllows(cfg, replyBlockEvent("20001")) {
+		t.Fatal("主人从私聊屏蔽后 g1 里仍能触发回复")
+	}
+
+	stranger := MessageEvent{ProfileID: "bot-1", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "g2", UserID: "30002", SelfID: "42"}
+	if _, err := newDianaReplyBlockTool(runtime, stranger).Run(context.Background(), map[string]any{"operation": "block", "group_id": "g1", "user_id": "20002"}); err == nil || !strings.Contains(err.Error(), "只有机器人主人能用") {
+		t.Fatalf("非主人跨群 err = %v", err)
+	}
+}
+
+func TestOwnerTargetEventClearsSourceMessage(t *testing.T) {
+	runtime, _, _ := newReplyBlockRuntime(nil, nil, "")
+	source := replyBlockEvent("10001")
+	source.MessageID, source.Quoted = "m-1", &QuotedMessage{MessageID: "m-0", UserID: "20001"}
+	event, moved, err := runtime.ownerTargetEvent(source, map[string]any{"group_id": "g9"})
+	if err != nil || !moved || event.GroupID != "g9" || event.Kind != EventKindGroup || event.MessageID != "" || event.Quoted != nil || event.UserID != "10001" {
+		t.Fatalf("event=%+v moved=%v err=%v", event, moved, err)
+	}
+	if _, moved, err := runtime.ownerTargetEvent(source, map[string]any{"group_id": "g1"}); err != nil || moved {
+		t.Fatalf("当前群不该改写：moved=%v err=%v", moved, err)
+	}
+	if _, _, err := runtime.ownerTargetEvent(source, map[string]any{"profile_id": "other"}); err == nil {
+		t.Fatal("只给 profile_id 不给 group_id 应当报错")
+	}
+}

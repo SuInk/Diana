@@ -684,9 +684,10 @@ func (t *dianaPlatformTool) scopeOwnerToTargetGroup(input map[string]any) {
 	if NormalizePlatformID(t.runtime.currentPlatform(t.event)) == PlatformQQOfficial {
 		return
 	}
-	event := t.event
-	event.Kind, event.GroupID = EventKindGroup, groupID
-	event.Quoted = nil
+	event, _, err := t.runtime.ownerScopedGroupEvent(t.event, "", groupID)
+	if err != nil {
+		return
+	}
 	t.event = event
 	t.crossProfileOwner = true
 }

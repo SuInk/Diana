@@ -39,10 +39,10 @@ func (t *dianaIdentityCheckTool) Description() string {
 }
 
 func (t *dianaIdentityCheckTool) InputSchema() map[string]any {
-	return toolObjectSchema(nil, map[string]any{
+	return toolObjectSchema(nil, ownerTargetParams(map[string]any{
 		"user_id":          toolStringParam("账号 ID 或别名，默认当前发言者；不接受昵称。"),
 		"check_group_role": toolBoolParam("同时核验群身份并带回群名片，多一次平台往返；默认只查 role。"),
-	})
+	}))
 }
 
 // identityCheckResult 把两种身份分成两个维度报，不合并成一个字段。
@@ -82,6 +82,13 @@ type identityCheckResult struct {
 func (t *dianaIdentityCheckTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("机器人运行时不可用")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	target := strings.TrimSpace(configToolString(input, "user_id"))
 	speaker := strings.TrimSpace(t.event.UserID)

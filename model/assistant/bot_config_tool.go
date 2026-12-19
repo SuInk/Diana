@@ -31,13 +31,13 @@ func (*dianaBotConfigTool) Description() string {
 	return "读取和修改 Diana 配置。update 改日常设置：群启停、触发词、插件开关（group_settings），接话（rules 模式省 Token）、入群欢迎（welcome_enabled）、回复行为（behavior）、插件设置（plugin_settings）、其余字段（fields）；群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；增删机器人、连接与凭据、身份与 Agent 权限、全局开关等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
 }
 func (*dianaBotConfigTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
 		"operation":                    toolEnumParam("get 查看；update 局部修改日常设置；catalog/apply 查询和修改控制台资源；暂存的改动等主人下条消息同意后 confirm，discard 放弃。", "get", "update", "catalog", "apply", "confirm", "discard"),
 		"resource":                     toolStringParam("控制台资源名（catalog 返回）；get 带上它就按控制台资源查询。"),
 		"resource_action":              toolStringParam("apply 的操作名（catalog 返回的 actions 之一，如 update、delete）。"),
 		"target":                       toolStringParam("控制台资源标识；机器人默认当前机器人；插件用插件 ID，也可写插件名称或它提供的工具名。"),
 		"payload":                      map[string]any{"type": "object", "additionalProperties": map[string]any{}, "description": "apply 改动的字段；更新为补丁，数组按完整列表替换；不可把脱敏占位符作为新值。"},
-		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。不支持跨机器人或群。", "group", "bot"),
+		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。主人可带 group_id（另一台机器人再带 profile_id）改别的群。", "group", "bot"),
 		"section":                      toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
 		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，只回 @、引用和称呼。", "off", "low", "medium", "high", "max"),
 		"proactive_mode":               toolEnumParam("主动接话触发模式：semantic 调评分模型判断；rules 按本地信号调整 rule_chance 后抽签；random 按 rule_chance 固定概率抽签；mention 只回 @、引用和称呼，不主动接话。后三种不调评分模型。", "semantic", "rules", "random", "mention"),
@@ -57,7 +57,7 @@ func (*dianaBotConfigTool) InputSchema() map[string]any {
 		"plugin_settings":              pluginSettingsSchema(),
 		"fields":                       fieldsSchema(),
 		"list_fields":                  toolBoolParam("get 时列出本层可在聊天里改的配置键和当前值。"),
-	})
+	}))
 }
 
 func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out string, runErr error) {
@@ -73,6 +73,16 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		return "", fmt.Errorf("机器人运行时不可用")
 	}
 	op := t.CanonicalOperation(input)
+	// 暂存待确认的改动按会话记，主人的确认从发起的会话来，所以只有 get/update 跟着换到目标群。
+	if op == "get" || op == "update" {
+		if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+			return "", err
+		} else if moved {
+			scoped := *t
+			scoped.event = scopedEvent
+			t = &scoped
+		}
+	}
 	switch op {
 	case "get", "update", "confirm", "discard":
 	case "catalog", "apply":

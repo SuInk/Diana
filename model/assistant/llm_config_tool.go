@@ -36,9 +36,9 @@ func (t *dianaLLMConfigTool) Description() string {
 }
 
 func (t *dianaLLMConfigTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
 		"operation": toolEnumParam("list 看供应商和模型清单，update 修改指定范围，reset 恢复本群跟随机器人；enable/disable 启停已有模型；set_strategy 切换调度策略。", "list", "update", "reset", "enable", "disable", "set_strategy"),
-		"scope":     toolEnumParam("group 仅当前群（仅 chat）；bot 整个机器人（默认）。", "group", "bot"),
+		"scope":     toolEnumParam("group 仅当前群（仅 chat，主人可带 group_id 指定别的群）；bot 整个机器人（默认）。", "group", "bot"),
 		"role": toolEnumParam("chat 对话（默认）、vision 识图、intent 意图识别、image 生图；未明确点名其他用途时只填 chat。",
 			"chat", "vision", "intent", "image"),
 		"provider":         toolEnumParam("目标 provider 类型，不改则省略。", "openai_responses", "openai_chat", "openai_compatible", "gemini", "anthropic", "typesafe"),
@@ -47,7 +47,7 @@ func (t *dianaLLMConfigTool) InputSchema() map[string]any {
 		"model":            toolStringParam("目标模型 ID，不改则省略。"),
 		"group":            toolStringParam("启停分组路由时填写 list 中的准确分组名，不能和 provider_id 混用。"),
 		"routing_strategy": toolEnumParam("set_strategy 必填：smart 智能、failover 主备、round_robin 轮询、weighted 加权；image 不支持 smart。", "smart", "failover", "round_robin", "weighted"),
-	})
+	}))
 }
 
 func (t *dianaLLMConfigTool) Run(ctx context.Context, input map[string]any) (out string, runErr error) {
@@ -61,6 +61,13 @@ func (t *dianaLLMConfigTool) Run(ctx context.Context, input map[string]any) (out
 
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("diana LLM config: runtime is not configured")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	cfg, err := t.runtime.modelConfigForEvent(t.event)
 	if err != nil {
