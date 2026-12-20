@@ -322,8 +322,8 @@ func TestLocalAttachmentRejectsUnsupportedTypes(t *testing.T) {
 	var r *Runtime
 	ctx := context.Background()
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
-	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "evil.exe", As: "document"}}); err == nil {
-		t.Fatal("executable accepted as file attachment")
+	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "evil.exe", As: "document"}}); err != nil {
+		t.Fatalf("executable rejected as file attachment: %v", err)
 	}
 	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "missing.exe", As: "document"}}); err == nil {
 		t.Fatal("missing executable accepted")

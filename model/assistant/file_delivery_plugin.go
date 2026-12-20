@@ -30,11 +30,6 @@ const (
 )
 
 // 内容来自模型输出的文本，这些扩展名在接收端双击就会执行或安装，一律不发。
-var fileDeliveryBlockedExts = map[string]struct{}{
-	"exe": {}, "dll": {}, "so": {}, "dylib": {}, "com": {}, "scr": {}, "msi": {}, "pif": {}, "cpl": {},
-	"apk": {}, "ipa": {}, "jar": {}, "lnk": {}, "hta": {}, "vbs": {}, "vbe": {}, "wsf": {}, "wsh": {}, "reg": {},
-}
-
 var fileDeliveryCodeLanguages = map[string]string{
 	"py": "python", "js": "javascript", "mjs": "javascript", "ts": "typescript", "tsx": "tsx", "jsx": "jsx",
 	"go": "go", "rs": "rust", "java": "java", "kt": "kotlin", "c": "c", "h": "c", "cpp": "cpp", "cc": "cpp",
@@ -65,10 +60,10 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 			{
 				Key:         fileDeliverySettingMaxFileBytes,
 				Label:       "单个文件大小上限",
-				Description: "模型生成的单个文件超过该大小时拒绝发送。",
+				Description: "群友触发时单个文件超过该大小拒绝发送；0 表示不限，只受平台自身限制。主人不受此限制。",
 				Type:        PluginSettingTypeSize,
-				Default:     defaultFileDeliveryMaxSize,
-				Min:         settingRange(4 * 1024),
+				Default:     0,
+				Min:         settingRange(0),
 				Max:         settingRange(50 * 1024 * 1024),
 			},
 			{
@@ -260,13 +255,6 @@ func fileDeliveryName(raw string) (string, error) {
 	}
 	if utf8.RuneCountInString(name) > fileDeliveryMaxNameRunes {
 		return "", fmt.Errorf("filename 太长，最多 %d 个字符。", fileDeliveryMaxNameRunes)
-	}
-	ext := fileDeliveryExt(name)
-	if ext == "" {
-		return "", fmt.Errorf("filename 需要带扩展名，例如 main.py、image.svg。")
-	}
-	if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
-		return "", fmt.Errorf("不发送 .%s 这类可执行或安装文件。", ext)
 	}
 	return name, nil
 }

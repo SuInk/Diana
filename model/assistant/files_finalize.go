@@ -96,28 +96,22 @@ func isFinalizeAutoPhotoExt(ext string) bool {
 }
 
 func (r *Runtime) finalizeFileDeliveryPolicy(event MessageEvent, owner bool) (ownerOnly bool, maxBytes int64) {
-	if owner {
-		platform := event.Platform
-		if r != nil {
-			if resolved, err := r.outboundPlatformForEvent(event); err == nil {
-				platform = resolved
-			}
+	// 主人和群友一样，只受平台自己的硬限制；机器人页显式设了「单个文件大小上限」时群友再按它收紧。
+	platform := event.Platform
+	if r != nil {
+		if resolved, err := r.outboundPlatformForEvent(event); err == nil {
+			platform = resolved
 		}
-		maxBytes = outboundFileMaxBytes(platform)
-	} else {
-		maxBytes = defaultFileDeliveryMaxSize
 	}
+	maxBytes = outboundFileMaxBytes(platform)
 	if r == nil {
 		return false, maxBytes
 	}
 	if _, settings, enabled := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event); enabled {
 		ownerOnly = settings.Bool(fileDeliverySettingOwnerOnly, false)
-		if !owner {
-			maxBytes = settings.Bytes(fileDeliverySettingMaxFileBytes, defaultFileDeliveryMaxSize)
+		if limit := settings.Bytes(fileDeliverySettingMaxFileBytes, 0); !owner && limit > 0 && int64(limit) < maxBytes {
+			maxBytes = int64(limit)
 		}
-	}
-	if maxBytes <= 0 {
-		maxBytes = defaultFileDeliveryMaxSize
 	}
 	return ownerOnly, maxBytes
 }
@@ -195,9 +189,6 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 			}
 		}
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-		if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
-			return preparedFinalizeFiles{}, fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
-		}
 		mediaType := agent.SniffMediaType(data)
 		isSVG := mediaType == "image/svg+xml" || ext == "svg"
 		mode := strings.ToLower(strings.TrimSpace(item.As))

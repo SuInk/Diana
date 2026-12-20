@@ -76,11 +76,11 @@ func TestPrepareFinalizeFilesAutoPhotoDocumentAndValidation(t *testing.T) {
 		t.Fatalf("expected non-image photo error, got: %v", err)
 	}
 
-	// 可执行文件被拦。
-	if _, err := rt.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{
+	// 安装包、可执行文件不再按扩展名拦截。
+	if got, err := rt.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{
 		{Path: "out/bad.exe"},
-	}); err == nil || !strings.Contains(err.Error(), "可执行") {
-		t.Fatalf("expected blocked exe error, got: %v", err)
+	}); err != nil || len(got.documents) != 1 || got.documents[0].name != "bad.exe" {
+		t.Fatalf("exe should be sent as document, got %+v err=%v", got.documents, err)
 	}
 
 	// 非主人不能直接读取未经本群授权的宿主机工作区文件。
