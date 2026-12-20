@@ -612,3 +612,33 @@ func TestRSSWatchRegexMatchesAllNewEntriesWithoutLLM(t *testing.T) {
 		t.Fatal("invalid stored regex advanced cursor")
 	}
 }
+
+// 生产 12-19、12-20：x.com 主页只给原创、fxtwitter 带转推，两个来源交替成功时游标
+// 在转推和原创之间来回跳，同一批转推被推了好几次。
+func TestRSSWatchSourceSwitchDoesNotResendSeenItems(t *testing.T) {
+	withReposts := []string{rssTestItem("30", "RT c", "repost c", ""), rssTestItem("20", "RT b", "repost b", ""), rssTestItem("10", "orig a", "original a", "")}
+	originalsOnly := []string{rssTestItem("10", "orig a", "original a", "")}
+	body := withReposts
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, rssTestBody(body...)) }))
+	defer server.Close()
+	plugin := NewRSSWatchPlugin(server.Client())
+	// 每轮换新插件实例，绕开 feed 缓存，模拟下一轮抓到的是另一个来源。
+	fresh := func() *RSSWatchPlugin { plugin = NewRSSWatchPlugin(server.Client()); return plugin }
+	runtime := NewRuntime(BotConfig{}, &recordingChannel{}, NewPluginManager(plugin), nil, nil, nil, func() (LLMProvider, error) { return nil, errors.New("must not call LLM") })
+	source := ReminderFeedSource{FeedURL: server.URL, LastItemID: "10"}
+	first, err := runtime.checkRSSWatchSource(context.Background(), Reminder{}, &source, plugin, nil)
+	if err != nil || !strings.Contains(first, "repost c") || !strings.Contains(first, "repost b") {
+		t.Fatalf("first push: %q %v", first, err)
+	}
+	body = originalsOnly
+	if notice, err := runtime.checkRSSWatchSource(context.Background(), Reminder{}, &source, fresh(), nil); err != nil || notice != "" {
+		t.Fatalf("originals-only round: %q %v", notice, err)
+	}
+	if source.LastItemID != "10" {
+		t.Fatalf("cursor should follow originals feed: %+v", source)
+	}
+	body = withReposts
+	if notice, err := runtime.checkRSSWatchSource(context.Background(), Reminder{}, &source, fresh(), nil); err != nil || notice != "" {
+		t.Fatalf("reposts resent after source switch: %q %v", notice, err)
+	}
+}

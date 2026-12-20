@@ -8534,7 +8534,12 @@ func (r *Runtime) checkRSSWatchSource(ctx context.Context, item Reminder, source
 	if err != nil {
 		return "", err
 	}
+	// 旧游标那条也算处理过：老订阅还没有已处理列表，从游标开始记。
+	seen := rememberRSSWatchItems(source.SeenItemIDs, nil, source.LastItemID)
+	seenItems := change.Items
+	change.Items = unseenRSSWatchItems(change.Items, seen)
 	advance := func() {
+		source.SeenItemIDs = rememberRSSWatchItems(seen, seenItems, change.Snapshot.ItemID)
 		if strings.TrimSpace(change.FeedName) != "" {
 			source.Name = change.FeedName
 		}

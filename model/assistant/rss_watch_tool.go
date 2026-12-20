@@ -673,6 +673,7 @@ func carryRSSWatchCursors(next, current []ReminderFeedSource) ([]ReminderFeedSou
 		}
 		next[index].Name = old.Name
 		next[index].LastItemID, next[index].LastPublishedAt = old.LastItemID, old.LastPublishedAt
+		next[index].SeenItemIDs = old.SeenItemIDs
 	}
 	return next, changed
 }
