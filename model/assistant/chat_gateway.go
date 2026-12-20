@@ -94,12 +94,10 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	if line := chatGatewayNameRule(cfg); line != "" {
 		rules.WriteString("- " + line + "\n")
 	}
-	rules.WriteString("- " + selfAppearanceRule + "\n")
-	// 这两条是 WebUI 可改的「不用 emoji」「括号使用」，原文直接放进来，界面上的覆盖才对主聊天生效。
-	for _, spec := range []*PromptSpec{promptReplyEmojiSpec, promptReplyUnclosedBracketSpec} {
-		if text := strings.TrimSpace(cfg.prompt(spec)); text != "" {
-			rules.WriteString("- " + text + "\n")
-		}
+	// 不用 emoji、篇幅和画自己时的形象是说话风格，在 SOUL.md 里（movedReplyRules）。
+	// 括号这条留在这里，原文用 WebUI 可改的「括号使用」，界面上的覆盖才对主聊天生效。
+	if text := strings.TrimSpace(cfg.prompt(promptReplyUnclosedBracketSpec)); text != "" {
+		rules.WriteString("- " + text + "\n")
 	}
 	for _, rule := range r.chatGatewayExpressionRules(event) {
 		rules.WriteString("- " + rule + "\n")
@@ -140,7 +138,6 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	}
 	rules.WriteString("- " + strings.Join(fmtParts, "；") + "。\n")
 	if event.Kind == EventKindGroup {
-		rules.WriteString("- " + cfg.prompt(promptReplyProportionSpec) + "\n")
 		rules.WriteString("- 群聊记录每行是“昵称（USER_ID）: 内容”：按 USER_ID 认人，回复里不照抄这个前缀；" + privacyRule + "\n")
 		// @ 和引用标明这句是对谁说的。#1753 精简时去掉了每轮的「对话对象」块，插话轮里模型
 		// 把「引用 Ray 的话再 @Ray 说帮我焊板子」接成了「找韦书记焊板子」（生产 2026-12-06）。
