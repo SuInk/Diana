@@ -1005,9 +1005,9 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		if !strings.Contains(rules, "不加 <send> 包裹") || !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
 			t.Fatalf("%s rules missing platform format: %q", tc.platform, rules)
 		}
-		// 分条跟着平台写在 <platform>；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
+		// 换行分条不在提示里说（模型会拆成很多短行，生产 2026-12-21）；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
 		platform := head[strings.Index(head, "<platform>"):]
-		if strings.Contains(platform, "不超过 30 字") || strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "闲聊换行会分条发送。") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "闲聊换行会分条发送。") {
+		if strings.Contains(platform, "不超过 30 字") || strings.Contains(platform, "一行一句话") || strings.Contains(head, "闲聊换行会分条发送") || strings.Contains(platform, "客服式结尾") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, "<at name='昵称'>USER_ID</at>") || !strings.Contains(rules, "旁观者") {

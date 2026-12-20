@@ -699,9 +699,7 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 	}
 	if limits := chatSplitLimitsFrom(cfg); limits.SingleMessage {
 		lines = append(lines, "整条回复作为一条消息发出。")
-	} else if newlineSplitsProse(limits) {
-		lines = append(lines, "闲聊换行会分条发送。")
-	} else {
+	} else if !newlineSplitsProse(limits) {
 		lines = append(lines, "空行或 <message>...</message> 可分条。")
 	}
 	// Telegram 单条上限是固定的平台规则，放在这里只发一次；以前每轮作为一条无标签的
