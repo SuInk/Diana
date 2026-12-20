@@ -240,6 +240,7 @@ func (r *Runtime) replySystemSections(event MessageEvent, in *replyContextInput,
 		head, tail = r.buildSystemPromptParts(event, in.plugins, in.proactive, in.relationship, in.registry != nil, in.registry, false)
 		tail = joinPromptSections(tail, r.replyMentionPrompt(in.cfg, event, in.history))
 	}
+	tail = joinPromptSections(tail, r.speakerNotePrompt(event))
 	return head, stableTail, tail
 }
 

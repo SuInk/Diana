@@ -38,16 +38,17 @@ const memoryDreamRulesPrompt = `你是 Diana 的离线记忆巩固器（Dreaming
 2. 【同义合并与时间归一化（merge）】：若同一个人名下有多条意思重叠、颗粒度过碎的 key（例如多条同类饮食偏好或重复工作描述），选保留最规范的一个 key 用 action="merge" 输出合并后的自包含第三人称事实，并把被合并淘汰的其余旧 key 列入 obsolete_keys。所有模糊相对时间（今天、昨天、上周）必须换算成具体日期。
 3. 【群公共词条 / 梗词典提纯（public_wiki）】：群聊（chat_kind="group"）中多人反复讨论形成的本群共识、黑话梗含义、共享项目/服务器代号与配置结论，提炼为 action="public_wiki"（subject_user_id 留空，kind="fact"，visibility="session"，sensitive=false），填写清晰的 entity 与 topic（便于跨会话关联检索与跨群公共召回），绝不把个人隐私或私聊内容放进公共词条。
 4. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。
-5. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
+5. 【一句话印象（notes）】：给 recent_events 里发过言的群友各写一句话印象，素材是 existing_memories 里关于他的长期事实和对话。写跟他聊天时最用得上的：所在地和时差排第一（写成「比这边慢/快 N 小时」，这边指 bot_timezone），其次是身份、最常提到的习惯。玩笑、反话、一时的事不写。一般 30 到 60 字。known_notes 里已有且仍准确的不用重交，有新情况就整句重写。
+6. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
 
 const memoryDreamOutputContract = `
-6. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"summaries":[],"thread":"","summary_note":""}。`
+7. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"summaries":[],"notes":[],"thread":"","summary_note":""}。`
 
 var promptMemoryDreamSpec = registerPrompt(PromptSpec{
 	Key:      "memory.dream",
 	Group:    PromptGroupMemory,
 	Title:    "做梦（离线记忆巩固）",
-	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯与阶段摘要整理。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
+	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯、阶段摘要整理，并给发过言的群友写一句话印象。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
 	Default:  memoryDreamRulesPrompt,
 	Contract: memoryDreamOutputContract,
 })
@@ -522,9 +523,17 @@ type dreamSummaryCandidate struct {
 	Sensitive  bool    `json:"sensitive"`
 }
 
+// dreamSpeakerNote 是一个人的一句话印象，输入里的 known_notes 和输出的 notes 共用。
+type dreamSpeakerNote struct {
+	UserID     string `json:"user_id"`
+	SenderName string `json:"sender_name,omitempty"`
+	Note       string `json:"note"`
+}
+
 type dreamEnvelope struct {
 	MemoryOps   []dreamMemoryOp         `json:"memory_ops"`
 	Summaries   []dreamSummaryCandidate `json:"summaries"`
+	Notes       []dreamSpeakerNote      `json:"notes"`
 	Thread      string                  `json:"thread"`
 	SummaryNote string                  `json:"summary_note"`
 }
@@ -735,6 +744,8 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ExistingSummaries []memoryGateMemory   `json:"existing_summaries,omitempty"`
 		Rollup            *memorySummaryRollup `json:"rollup,omitempty"`
 		CurrentThread     string               `json:"current_thread,omitempty"`
+		BotTimezone       string               `json:"bot_timezone,omitempty"`
+		KnownNotes        []dreamSpeakerNote   `json:"known_notes,omitempty"`
 	}{
 		Session:           session,
 		ChatKind:          chatKind,
@@ -745,6 +756,8 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ExistingSummaries: memoryGateExistingMemories(memorySummaryPromptExisting(existingSummaries, rollup, job.Attempts), ""),
 		Rollup:            rollup,
 		CurrentThread:     currentThread,
+		BotTimezone:       dreamBotTimezoneLabel(profileLocation(profileID), now),
+		KnownNotes:        r.dreamKnownNotes(ctx, sample, participants),
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
@@ -1038,15 +1051,17 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		r.transcriptTurns.forget(replySessionKey(sample), forgottenNeedles...)
 	}
 
+	portraitChanges := r.applyDreamSpeakerNotes(sample, env.Notes, participantMap)
+
 	r.markDreamCompleted(profileID, session, now)
 
 	status := MemoryLedgerStatusNoop
-	if len(memChanges) > 0 {
+	if len(memChanges) > 0 || len(portraitChanges) > 0 {
 		status = MemoryLedgerStatusApplied
 	}
 	note := strings.TrimSpace(env.SummaryNote)
 	if note == "" {
-		note = buildDreamLedgerDefaultNote(memChanges, nil, false)
+		note = buildDreamLedgerDefaultNote(memChanges, portraitChanges, false)
 	}
 	ledgerRecord := MemoryLedgerRecord{
 		BotProfileID:      profileID,
@@ -1062,6 +1077,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		WindowEnd:         winEnd,
 		Participants:      participants,
 		MemoryChanges:     memChanges,
+		PortraitChanges:   portraitChanges,
 		Model:             llmOut.Model,
 		InputTokens:       llmOut.Usage.InputTokens,
 		CachedInputTokens: llmOut.Usage.CachedInputTokens,

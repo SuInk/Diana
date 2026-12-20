@@ -159,6 +159,15 @@ func dreamSubmitTool() llm.ToolDefinition {
 			"maxItems":    dreamMaxSummaries,
 			"items":       summarySchema,
 		},
+		"notes": map[string]any{
+			"type":        "array",
+			"description": "给本批发过言的人写的一句话印象，已有且仍准确的不用重交，无变更时传空数组",
+			"items": toolObjectSchema([]string{"user_id", "note"}, map[string]any{
+				"user_id":     toolStringParam("发言者 user_id"),
+				"sender_name": toolStringParam("发言者昵称，可选"),
+				"note":        toolStringParam("一句话印象"),
+			}),
+		},
 		"thread":       toolStringParam("300 字以内的会话当前进行状态便签"),
 		"summary_note": toolStringParam("一句话概括本次做梦完成了哪些整理（不超过 80 字，展示在账本列表）"),
 	}
