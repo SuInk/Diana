@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 )
@@ -92,4 +93,45 @@ func dropRSSWatchPendingAfterMaxAttempts(item *Reminder) {
 	item.PendingDeliveredTargets = nil
 	item.PendingDeliveryAttempts = 0
 	item.PendingSince = time.Time{}
+}
+
+// rssWatchSeenItemLimit 是每个来源记住的已处理条目数，远大于单轮能抓到的条数。
+const rssWatchSeenItemLimit = 100
+
+// unseenRSSWatchItems 去掉已经处理过的条目。
+func unseenRSSWatchItems(items []rssWatchItem, seen []string) []rssWatchItem {
+	if len(seen) == 0 || len(items) == 0 {
+		return items
+	}
+	known := make(map[string]bool, len(seen))
+	for _, id := range seen {
+		known[id] = true
+	}
+	out := make([]rssWatchItem, 0, len(items))
+	for _, item := range items {
+		if item.ID == "" || !known[item.ID] {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// rememberRSSWatchItems 把这轮看过的条目（含游标那条）记进已处理列表，超出上限丢最旧的。
+func rememberRSSWatchItems(seen []string, items []rssWatchItem, snapshotID string) []string {
+	out := slices.Clone(seen)
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || slices.Contains(out, id) {
+			return
+		}
+		out = append(out, id)
+	}
+	for _, item := range items {
+		add(item.ID)
+	}
+	add(snapshotID)
+	if len(out) > rssWatchSeenItemLimit {
+		out = out[len(out)-rssWatchSeenItemLimit:]
+	}
+	return out
 }

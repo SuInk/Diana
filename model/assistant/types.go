@@ -638,6 +638,10 @@ type ReminderFeedSource struct {
 	Name            string    `json:"name,omitempty"`
 	LastItemID      string    `json:"last_item_id,omitempty"`
 	LastPublishedAt time.Time `json:"last_published_at,omitempty"`
+	// SeenItemIDs 是最近处理过的条目 ID，新的在后，最多 rssWatchSeenItemLimit 条。
+	// 游标只记一条，而推特几个来源的时间线范围不同（x.com 主页只有原创，fxtwitter
+	// 带转推），来源一换游标就对不上，同一批转推会被反复当成新内容。
+	SeenItemIDs []string `json:"seen_item_ids,omitempty"`
 }
 
 func encodeReminderFeedSources(sources []ReminderFeedSource) string {
