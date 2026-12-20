@@ -83,7 +83,7 @@ func groupFieldRejection(key string) (string, bool) {
 func fieldsSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
-		"description":          "其余设置 {WebUI配置键:值}，null 清除；先 get 带 list_fields 查键。连接与凭据先暂存，在后续消息回复确认才生效；回显脱敏。",
+		"description":          "要改的设置 {键:值}，null 清除。接话：desire_level、proactive_mode、rule_chance、chat_level、cooldown_seconds、minimum_reply_member_level；入群欢迎：welcome_enabled、welcome_message、welcome_mode、welcome_templates、welcome_llm_cooldown_seconds；回复行为：" + strings.Join(behaviorSettingKeys(), "、") + "；本群启停、触发词和插件开关：group_settings；以及其余 WebUI 配置键。取值拿不准先 get 带 list_fields 查；连接与凭据先暂存，在后续消息回复确认才生效；回显脱敏。",
 		"additionalProperties": map[string]any{},
 	}
 }
