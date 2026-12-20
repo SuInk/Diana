@@ -196,12 +196,18 @@ func (r *Runtime) chatGatewayStableTail(event MessageEvent, cfg BotConfig, histo
 }
 
 func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
+	return chatGatewayOwnerHintNamed(cfg, event, history, "")
+}
+
+// chatGatewayOwnerHintNamed 的 profileName 是人员画像里记的主人昵称：主人最近没在本群
+// 说话时，历史里取不到昵称，只剩「你的主人是 u_xxx」一个别名，模型认得账号却叫不出人。
+func chatGatewayOwnerHintNamed(cfg BotConfig, event MessageEvent, history []MessageEvent, profileName string) string {
 	owner := strings.TrimSpace(cfg.OwnerID)
 	if owner == "" {
 		return ""
 	}
 	if event.Kind == EventKindGroup {
-		return groupOwnerHint(cfg, event, history, owner)
+		return groupOwnerHint(cfg, event, history, owner, profileName)
 	}
 	if !ownerAppears(cfg, owner, append([]MessageEvent{event}, history...)) {
 		return ""
@@ -213,8 +219,8 @@ func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEv
 }
 
 // 复用聊天记录的“昵称（账号）”。只按账号核对本群的真实发言，不从引用正文、
-// 自称或别的群找昵称。没有可用昵称时仍给出配置里的账号。
-func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, owner string) string {
+// 自称或别的群找昵称。本群历史里没有时用人员画像里的昵称，再没有才只给账号。
+func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, owner, profileName string) string {
 	label := func(e MessageEvent) string {
 		// 名片不能另起一行、闭合标签或伪造身份。
 		if strings.ContainsAny(e.SenderName, "<>\r\n\u2028\u2029") || len([]rune(e.SenderName)) > 48 {
@@ -228,6 +234,10 @@ func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, o
 	}
 	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
 		owner = "Telegram @" + handle
+	} else if profileName = strings.TrimSpace(profileName); profileName != "" {
+		named := event
+		named.UserID, named.SenderName = owner, profileName
+		owner = label(named)
 	}
 	for i := len(history) - 1; i >= 0; i-- {
 		item := history[i]
@@ -240,6 +250,28 @@ func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, o
 		}
 	}
 	return "<owner>你的主人是" + owner + "。当前发言者是" + speaker + "。按账号认人，别主动报账号。直接用“你”接话，不沿用旧称呼，也不用纠正对方的叫法。</owner>"
+}
+
+// ownerProfileName 读人员画像里记的主人昵称，给 groupOwnerHint 兜底。主人自己发言时
+// 用不上，不读库；画像没开或读失败就留空，照旧只给账号。
+func (r *Runtime) ownerProfileName(event MessageEvent, cfg BotConfig) string {
+	owner := strings.TrimSpace(cfg.OwnerID)
+	if r == nil || owner == "" || cfg.IsOwnerEvent(event) {
+		return ""
+	}
+	r.mu.RLock()
+	store := r.userMemory
+	r.mu.RUnlock()
+	if store == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), notebookLookupTimeout)
+	defer cancel()
+	profile, found, err := store.GetUserMemory(ctx, strings.TrimSpace(event.ProfileID), owner)
+	if err != nil || !found {
+		return ""
+	}
+	return strings.TrimSpace(profile.DisplayName)
 }
 
 func chatGatewayMessageTime(event MessageEvent, now time.Time) time.Time {
