@@ -40,22 +40,54 @@ func dreamBotTimezoneLabel(location *time.Location, now time.Time) string {
 	return location.String() + "（UTC" + formatUTCOffset(offset) + "）"
 }
 
-// dreamKnownNotes 取本批发言者已有的一句话印象，模型据此判断要不要重写。
-func (r *Runtime) dreamKnownNotes(ctx context.Context, sample MessageEvent, participants []MemoryLedgerParticipant) []dreamSpeakerNote {
-	var notes []dreamSpeakerNote
+// dreamSpeakerFactLimit 是写一句话印象时每人单独带的长期事实条数。existing_memories
+// 整批共用一个上限、按发言先后分，发言靠后的人常常一条都分不到，所以这里每人单列。
+const dreamSpeakerFactLimit = 12
+
+// dreamSpeaker 是写一句话印象的素材：这个人已有的印象和他名下的长期事实。
+type dreamSpeaker struct {
+	UserID     string   `json:"user_id"`
+	SenderName string   `json:"sender_name,omitempty"`
+	Note       string   `json:"note,omitempty"`
+	Facts      []string `json:"facts,omitempty"`
+}
+
+// dreamSpeakers 给本批每个发言者取已有印象和最多 dreamSpeakerFactLimit 条非敏感的
+// fact / preference。
+func (r *Runtime) dreamSpeakers(ctx context.Context, store StructuredMemoryStore, sample MessageEvent, session string, participants []MemoryLedgerParticipant, now time.Time) []dreamSpeaker {
+	speakers := make([]dreamSpeaker, 0, len(participants))
 	for _, p := range participants {
+		speaker := dreamSpeaker{UserID: p.UserID, SenderName: p.SenderName}
 		ev := sample
 		ev.UserID = p.UserID
 		ev.SenderName = p.SenderName
-		profile, ok := r.loadUserMemoryProfile(ctx, ev)
-		if !ok {
+		if profile, ok := r.loadUserMemoryProfile(ctx, ev); ok {
+			speaker.Note = PortraitNote(profile.Portrait)
+		}
+		if store != nil {
+			items, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
+				SubjectUserID: p.UserID,
+				Session:       session,
+				GroupID:       sample.GroupID,
+				Now:           now,
+				MaxCandidates: dreamSpeakerFactLimit,
+				Kinds:         []MemoryKind{MemoryKindFact, MemoryKindPreference},
+			})
+			if err == nil {
+				for _, item := range items {
+					if item.Sensitive || strings.TrimSpace(item.Content) == "" {
+						continue
+					}
+					speaker.Facts = append(speaker.Facts, strings.TrimSpace(item.Content))
+				}
+			}
+		}
+		if speaker.Note == "" && len(speaker.Facts) == 0 {
 			continue
 		}
-		if note := PortraitNote(profile.Portrait); note != "" {
-			notes = append(notes, dreamSpeakerNote{UserID: p.UserID, SenderName: p.SenderName, Note: note})
-		}
+		speakers = append(speakers, speaker)
 	}
-	return notes
+	return speakers
 }
 
 // applyDreamSpeakerNotes 把做梦写的一句话印象存进画像。只收本批发过言的人，

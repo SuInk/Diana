@@ -38,7 +38,7 @@ const memoryDreamRulesPrompt = `你是 Diana 的离线记忆巩固器（Dreaming
 2. 【同义合并与时间归一化（merge）】：若同一个人名下有多条意思重叠、颗粒度过碎的 key（例如多条同类饮食偏好或重复工作描述），选保留最规范的一个 key 用 action="merge" 输出合并后的自包含第三人称事实，并把被合并淘汰的其余旧 key 列入 obsolete_keys。所有模糊相对时间（今天、昨天、上周）必须换算成具体日期。
 3. 【群公共词条 / 梗词典提纯（public_wiki）】：群聊（chat_kind="group"）中多人反复讨论形成的本群共识、黑话梗含义、共享项目/服务器代号与配置结论，提炼为 action="public_wiki"（subject_user_id 留空，kind="fact"，visibility="session"，sensitive=false），填写清晰的 entity 与 topic（便于跨会话关联检索与跨群公共召回），绝不把个人隐私或私聊内容放进公共词条。
 4. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。
-5. 【一句话印象（notes）】：给 recent_events 里发过言的群友各写一句话印象，素材是 existing_memories 里关于他的长期事实和对话。写跟他聊天时最用得上的：所在地和时差排第一（写成「比这边慢/快 N 小时」，这边指 bot_timezone），其次是身份、最常提到的习惯。玩笑、反话、一时的事不写。一般 30 到 60 字。known_notes 里已有且仍准确的不用重交，有新情况就整句重写。
+5. 【一句话印象（notes）】：给 speakers 里的群友各写一句话印象，素材是他的 facts 和对话。写跟他聊天时最用得上的：所在地和时差排第一（写成「比这边慢/快 N 小时」，这边指 bot_timezone），其次是身份、最常提到的习惯。玩笑、反话、一时的事不写。一般 30 到 60 字。他已有的 note 仍准确就不用重交，有新情况就整句重写。
 6. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
 
 const memoryDreamOutputContract = `
@@ -523,7 +523,7 @@ type dreamSummaryCandidate struct {
 	Sensitive  bool    `json:"sensitive"`
 }
 
-// dreamSpeakerNote 是一个人的一句话印象，输入里的 known_notes 和输出的 notes 共用。
+// dreamSpeakerNote 是做梦输出的一句话印象。
 type dreamSpeakerNote struct {
 	UserID     string `json:"user_id"`
 	SenderName string `json:"sender_name,omitempty"`
@@ -745,7 +745,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		Rollup            *memorySummaryRollup `json:"rollup,omitempty"`
 		CurrentThread     string               `json:"current_thread,omitempty"`
 		BotTimezone       string               `json:"bot_timezone,omitempty"`
-		KnownNotes        []dreamSpeakerNote   `json:"known_notes,omitempty"`
+		Speakers          []dreamSpeaker       `json:"speakers,omitempty"`
 	}{
 		Session:           session,
 		ChatKind:          chatKind,
@@ -757,7 +757,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		Rollup:            rollup,
 		CurrentThread:     currentThread,
 		BotTimezone:       dreamBotTimezoneLabel(profileLocation(profileID), now),
-		KnownNotes:        r.dreamKnownNotes(ctx, sample, participants),
+		Speakers:          r.dreamSpeakers(ctx, store, sample, session, participants, now),
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
