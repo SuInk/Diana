@@ -966,6 +966,9 @@ type plainTextOptions struct {
 	// renderForward 换掉合并转发段的渲染。留空时保持 PlainText 的原行为——正文里
 	// 摊出那串 resid。
 	renderForward func(segment MessageSegment) string
+	// displayCards 把分享卡片写成给人看的「[卡片·来源] 标题」，控制台和网页聊天显示用；
+	// 默认是给模型看的 <card source="来源">标题</card>。
+	displayCards bool
 }
 
 // PlainText 将 OneBot segment 列表转换为入库和给模型看的纯文本。@ 和引用照
@@ -1014,11 +1017,7 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 		case "image":
 			// 图片通过多模态 part 传递，不伪装成模型无法读取的文本。
 		case "video":
-			builder.WriteString(mediaTagVideo)
-			if transcript := videoTranscriptText(segment); transcript != "" {
-				builder.WriteString(" ")
-				builder.WriteString(transcript)
-			}
+			builder.WriteString(mediaTranscribedTag("video", "", segment))
 		case "record":
 			if transcript := strings.TrimSpace(segment.Data[voiceSTTTranscriptKey]); transcript != "" {
 				builder.WriteString(mediaVoiceTag(transcript))
@@ -1028,11 +1027,7 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 		case "file":
 			// 文件段只放摘要文本，真正文件读取交给文件解析插件处理。
 			name := firstNonEmpty(segment.Data["name"], segment.Data["file"], segment.Data["filename"])
-			builder.WriteString(mediaFileTag(name))
-			if transcript := videoTranscriptText(segment); transcript != "" {
-				builder.WriteString(" ")
-				builder.WriteString(transcript)
-			}
+			builder.WriteString(mediaTranscribedTag("file", xmlAttr("name", name), segment))
 		case "reply":
 			if id := segment.Data["id"]; id != "" {
 				if options.renderReply != nil {
@@ -1064,7 +1059,7 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 			//
 			// 摘要里只放标题、描述和来源，不放 jumpUrl：正文里多一个链接会连带影响
 			// 链接解析的命中判断，也容易被模型照抄进回复。
-			builder.WriteString(cardSegmentLabel(segment))
+			builder.WriteString(cardSegmentLabel(segment, options.displayCards))
 		}
 	}
 	return strings.TrimSpace(builder.String())

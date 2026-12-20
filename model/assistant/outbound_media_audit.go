@@ -573,7 +573,7 @@ func auditableReplyText(reply string) string {
 			return token
 		}
 		if text, ok := voiceSpokenTexts.lookup(segments[0].Data["file"]); ok {
-			return "[语音] " + text
+			return mediaVoiceTag(text)
 		}
 		return token
 	})

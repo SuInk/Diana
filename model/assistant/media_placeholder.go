@@ -3,6 +3,7 @@ package assistant
 import (
 	"encoding/xml"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -48,8 +49,54 @@ func mediaTagWithAttr(tag, attr, value string) string {
 func mediaFileTag(name string) string   { return mediaTagWithAttr("file", "name", name) }
 func mediaAudioTag(title string) string { return mediaTagWithAttr("audio", "title", title) }
 func mediaForwardTag(id string) string  { return mediaTagWithAttr("forward", "id", id) }
+
+// mediaVoiceTag 写一条语音：有转写时文字放进标签里 <voice>转写</voice>，没有时 <voice/>。
 func mediaVoiceTag(transcript string) string {
-	return mediaTagWithAttr("voice", "transcript", transcript)
+	return mediaTagWithBody("voice", "", transcript)
+}
+
+// xmlBodyEscape 只转义正文里会破坏标签结构的三个字符，引号和换行照原样留着，
+// 读的人（模型、文字审核）看到的还是原话。
+func xmlBodyEscape(text string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
+}
+
+// mediaTagWithBody 写 <tag attrs>正文</tag>；正文为空时写成自闭合 <tag attrs/>。
+// attrs 已经是拼好的属性串（以空格开头），可以为空。
+func mediaTagWithBody(tag, attrs, body string) string {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return "<" + tag + attrs + "/>"
+	}
+	return "<" + tag + attrs + ">" + xmlBodyEscape(body) + "</" + tag + ">"
+}
+
+func xmlAttr(name, value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	return " " + name + `="` + xmlAttrEscape(value) + `"`
+}
+
+// mediaCountTag 写 n 个同类媒体：一个是 <image/>，多个是 <image count="2"/>。
+func mediaCountTag(tag string, count int) string {
+	if count <= 1 {
+		return "<" + tag + "/>"
+	}
+	return "<" + tag + ` count="` + strconv.Itoa(count) + `"/>`
+}
+
+// mediaTranscribedTag 写带语音转写的视频或文件段：转写放进标签正文，自动识别的说明和
+// 截断秒数写成属性，例如 <video note="自动识别可能有错字" truncated_seconds="300">…</video>。
+func mediaTranscribedTag(tag, attrs string, segment MessageSegment) string {
+	transcript := strings.Join(strings.Fields(segment.Data[videoSTTTranscriptKey]), " ")
+	if transcript == "" {
+		return "<" + tag + attrs + "/>"
+	}
+	attrs += xmlAttr("transcript_note", "视频语音转写，自动识别可能有错字")
+	attrs += xmlAttr("truncated_seconds", segment.Data[videoSTTTruncatedKey])
+	return mediaTagWithBody(tag, attrs, transcript)
 }
 
 // mediaFaceTag 把表情名写成 <face name="乐"/>。QQ 官方的名字自带方括号（[乐]），去掉
@@ -66,7 +113,7 @@ var mediaTagPatterns = func() map[string]*regexp.Regexp {
 	out := map[string]*regexp.Regexp{}
 	for _, tag := range []string{mediaTagImage, mediaTagVideo, mediaTagAnimation, mediaTagVoice, mediaTagAudio, mediaTagFile, mediaTagForward, mediaTagFace} {
 		name := strings.TrimSuffix(strings.TrimPrefix(tag, "<"), "/>")
-		out[tag] = regexp.MustCompile(`<` + name + `(?:\s[^<>]*)?/>`)
+		out[tag] = regexp.MustCompile(`(?s)<` + name + `(?:\s[^<>]*)?/>|<` + name + `(?:\s[^<>]*)?>.*?</` + name + `>`)
 	}
 	return out
 }()
@@ -104,7 +151,7 @@ var (
 	// outgoingFaceTagPattern 匹配模型写出的 <face …/>，第一个分组是 name 属性。
 	outgoingFaceTagPattern = regexp.MustCompile(`<face(?:\s+name=["']([^"'<>]*)["'])?[^<>]*?/?>(?:\s*</face>)?`)
 	// outgoingMediaTagPattern 匹配入站用的媒体标签：模型照抄回来时它们没有任何含义。
-	outgoingMediaTagPattern = regexp.MustCompile(`<(?:video|animation|voice|audio|file|forward)(?:\s[^<>]*)?/>`)
+	outgoingMediaTagPattern = regexp.MustCompile(`(?s)<(video|animation|voice|audio|file|forward|card|call)(?:\s[^<>]*)?/>|<(video|animation|voice|audio|file|forward|card|call)(?:\s[^<>]*)?>.*?</(?:video|animation|voice|audio|file|forward|card|call)>`)
 	// outgoingEmptyStickerPattern 匹配空的 <sticker></sticker>（Issue #2000：工具标签写歪后被当正文发出）。
 	outgoingEmptyStickerPattern = regexp.MustCompile(`<sticker(?:\s[^<>]*)?>\s*</sticker>|<sticker\s*/>`)
 	// outgoingImageToolTagPattern 匹配写歪的图片工具标签：<image operation=… prompt=…>…</image>，

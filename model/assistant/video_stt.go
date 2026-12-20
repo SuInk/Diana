@@ -243,16 +243,3 @@ func fileSHA256(path string) (string, error) {
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
-
-// videoTranscriptText 是视频段跟在 <video/> 后面的转写文字，没有转写时为空。
-func videoTranscriptText(segment MessageSegment) string {
-	transcript := strings.Join(strings.Fields(segment.Data[videoSTTTranscriptKey]), " ")
-	if transcript == "" {
-		return ""
-	}
-	label := "[视频语音转写，自动识别可能有错字] "
-	if seconds := strings.TrimSpace(segment.Data[videoSTTTruncatedKey]); seconds != "" {
-		label = "[视频语音转写，只转了前 " + seconds + " 秒，自动识别可能有错字] "
-	}
-	return label + transcript
-}

@@ -210,7 +210,7 @@ func followUpInstructionWithTools(notice, reference string, toolsAvailable bool,
 
 // resolverAccompanyingRequestText 提取链接消息里除 URL、分享卡片和纯称呼以外的用户附言。
 //
-// 纯分享卡片（CQ:json / CQ:xml）展开后的 PlainText 是「[卡片·平台] 标题…」，并非用户手打的附言；
+// 纯分享卡片（CQ:json / CQ:xml）展开后的 PlainText 是 <card source="平台">标题…</card>，并非用户手打的附言；
 // 因此有 Segments 时只拼 text 与非本机的 at 段，无 Segments 时才剥除 CQ 码读取 RawMessage。
 func (r *Runtime) resolverAccompanyingRequestText(event MessageEvent) string {
 	cfg := r.effectiveConfigForEvent(event)

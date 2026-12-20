@@ -113,3 +113,29 @@ func TestSanitizeOutgoingMessageDropsEmpty(t *testing.T) {
 		t.Fatal("plain bracket text must not be dropped")
 	}
 }
+
+func TestMediaBodyTagsAndOutgoingFilter(t *testing.T) {
+	if got := mediaVoiceTag(`他说 "a<b"`); got != `<voice>他说 "a&lt;b"</voice>` {
+		t.Fatalf("voice got %q", got)
+	}
+	if got := mediaCountTag("image", 3); got != `<image count="3"/>` {
+		t.Fatalf("count got %q", got)
+	}
+	in := `好 <voice>转写</voice> <card source="哔哩哔哩">标题</card> <call note="x">y</call> <video transcript_note="n">t</video>`
+	if got := sanitizeOutgoingPlaceholders(in, PlatformTelegram); got != "好" {
+		t.Fatalf("sanitize got %q", got)
+	}
+	if !mediaPlaceholderOnly(`<video transcript_note="n">t</video>`, mediaTagVideo) {
+		t.Fatal("video with transcript body is still video-only")
+	}
+}
+
+func TestCardLabelDisplayVersusPrompt(t *testing.T) {
+	summary := cardSummary{Tag: "哔哩哔哩", Title: "标题"}
+	if got := cardDisplayLabel(summary); got != "[卡片·哔哩哔哩] 标题 " {
+		t.Fatalf("display got %q", got)
+	}
+	if got := cardPromptLabel(summary); got != `<card source="哔哩哔哩">标题</card> ` {
+		t.Fatalf("prompt got %q", got)
+	}
+}
