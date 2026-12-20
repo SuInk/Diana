@@ -63,7 +63,7 @@
   --storage-system: #8a93a1;
   --storage-free: #dfded7;
   /* 热力图空格子：GitHub 贡献图的浅灰，不用偏米色的 --surface-2，免得和浅绿放一起发脏。 */
-  --activity-empty: #ebedf0;
+  --activity-empty: #dcdfe4;
 
   --sidebar-width: 236px;
   --topbar-height: 56px;

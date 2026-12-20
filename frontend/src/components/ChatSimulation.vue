@@ -16,7 +16,7 @@
       <strong>{{ platformName }} · {{ scope?.profile_id ? context.name : "平台默认配置" }}{{ context.group_applied ? " · 已应用群配置" : "" }}</strong>
       <span v-if="room.source" class="muted">沿用已保存的文字上下文。</span>
       <span v-else class="muted">使用{{ scope?.profile_id ? "当前" : "默认" }}人设。</span>
-      <span class="muted">仅预览，消息不会发到平台。不执行工具、审核或读写真实记忆。</span>
+      <span class="muted">虚拟会话：群和成员都是本地假数据，不对应真实的群或账号。仅预览，消息不会发到平台，不执行工具、审核或读写真实记忆。</span>
     </div>
     <span v-else class="muted">正在读取机器人配置…</span>
     <div class="conversation" ref="history">
@@ -40,6 +40,10 @@
     </div>
     <form class="bar" @submit.prevent="addMessage">
       <AppSelect v-if="!isPrivate" v-model="state.user" :options="members" aria-label="发言身份" :disabled="busy" />
+      <button v-if="!isPrivate" type="button" class="btn ghost icon-only" title="添加虚拟成员" aria-label="添加虚拟成员"
+        :disabled="busy || state.members.length >= 20" @click="addMember"><UserPlus :size="15" aria-hidden="true" /></button>
+      <button v-if="!isPrivate" type="button" class="btn ghost icon-only" :title="'移除 ' + speaker.name" :aria-label="'移除 ' + speaker.name"
+        :disabled="busy || state.members.length <= 1" @click="removeMember"><UserMinus :size="15" aria-hidden="true" /></button>
       <input class="input" v-model="room.input" placeholder="输入测试消息" aria-label="测试消息" maxlength="10000" />
       <button class="btn" :disabled="busy || !room.input.trim()">发言</button>
     </form>
@@ -72,7 +76,8 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { getBotProfileConfig, getSimulationContext, previewChatReply, type AssistantEventDetail, type SimulationContext, type SimulationScope } from "../api";
 import { botScope } from "../lib/bot-scope";
 import AppSelect from "./AppSelect.vue";
-import { appendActions, inboundMessage, simulationDraft, simulationRoom, simulationPlatform, simulationPlatforms, newSimulation } from "../lib/observation";
+import { UserMinus, UserPlus } from "@lucide/vue";
+import { appendActions, inboundMessage, nextSimulationMember, simulationDraft, simulationRoom, simulationPlatform, simulationPlatforms, newSimulation } from "../lib/observation";
 import ReplayDraft from "./ReplayDraft.vue";
 
 const props = defineProps<{ state: ReturnType<typeof newSimulation>; event?: AssistantEventDetail }>();
@@ -94,14 +99,31 @@ function addReaction(id: number) {
   const emoji = platform.value === "telegram" ? "👍" : "76";
   room.value.reply = '<react emoji="' + emoji + '" id="' + id + '"/>' + room.value.reply;
 }
-const user = computed(() => isPrivate.value ? "20001" : props.state.user);
+const speaker = computed(() => {
+  const list = props.state.members;
+  return (isPrivate.value ? list[0] : list.find(m => m.id === props.state.user)) ?? list[0];
+});
+const user = computed(() => speaker.value.id);
 const aliases = computed(() => [...new Set(room.value.reply.match(/\bm_[0-9a-z]{5,}\b/g))]);
 const history = ref<HTMLElement>();
 const busy = ref(false);
-const members = [{ value: "20001", label: "青禾 · 20001" }, { value: "20002", label: "小鱼 · 20002" }];
+const members = computed(() => props.state.members.map(m => ({ value: m.id, label: m.name + "（虚拟）· " + m.id })));
+function addMember() {
+  const member = nextSimulationMember(props.state.members);
+  props.state.members.push(member);
+  props.state.user = member.id;
+}
+function removeMember() {
+  const list = props.state.members;
+  if (list.length <= 1) return;
+  const index = list.findIndex(m => m.id === speaker.value.id);
+  list.splice(index, 1);
+  props.state.user = list[Math.min(index, list.length - 1)].id;
+}
 const roomOptions = computed(() => {
-  const list = [{ value: "private", label: "模拟私聊 · 20001" }];
-  if (platform.value !== "weixin") list.unshift({ value: "group", label: "模拟群 · " + (platform.value === "telegram" ? "-10020090001" : "90001") });
+  const first = props.state.members[0];
+  const list = [{ value: "private", label: "虚拟私聊 · " + first.name }];
+  if (platform.value !== "weixin") list.unshift({ value: "group", label: "虚拟群 · " + (platform.value === "telegram" ? "-10020090001" : "90001") });
   if (props.state.trace.messages.length) list.push({ value: "trace", label: "事件副本 · " + (props.state.tracePrivate ? "私聊" : "群聊") });
   return list;
 });
@@ -188,7 +210,7 @@ function addMessage() {
   const r = room.value;
   if (busy.value || !r.input.trim()) return;
   const id = (r.messages[r.messages.length - 1]?.id ?? 10000) + 1;
-  const sender = user.value === "20001" ? "青禾" : "小鱼";
+  const sender = speaker.value.name;
   const text = r.input.trim();
   const inbound = inboundMessage(id, user.value, sender, text, isPrivate.value, platform.value);
   r.messages.push({ id, sender, text, inbound, reactions: [] });

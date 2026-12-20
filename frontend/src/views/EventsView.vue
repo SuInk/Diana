@@ -1833,7 +1833,9 @@ watch(hasInFlightEvents, () => syncElapsedTimer(), { immediate: true });
 
 // 进行中的主任务按「已经跑了多久」显示，与下方子任务保持同一口径，卡住时一眼看得出来。
 function pendingElapsedText(event: AssistantEventDetail): string {
-  if ((!isProcessingEvent(event) && event.decision !== "pending") || event.duration_ms) return "";
+  // 挂进接话等待批的消息，worker 登记完就收工，队列表会先写一个很短的 duration_ms；
+  // 这时评分和生成都还没完，不能拿它当结束，照样按入站时间计时。
+  if (!isInFlightEvent(event)) return "";
   const started = Date.parse(event.at);
   if (Number.isNaN(started)) return "";
   const elapsed = Math.max(0, liveNow.value - started);
@@ -1955,6 +1957,8 @@ function eventOtherModelsText(event: AssistantEventDetail): string {
   return models.map((item) => (item.calls > 1 ? `${item.model} ×${item.calls}` : item.model)).join("、");
 }
 
+const LIVE_INSERT_TOP_PX = 120;
+
 function showLatestEvents(): void {
   pendingLiveEvents.value = false;
   window.scrollTo(0, 0);
@@ -2037,7 +2041,33 @@ async function checkForNewEvents(): Promise<void> {
     return;
   }
   if (generation !== loadGeneration) return;
-  if (hasUnlistedNewest(latest.events[0], events.value.map((event) => event.id))) pendingLiveEvents.value = true;
+  if (!hasUnlistedNewest(latest.events[0], events.value.map((event) => event.id))) return;
+  // 停在列表顶部时直接把新事件插进来：机器人处理中途又发来的消息就在眼前，
+  // 不用再点一下。往下翻着读时不动列表，仍然只亮按钮。
+  if (window.scrollY <= LIVE_INSERT_TOP_PX && !observedID.value) {
+    if (await prependNewestEvents(generation)) return;
+  }
+  pendingLiveEvents.value = true;
+}
+
+async function prependNewestEvents(generation: number): Promise<boolean> {
+  const group = selectedGroup.value;
+  let fresh: AssistantEventsResponse;
+  try {
+    fresh = await getAssistantEvents(selectedRange.value, selectedResult.value, 1, EVENT_PAGE_SIZE,
+      group.startsWith(USER_PREFIX) ? "" : group.replace(GROUP_PREFIX, ""), botScope.value,
+      group.startsWith(USER_PREFIX) ? group.slice(USER_PREFIX.length) : "", searchTerm.value, "list",
+      undefined, activeCustomBounds());
+  } catch {
+    return false;
+  }
+  if (generation !== loadGeneration) return true;
+  const listed = new Set(events.value.map((event) => event.id));
+  const added = fresh.events.filter((event) => !listed.has(event.id));
+  // 新的一页和列表接不上（离开太久，中间漏了不止一页）就别硬拼，交给按钮整页刷新。
+  if (added.length === 0 || added.length === fresh.events.length) return false;
+  events.value = [...added, ...events.value];
+  return true;
 }
 
 // 支持从总览页带着筛选条件深链跳转（result、range、from/to、since/until、group、user、q、event）。
@@ -2694,9 +2724,6 @@ onBeforeUnmount(() => {
   line-height: 18px;
 }
 
-.event-debug-toggle {
-  background: var(--surface-2);
-}
 .event-debug-toggle svg {
   transition: transform 160ms ease;
 }
