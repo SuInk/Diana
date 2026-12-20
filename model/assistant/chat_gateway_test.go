@@ -224,7 +224,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "只写正文或只调 send 就结束了") || !strings.Contains(headA, "当场调用工具") {
 		t.Fatalf("missing guidance on unfinished tool requests: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "直接调用工具列表里的工具", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`, `你的形象和你的头像一样`, `{"type":"bot"}`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "直接调用工具列表里的工具", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -1241,21 +1241,14 @@ func TestChatGatewayDistinguishesGroupOwnerFromBotOwner(t *testing.T) {
 }
 
 func TestChatGatewayGroupAnswerDepth(t *testing.T) {
+	// 篇幅规则写在默认人设里（movedReplyRules），群聊和私聊都在，<rules> 里不再重复。
 	cfg := DefaultBotConfig()
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	group := MessageEvent{Kind: EventKindGroup, GroupID: "100"}
-	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	if strings.Count(head, replyProportionRule) != 1 || !strings.Contains(head, "两三句短话说清主线") || !strings.Contains(head, "推导时一次答全") {
-		t.Fatal("群聊应区分随口问图和明确要求详细解答")
-	}
-	cfg.PromptOverrides = PromptOverrides{promptReplyProportionSpec.Key: "按群里的习惯调整篇幅。"}
-	head, _ = rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	if !strings.Contains(head, "按群里的习惯调整篇幅。") || strings.Contains(head, replyProportionRule) {
-		t.Fatal("自定义回答篇幅应替换群聊默认规则")
-	}
-	head, _ = rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindPrivate}, nil, cfg, RelationshipPolicy{})
-	if strings.Contains(head, "按群里的习惯调整篇幅。") || strings.Contains(head, replyProportionRule) {
-		t.Fatal("私聊不应注入群聊篇幅规则")
+	for _, event := range []MessageEvent{{Kind: EventKindGroup, GroupID: "100"}, {Kind: EventKindPrivate}} {
+		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+		if strings.Count(head, "两三句短话说清主线") != 1 || !strings.Contains(head, "推导时一次答全") {
+			t.Fatalf("%s 应区分随口问图和明确要求详细解答", event.Kind)
+		}
 	}
 }
 

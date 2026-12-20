@@ -15,7 +15,11 @@ export function activityLevel(count: number, peak: number): number {
 /** 有数据的颜色从主题强调色混出来，换配色时跟着走；空格子是 GitHub 贡献图那样的中性浅灰。 */
 export function activityLevelColor(level: number): string {
   if (level <= 0) return "var(--activity-empty)";
-  return `color-mix(in srgb, var(--accent) ${[0, 22, 45, 70, 100][Math.min(4, level)]}%, var(--surface))`;
+  // 四档从浅到深拉开：前三档往卡片底色里混，最深一档再往文字色里压一点。原来 22/45/70/100
+  // 都只往白底里混，中间几档在浅色主题下几乎分不出来。
+  const step = Math.min(4, level);
+  if (step === 4) return "color-mix(in srgb, var(--accent-strong) 78%, var(--text))";
+  return `color-mix(in srgb, var(--accent) ${[0, 18, 48, 100][step]}%, var(--surface))`;
 }
 
 /**

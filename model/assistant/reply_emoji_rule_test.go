@@ -10,7 +10,8 @@ import (
 
 func TestChatGatewayHeadCarriesReplyPresentationRules(t *testing.T) {
 	// 主聊天走极简循环，系统提示只来自 chatGatewaySystemPromptParts；#1753 精简时
-	// 这两条掉了，模型就开始往回复里塞 emoji、拿行尾「（」当口癖。
+	// 这两条掉了，模型就开始往回复里塞 emoji、拿行尾「（」当口癖。emoji 写在人设里
+	// （movedReplyRules），括号在 <rules> 里，私聊和群聊都要能在 head 里看到。
 	cfg := DefaultBotConfig()
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	for _, event := range []MessageEvent{
@@ -19,17 +20,10 @@ func TestChatGatewayHeadCarriesReplyPresentationRules(t *testing.T) {
 	} {
 		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
 		for _, want := range []string{replyEmojiRule, replyUnclosedBracketRule} {
-			if !strings.Contains(head, want) {
-				t.Errorf("%s 主聊天 head 缺少规则 %q", event.Kind, want)
+			if strings.Count(head, want) != 1 {
+				t.Errorf("%s 主聊天 head 里规则 %q 应恰好出现一次", event.Kind, want)
 			}
 		}
-	}
-
-	// WebUI 里改过的措辞要替换默认值生效。
-	cfg.PromptOverrides = PromptOverrides{promptReplyEmojiSpec.Key: "可以偶尔用 emoji。"}
-	head, _ := rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindGroup, GroupID: "1001"}, nil, cfg, RelationshipPolicy{})
-	if !strings.Contains(head, "可以偶尔用 emoji。") || strings.Contains(head, replyEmojiRule) {
-		t.Errorf("emoji 规则的 WebUI 覆盖没有生效：%q", head)
 	}
 }
 
@@ -75,5 +69,16 @@ func TestReplyStylesDoNotForbidTrailingPunctuation(t *testing.T) {
 		if strings.Contains(prompt, "句末不打句号") || strings.Contains(prompt, "结尾不要用句号") {
 			t.Errorf("风格 %q 仍禁止自然句号：%s", style, prompt)
 		}
+	}
+}
+
+// 括号规则留在 <rules>，WebUI 里改过的措辞替换默认值生效。
+func TestChatGatewayBracketRuleOverride(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.PromptOverrides = PromptOverrides{promptReplyUnclosedBracketSpec.Key: "括号随意。"}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	head, _ := rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindGroup, GroupID: "1001"}, nil, cfg, RelationshipPolicy{})
+	if !strings.Contains(head, "- 括号随意。") || strings.Contains(head, replyUnclosedBracketRule) {
+		t.Errorf("括号规则的 WebUI 覆盖没有生效：%q", head)
 	}
 }

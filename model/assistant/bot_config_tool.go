@@ -28,35 +28,22 @@ func newDianaBotConfigTool(r *Runtime, event MessageEvent) *dianaBotConfigTool {
 }
 func (*dianaBotConfigTool) Name() string { return botConfigToolName }
 func (*dianaBotConfigTool) Description() string {
-	return "读取和修改 Diana 配置。update 改日常设置：群启停、触发词、插件开关（group_settings），接话（rules 模式省 Token）、入群欢迎（welcome_enabled）、回复行为（behavior）、插件设置（plugin_settings）、其余字段（fields）；群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；增删机器人、连接与凭据、身份与 Agent 权限、全局开关等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
+	return "读取和修改 Diana 配置。update 把接话、入群欢迎、回复行为、本群设置等要改的项写进 fields（rules 接话模式省 Token）；插件详细设置用 plugin_settings。群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；增删机器人、连接与凭据、身份与 Agent 权限、全局开关等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
 }
 func (*dianaBotConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
-		"operation":                    toolEnumParam("get 查看；update 局部修改日常设置；catalog/apply 查询和修改控制台资源；暂存的改动等主人下条消息同意后 confirm，discard 放弃。", "get", "update", "catalog", "apply", "confirm", "discard"),
-		"resource":                     toolStringParam("控制台资源名（catalog 返回）；get 带上它就按控制台资源查询。"),
-		"resource_action":              toolStringParam("apply 的操作名（catalog 返回的 actions 之一，如 update、delete）。"),
-		"target":                       toolStringParam("控制台资源标识；机器人默认当前机器人；插件用插件 ID，也可写插件名称或它提供的工具名。"),
-		"payload":                      map[string]any{"type": "object", "additionalProperties": map[string]any{}, "description": "apply 改动的字段；更新为补丁，数组按完整列表替换；不可把脱敏占位符作为新值。"},
-		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。主人可带 group_id（另一台机器人再带 profile_id）改别的群。", "group", "bot"),
-		"section":                      toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
-		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，只回 @、引用和称呼。", "off", "low", "medium", "high", "max"),
-		"proactive_mode":               toolEnumParam("主动接话触发模式：semantic 调评分模型判断；rules 按本地信号调整 rule_chance 后抽签；random 按 rule_chance 固定概率抽签；mention 只回 @、引用和称呼，不主动接话。后三种不调评分模型。", "semantic", "rules", "random", "mention"),
-		"rule_chance":                  toolIntParam("rules、random 模式的接话概率（百分比）：rules 以它为基础按本地信号调整，random 固定用它；100 总是接话，0 只回应明确触发。", 0, 100),
-		"chat_level":                   toolEnumParam("闲聊档位，按本群近一小时的插话需求动态控制频率；always 不限频率。", "off", "minimal", "low", "medium", "high", "always"),
-		"cooldown_seconds":             toolIntParam("rules、random 模式的随机接话冷却秒数，0 关闭；semantic 模式没有冷却。", 0, 3600),
-		"minimum_reply_member_level":   toolIntParam("最低回复成员等级，仅 OneBot 群。", 0, maximumReplyMemberLevel),
-		"welcome_enabled":              toolBoolParam("内置入群欢迎开关；重复开启仅更新配置，不创建事件任务。"),
-		"welcome_message":              toolStringParam("固定欢迎词，也作为 LLM 或模板模式的回落文本。"),
-		"welcome_mode":                 toolEnumParam("固定文本、随机模板或 LLM 按人设生成。", "fixed", "template", "llm"),
-		"welcome_templates":            toolStringArrayParam("欢迎模板池，最多 50 条，每条最多 200 字。"),
-		"welcome_llm_cooldown_seconds": toolIntParam("每群 LLM 欢迎冷却秒数；0 使用机器人或系统默认值，冷却期间回落文本。", 0, 86400),
-		"behavior":                     behaviorSettingsSchema(),
-		"clear_group_overrides":        toolBoolParam("仅 scope=bot 且带 behavior 时可用：同时清掉各群对这些项的单独设置，让机器人级的值在所有群生效。单独设置过的群列在返回的 behavior.group_overrides 里。"),
-		"group_settings":               groupSettingsSchema(),
-		"plugin":                       toolStringParam("get 时查看该插件 ID 的详细设置：可改的键、类型、选项和当前生效值。"),
-		"plugin_settings":              pluginSettingsSchema(),
-		"fields":                       fieldsSchema(),
-		"list_fields":                  toolBoolParam("get 时列出本层可在聊天里改的配置键和当前值。"),
+		"operation":             toolEnumParam("get 查看；update 局部修改日常设置；catalog/apply 查询和修改控制台资源；暂存的改动等主人下条消息同意后 confirm，discard 放弃。", "get", "update", "catalog", "apply", "confirm", "discard"),
+		"resource":              toolStringParam("控制台资源名（catalog 返回）；get 带上它就按控制台资源查询。"),
+		"resource_action":       toolStringParam("apply 的操作名（catalog 返回的 actions 之一，如 update、delete）。"),
+		"target":                toolStringParam("控制台资源标识；机器人默认当前机器人；插件用插件 ID，也可写插件名称或它提供的工具名。"),
+		"payload":               map[string]any{"type": "object", "additionalProperties": map[string]any{}, "description": "apply 改动的字段；更新为补丁，数组按完整列表替换；不可把脱敏占位符作为新值。"},
+		"scope":                 toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。主人可带 group_id（另一台机器人再带 profile_id）改别的群。", "group", "bot"),
+		"section":               toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
+		"clear_group_overrides": toolBoolParam("仅 scope=bot 且 fields 里改了回复行为时可用：同时清掉各群对这些项的单独设置，让机器人级的值在所有群生效。单独设置过的群列在返回的 behavior.group_overrides 里。"),
+		"plugin":                toolStringParam("get 时查看该插件 ID 的详细设置：可改的键、类型、选项和当前生效值。"),
+		"plugin_settings":       pluginSettingsSchema(),
+		"fields":                fieldsSchema(),
+		"list_fields":           toolBoolParam("get 时列出可改的设置项（含说明和可选值）、本层其余配置键和当前值；不确定键名或取值时先查。"),
 	}))
 }
 
@@ -73,6 +60,21 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		return "", fmt.Errorf("机器人运行时不可用")
 	}
 	op := t.CanonicalOperation(input)
+	switch op {
+	case "update":
+		lifted, err := liftBotConfigSettingKeys(input)
+		if err != nil {
+			return "", err
+		}
+		input = lifted
+	case "apply":
+		// apply 的改动以前单独叫 payload，现在和 update 一样写进 fields；老调用的 payload 照样认。
+		if _, ok := input["payload"]; !ok {
+			if fields, ok := input["fields"]; ok {
+				input = withConfigKey(input, "payload", fields, "fields")
+			}
+		}
+	}
 	// 暂存待确认的改动按会话记，主人的确认从发起的会话来，所以只有 get/update 跟着换到目标群。
 	if op == "get" || op == "update" {
 		if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
@@ -176,11 +178,11 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		if raw, ok := input["desire_level"]; ok {
 			level, ok := raw.(string)
 			if !ok {
-				return "", fmt.Errorf("desire_level 必须是档位名称")
+				return "", fmt.Errorf("desire_level 只能是 off、low、medium、high 或 max")
 			}
 			desire, valid := map[string]int{"off": 0, "low": 25, "medium": 50, "high": 75, "max": 100}[level]
 			if !valid {
-				return "", fmt.Errorf("无效回复欲望档位")
+				return "", fmt.Errorf("desire_level 只能是 off、low、medium、high 或 max")
 			}
 			prefs.Desire = desire
 			// 语义判断下关话痨就是切到「仅 @ 和提及」，重新打开时切回语义判断。
@@ -201,7 +203,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		if raw, exists := input["chat_level"]; exists {
 			level, ok := raw.(string)
 			if !ok || !validParticipationLevel(level) {
-				return "", fmt.Errorf("无效评分档位 chat_level")
+				return "", fmt.Errorf("chat_level 只能是 off、minimal、low、medium、high 或 always")
 			}
 			if level == "extreme" {
 				level = "high" // 「频繁参与」已去掉，见 chatLevel
@@ -332,7 +334,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 			update.Fields = fieldPatch
 		}
 		if !changed && !update.UpdatesWelcome() {
-			return "", fmt.Errorf("至少提供一项要修改的机器人设置")
+			return "", fmt.Errorf("至少在 fields 里写一项要修改的设置，如 fields={\"desire_level\":\"low\"}；键名和取值用 operation=get、list_fields=true 查")
 		}
 		// 机器人级只改了插件设置时，不必重写机器人配置。
 		botSettingsChanged := participationChanged || len(behavior) > 0 || update.UpdatesWelcome() || len(update.Fields) > 0
@@ -445,15 +447,16 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 			return "", err
 		}
 	}
-	var fieldsView any
+	var fieldsView, settingKeysView any
 	if listFields, _ := input["list_fields"].(bool); listFields {
+		settingKeysView = botConfigSettingParams()
 		if scope == "group" {
 			fieldsView = editableFieldsView(group, groupFieldRejection)
 		} else {
 			fieldsView = editableFieldsView(PayloadFromConfig(effective), botFieldRejection)
 		}
 	}
-	data, err := json.Marshal(map[string]any{"ok": true, "pending": pendingView, "plugin_settings": pluginView, "fields": fieldsView, "action": op, "section": section, "scope": scope, "bot_profile_id": base.ID, "group_id": groupID, "operator_role": role, "proactive": proactiveModeView(prefs), "welcome": secretmask.ChatConfigValue(welcomeSettingsFromConfig(effective)), "behavior": behaviorView, "group_settings": t.groupSettingsView(scope, group, effective), "minimum_reply_member_level": minimum, "message": message})
+	data, err := json.Marshal(map[string]any{"ok": true, "pending": pendingView, "plugin_settings": pluginView, "setting_keys": settingKeysView, "fields": fieldsView, "action": op, "section": section, "scope": scope, "bot_profile_id": base.ID, "group_id": groupID, "operator_role": role, "proactive": proactiveModeView(prefs), "welcome": secretmask.ChatConfigValue(welcomeSettingsFromConfig(effective)), "behavior": behaviorView, "group_settings": t.groupSettingsView(scope, group, effective), "minimum_reply_member_level": minimum, "message": message})
 	return string(data), err
 }
 
@@ -617,4 +620,16 @@ func (t *dianaBotConfigTool) resolvePendingConfig(ctx context.Context, op string
 	}
 	data, err := json.Marshal(map[string]any{"ok": true, "action": op, "applied": redactedPendingPatch(patch), "message": "已确认，连接类设置已生效，连接可能短暂重连"})
 	return string(data), err
+}
+
+// withConfigKey 返回 input 的浅拷贝：设上 key，去掉 drop。
+func withConfigKey(input map[string]any, key string, value any, drop string) map[string]any {
+	out := make(map[string]any, len(input))
+	for k, v := range input {
+		if k != drop {
+			out[k] = v
+		}
+	}
+	out[key] = value
+	return out
 }

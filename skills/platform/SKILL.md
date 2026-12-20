@@ -66,7 +66,7 @@ description: 通过当前平台跨平台读取群资料和成员、撤回机器�
 
 ## Diana 自己的回复行为
 
-Diana 插不插话不是平台属性。要停止主动回复，用 `bot_config` 设 `desire_level=off`，不是平台禁言。不想理某个人又不想动平台，用 `reply_block`。本地图片和头像比对用只读的 `match_avatar` 工具。
+Diana 插不插话不是平台属性。要停止主动回复，用 `bot_config` 在 `fields` 里设 `desire_level=off`，不是平台禁言。不想理某个人又不想动平台，用 `reply_block`。本地图片和头像比对用只读的 `match_avatar` 工具。
 
 ## 处理结果
 

@@ -32,6 +32,9 @@ var toolDescriptionBudgetExemptions = map[string]string{
 	// 照参考项目把几种常见查法的示例写进描述，超出的部分就是这些示例；生产回放
 	// 验证的是带示例的这一份，没有单独验证过删掉示例的版本。
 	"history_tool.go:读取本地聊天记录，或": "回放验证过的查询示例",
+	// 接话、欢迎、回复行为这些参数收进 fields 后只在这里列键名。12-20 用 devin/swe-2 回放，
+	// 只写「回复行为各项」不列键名时「长回复别再拆成好几条发了」3 次里 2 次口头答应不调工具。
+	"bot_config_fields.go:要改的设置 {键:值": "回放验证过：不列键名模型不知道能改",
 }
 
 var toolParamHelper = regexp.MustCompile(`^tool[A-Za-z]*Param$`)
