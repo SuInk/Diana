@@ -139,3 +139,38 @@ func TestCardLabelDisplayVersusPrompt(t *testing.T) {
 		t.Fatalf("prompt got %q", got)
 	}
 }
+
+// 生产 2026-12-21：模型把独白包成 <meta name="think">…</meta> 当第一条发了出去。
+func TestSanitizeOutgoingDropsThinkBlocks(t *testing.T) {
+	if _, dropped := sanitizeOutgoingMessagePlaceholders(OutgoingMessage{Text: `<meta name="think">Banter back, short.</meta>`}, PlatformOneBotV11); !dropped {
+		t.Fatal("think-only message should be dropped")
+	}
+	if got := sanitizeOutgoingPlaceholders("<thinking>x</thinking>发什么财", PlatformOneBotV11); got != "发什么财" {
+		t.Fatalf("got %q", got)
+	}
+	if got := sanitizeOutgoingPlaceholders(`<meta charset="utf-8">`, PlatformOneBotV11); got != `<meta charset="utf-8">` {
+		t.Fatalf("unrelated meta must stay, got %q", got)
+	}
+}
+
+func TestUnknownMarkupOnly(t *testing.T) {
+	drop := []string{`<meta name="think">独白</meta>`, "<note>想一下</note>", "<inner_monologue>x</inner_monologue>"}
+	keep := []string{
+		"<b>重点</b>", "<div>正文</div>", "<at>100200</at>", "<sticker>猫猫</sticker>",
+		`<!doctype html><meta charset="utf-8"><title>x</title>`, "<div><p>嵌套</p></div>",
+		"```html\n<note>x</note>\n```", "正常说话 <note>x</note>", "<note></note>",
+	}
+	for _, text := range drop {
+		if !unknownMarkupOnly(text) {
+			t.Errorf("%q should be dropped", text)
+		}
+	}
+	for _, text := range keep {
+		if unknownMarkupOnly(text) {
+			t.Errorf("%q should be kept", text)
+		}
+	}
+	if _, dropped := sanitizeOutgoingMessagePlaceholders(OutgoingMessage{Text: "<note>Banter back</note>"}, PlatformTelegram); !dropped {
+		t.Fatal("unknown-tag-only message should not be sent")
+	}
+}

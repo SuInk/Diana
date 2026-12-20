@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 // 收消息时写进模型上下文的媒体占位统一用 XML 标签，和 OneBot 已有的 <image message_id=…/>、
@@ -197,6 +199,7 @@ func sanitizeOutgoingPlaceholders(text, platform string) string {
 		return text
 	}
 	original := text
+	text = agent.StripThinkBlocks(text)
 	text = outgoingFaceTagPattern.ReplaceAllStringFunc(text, func(tag string) string {
 		match := outgoingFaceTagPattern.FindStringSubmatch(tag)
 		entry, ok := lookupQQFace(match[1])
@@ -257,6 +260,54 @@ func sanitizeOutgoingMessagePlaceholders(msg OutgoingMessage, platform string) (
 		}
 		msg.Segments = segments
 	}
+	// 整条只是一个不认识的标签包着一段话（模型换个壳写的独白），这条不当话发。
+	if hadText && unknownMarkupOnly(msg.Text) && len(msg.Segments) == 0 {
+		msg.Text = ""
+	}
 	dropped := hadText && outgoingMessageEmpty(msg) && msg.Card == nil && len(msg.Buttons) == 0
 	return msg, dropped
+}
+
+// outgoingSingleElementPattern 匹配整条恰好是一个元素：<name …>纯文字</name>，里面不再有标签。
+var outgoingSingleElementPattern = regexp.MustCompile(`(?s)^<([A-Za-z][A-Za-z0-9_:-]*)(?:\s[^<>]*)?>([^<>]*)</([A-Za-z][A-Za-z0-9_:-]*)>$`)
+
+// outgoingKnownTags 是 Diana 自己的控制标签和入站占位，整条是它们时交给各自的逻辑处理。
+var outgoingKnownTags = map[string]bool{
+	"at": true, "quote": true, "sticker": true, "image": true, "face": true, "silent": true, "send": true,
+}
+
+// htmlVoidElements 是 HTML 里不能带内容的空元素：<meta>文字</meta> 在 HTML 里本身就不成立，
+// 这次漏出去的 <meta name="think">…</meta> 就是这种。
+var htmlVoidElements = map[string]bool{
+	"area": true, "base": true, "br": true, "col": true, "embed": true, "hr": true, "img": true,
+	"input": true, "link": true, "meta": true, "source": true, "track": true, "wbr": true,
+}
+
+// htmlContentElements 是常见的能带内容的 HTML 元素：整条发一个 <b>重点</b>、<div>…</div>
+// 可能是真想发的 HTML，放行。
+var htmlContentElements = map[string]bool{
+	"a": true, "abbr": true, "article": true, "aside": true, "b": true, "blockquote": true, "body": true,
+	"button": true, "caption": true, "code": true, "del": true, "details": true, "div": true, "em": true,
+	"footer": true, "form": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"head": true, "header": true, "html": true, "i": true, "kbd": true, "label": true, "li": true,
+	"main": true, "mark": true, "nav": true, "ol": true, "option": true, "p": true, "pre": true,
+	"q": true, "s": true, "samp": true, "script": true, "section": true, "select": true, "small": true,
+	"span": true, "strong": true, "style": true, "sub": true, "summary": true, "sup": true, "table": true,
+	"td": true, "textarea": true, "th": true, "title": true, "tr": true, "u": true, "ul": true, "var": true,
+}
+
+// unknownMarkupOnly 报告整条是不是只有一个不认识的标签包着纯文字：标签名既不是 Diana
+// 的控制标签，也不是能带内容的 HTML 元素（HTML 空元素带了内容也算）。白名单思路，模型
+// 换什么壳写独白（<think>、<note>、<meta name="think">）都不用再一个个补。代码块、
+// 整页 HTML（<!doctype …>）、有嵌套标签的片段都不会命中。
+func unknownMarkupOnly(text string) bool {
+	match := outgoingSingleElementPattern.FindStringSubmatch(strings.TrimSpace(text))
+	if match == nil || !strings.EqualFold(match[1], match[3]) || strings.TrimSpace(match[2]) == "" {
+		return false
+	}
+	name := strings.ToLower(match[1])
+	if outgoingKnownTags[name] || strings.HasPrefix(name, "diana-") {
+		return false
+	}
+	return htmlVoidElements[name] || !htmlContentElements[name]
 }

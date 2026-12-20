@@ -9,7 +9,10 @@ import (
 )
 
 var (
-	plainTextThinkPattern = regexp.MustCompile(`(?is)<think>.*?</think>`)
+	// plainTextThinkPattern 认模型写在正文里的思考块：<think>、<thinking>，以及换了个壳的
+	// <meta name="think">…</meta>（生产 2026-12-21：模型把一句英文独白包成这样，连同后面
+	// 的回复一起发进了群）。
+	plainTextThinkPattern = regexp.MustCompile(`(?is)<(think|thinking)\b[^>]*>.*?</(?:think|thinking)>|<meta\s+name\s*=\s*["']?(?:think|thinking)["']?[^>]*>.*?</meta>`)
 	// 开头是 <silent> 就整轮静默，标记后面跟的话当成静默理由：模型偶尔不写 reason，
 	// 直接在 <silent/> 后补一句（生产 2026-12-06：「<silent/>图还在画，等出图」），
 	// 以前只认整条恰好是 <silent/>，这句连同标记一起发进了群。
@@ -19,6 +22,14 @@ var (
 	plainTextSilentReasonPattern  = regexp.MustCompile(`(?is)\breason\s*=\s*(?:"([^"]*)"|'([^']*)')`)
 )
 
+// StripThinkBlocks 去掉正文里的思考块（见 plainTextThinkPattern），发送出口也用它兜底。
+func StripThinkBlocks(text string) string {
+	if !strings.Contains(text, "<") {
+		return text
+	}
+	return plainTextThinkPattern.ReplaceAllString(text, "")
+}
+
 // parsePlainTextReplyOutput 解析纯文本直出模式下模型的输出：
 //  1. 剥离模型可能附带的 <think>...</think> 思考块；
 //  2. 剥离外层残留的 <send>...</send> 标签，避免旧协议习惯泄漏到静默判断或正文；
@@ -27,7 +38,7 @@ var (
 //  4. 正文里残留的 XML 工具调用剥掉（send 里的正文救回来），只剩调用时静默；
 //  5. 其余正文去掉夹在中间的 silent 标记后返回。
 func parsePlainTextReplyOutput(raw string) (text string, silent bool, silentReason string) {
-	cleaned := strings.TrimSpace(plainTextThinkPattern.ReplaceAllString(raw, ""))
+	cleaned := strings.TrimSpace(StripThinkBlocks(raw))
 	if match := plainTextOuterSendTagPattern.FindStringSubmatch(cleaned); len(match) == 2 && !strings.Contains(strings.ToLower(match[1]), "</send>") {
 		cleaned = strings.TrimSpace(match[1])
 	}
