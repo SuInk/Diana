@@ -45,6 +45,38 @@ const slangResearchPrompt = `你是群聊黑话查证员。给你一个群聊里
 
 只输出一个 JSON 对象：{"confirmed":true或false,"meaning":"","example":"","sources":[]}`
 
+// slangBareTermPrompt 和 slangCompareInferencePrompt 照搬 MaiBot
+// （prompts/zh-CN/main/learning/jargon_inference_content_only.prompt、
+// jargon_compare_inference.prompt），只把模板转义的双花括号还原成单个。
+// 只给词本身问一次，和联网查实的释义对比：意思差不多，说明模型不靠语境也懂
+// （www、绝绝子这类），记进笔记本只会把用法说明塞进上下文，不会帮它多懂什么。
+const slangBareTermPrompt = `**词条内容**
+%s
+
+请仅根据这个词条本身，推断其含义。
+- 如果这是一个黑话、俚语或网络用语，请推断其含义
+- 如果含义明确（常规词汇），也请说明
+
+以 JSON 格式输出：
+{
+  "meaning": "详细含义说明（包含使用场景、来源、具体解释等）"
+}`
+
+const slangCompareInferencePrompt = `**推断结果1（基于上下文）**
+%s
+
+**推断结果2（仅基于词条）**
+%s
+
+请比较这两个推断结果，判断它们是否相同或类似。
+请忽略细微的差别，关注主要含义是否相似
+
+以 JSON 格式输出：
+{
+  "is_similar": true/false,
+  "reason": "判断理由"
+}`
+
 type slangResearchVerdict struct {
 	Confirmed bool     `json:"confirmed"`
 	Meaning   string   `json:"meaning"`
@@ -143,6 +175,13 @@ func (r *Runtime) researchSlangCandidateWith(ctx context.Context, event MessageE
 	meaning := TruncateNotebookText(verdict.Meaning, slangMeaningMaxRunes)
 	if !verdict.Confirmed || meaning == "" {
 		return r.deferSlangCandidate(ctx, store, candidate, now, nil)
+	}
+	common, err := r.slangTermSelfEvident(ctx, event, candidate.Term, meaning)
+	if err != nil {
+		return r.deferSlangCandidate(ctx, store, candidate, now, fmt.Errorf("bare term check: %w", err))
+	}
+	if common {
+		return store.UpdateSlangCandidate(ctx, candidate.ProfileID, candidate.GroupID, candidate.Term, SlangCandidateKnown, candidate.NextThreshold, false, now)
 	}
 	// 查证期间有人手动记了或删了这个词，以人为准。
 	if r.slangTermKnown(ctx, notebook, event, candidate.Term) {
@@ -254,6 +293,58 @@ func (r *Runtime) judgeSlangCandidate(ctx context.Context, event MessageEvent, c
 		return slangResearchVerdict{}, err
 	}
 	return parseSlangResearchVerdict(raw)
+}
+
+// slangTermSelfEvident 照 MaiBot 的 infer_meaning：只给词本身推断一次，再和查实的
+// 释义比，相似就是模型本来就懂的词。MaiBot 的推断 1 是只看群聊上下文的推断，这里
+// 换成联网查实的释义，它同样来自上下文，而且更可靠。
+func (r *Runtime) slangTermSelfEvident(ctx context.Context, event MessageEvent, term, meaning string) (bool, error) {
+	ctx = withLLMUsageContext(withLLMUsagePurpose(ctx, "slang_research"), event)
+	bareRaw, err := r.slangResearchCall(ctx, fmt.Sprintf(slangBareTermPrompt, term))
+	if err != nil {
+		return false, err
+	}
+	var bare struct {
+		Meaning string `json:"meaning"`
+	}
+	if err := decodeSlangJSON(bareRaw, &bare); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(bare.Meaning) == "" {
+		return false, nil
+	}
+	first, _ := json.Marshal(map[string]string{"meaning": meaning})
+	second, _ := json.Marshal(map[string]string{"meaning": strings.TrimSpace(bare.Meaning)})
+	compareRaw, err := r.slangResearchCall(ctx, fmt.Sprintf(slangCompareInferencePrompt, first, second))
+	if err != nil {
+		return false, err
+	}
+	var compared struct {
+		IsSimilar bool `json:"is_similar"`
+	}
+	if err := decodeSlangJSON(compareRaw, &compared); err != nil {
+		return false, err
+	}
+	return compared.IsSimilar, nil
+}
+
+func (r *Runtime) slangResearchCall(ctx context.Context, prompt string) (string, error) {
+	return r.runLLMMemoryProvider(ctx, func(client LLMProvider) (string, error) {
+		response, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: prompt}}})
+		if err != nil {
+			return "", err
+		}
+		return response.Text, nil
+	})
+}
+
+func decodeSlangJSON(raw string, out any) error {
+	raw = strings.TrimSpace(stripJSONCodeFence(raw))
+	start := strings.Index(raw, "{")
+	if start < 0 {
+		return fmt.Errorf("no JSON object in slang reply")
+	}
+	return json.NewDecoder(strings.NewReader(raw[start:])).Decode(out)
 }
 
 func parseSlangResearchVerdict(raw string) (slangResearchVerdict, error) {
