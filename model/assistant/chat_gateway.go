@@ -163,11 +163,6 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		break
 	}
 	perm := relationshipPermissionContextForEvent(event, relationship, cfg)
-	// 群里主人可能只出现在较早的消息里，<owner> 标的是账号，不是本轮发言者。
-	// 给非主人也写明称呼，避免沿用上一轮对别人的称呼。保留管理员及自定义身份说明。
-	if event.Kind == EventKindGroup && !relationship.Owner && perm == "" {
-		perm = speakerIdentityLine("本条发言者不是机器人主人。即使是群主也不要叫主人，直接接话即可。")
-	}
 	appendPromptSection(&tail, perm)
 	var voiceCallBlock strings.Builder
 	appendPromptSection(&voiceCallBlock, r.persistentVoicePrompt(context.Background(), event, cfg))
@@ -182,93 +177,6 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		wrapXMLSection(&tail, "voice_mode", voiceText)
 	}
 	return strings.TrimSpace(head.String()), strings.TrimSpace(tail.String())
-}
-
-// 群聊的主人和本轮发言者一起写进提示，不留在常驻资料里。
-func (r *Runtime) chatGatewayStableTail(event MessageEvent, cfg BotConfig, history []MessageEvent) string {
-	if event.Kind == EventKindGroup {
-		return ""
-	}
-	return chatGatewayOwnerHint(cfg, event, history)
-}
-
-func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
-	return chatGatewayOwnerHintNamed(cfg, event, history, "")
-}
-
-// chatGatewayOwnerHintNamed 的 profileName 是人员画像里记的主人昵称：主人最近没在本群
-// 说话时，历史里取不到昵称，只剩「你的主人是 u_xxx」一个别名，模型认得账号却叫不出人。
-func chatGatewayOwnerHintNamed(cfg BotConfig, event MessageEvent, history []MessageEvent, profileName string) string {
-	owner := strings.TrimSpace(cfg.OwnerID)
-	if owner == "" {
-		return ""
-	}
-	if event.Kind == EventKindGroup {
-		return groupOwnerHint(cfg, event, history, owner, profileName)
-	}
-	if !ownerAppears(cfg, owner, append([]MessageEvent{event}, history...)) {
-		return ""
-	}
-	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
-		return "<owner>\nTelegram @" + handle + "\n</owner>"
-	}
-	return "<owner>\nuser_id=" + owner + "\n</owner>"
-}
-
-// 复用聊天记录的“昵称（账号）”。只按账号核对本群的真实发言，不从引用正文、
-// 自称或别的群找昵称。本群历史里没有时用人员画像里的昵称，再没有才只给账号。
-func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, owner, profileName string) string {
-	label := func(e MessageEvent) string {
-		// 名片不能另起一行、闭合标签或伪造身份。
-		if strings.ContainsAny(e.SenderName, "<>\r\n\u2028\u2029") || len([]rune(e.SenderName)) > 48 {
-			e.SenderName = ""
-		}
-		return promptSenderIdentity(e)
-	}
-	speaker := label(event)
-	if cfg.IsOwnerEvent(event) {
-		return "<owner>当前发言者" + speaker + "就是你的主人。</owner>"
-	}
-	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
-		owner = "Telegram @" + handle
-	} else if profileName = strings.TrimSpace(profileName); profileName != "" {
-		named := event
-		named.UserID, named.SenderName = owner, profileName
-		owner = label(named)
-	}
-	for i := len(history) - 1; i >= 0; i-- {
-		item := history[i]
-		if item.Kind != EventKindGroup || item.GroupID != event.GroupID || !samePromptGroupScope(event, item) || item.Outbound || item.SenderIsBot {
-			continue
-		}
-		if !item.linkedOwner && cfg.IsOwnerEvent(item) {
-			owner = label(item)
-			break
-		}
-	}
-	return "<owner>你的主人是" + owner + "。当前发言者是" + speaker + "。按账号认人，别主动报账号。直接用“你”接话，不沿用旧称呼，也不用纠正对方的叫法。</owner>"
-}
-
-// ownerProfileName 读人员画像里记的主人昵称，给 groupOwnerHint 兜底。主人自己发言时
-// 用不上，不读库；画像没开或读失败就留空，照旧只给账号。
-func (r *Runtime) ownerProfileName(event MessageEvent, cfg BotConfig) string {
-	owner := strings.TrimSpace(cfg.OwnerID)
-	if r == nil || owner == "" || cfg.IsOwnerEvent(event) {
-		return ""
-	}
-	r.mu.RLock()
-	store := r.userMemory
-	r.mu.RUnlock()
-	if store == nil {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), notebookLookupTimeout)
-	defer cancel()
-	profile, found, err := store.GetUserMemory(ctx, strings.TrimSpace(event.ProfileID), owner)
-	if err != nil || !found {
-		return ""
-	}
-	return strings.TrimSpace(profile.DisplayName)
 }
 
 func chatGatewayMessageTime(event MessageEvent, now time.Time) time.Time {

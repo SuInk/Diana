@@ -173,7 +173,7 @@ func relationshipPermissionContextForEvent(event MessageEvent, policy Relationsh
 }
 
 // capabilityPermissionRule 对谁都一样，放在稳定头部；普通成员默认状态不再逐轮在尾部重复下发。
-const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；默认把发言者视为普通成员（无主人与宿主机访问权限），仅当本轮明确标出主人或管理员时按标注处理；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
+const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；默认把发言者视为普通成员（无管理与宿主机访问权限），仅当本轮 <speaker_identity> 标出权限时按标注处理；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
 
 // Public status contains no host paths, credentials, account IDs or command schemas.
 func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
@@ -198,16 +198,16 @@ func speakerIdentityLine(text string) string {
 }
 
 const (
-	promptSpeakerOwner           = "主人（按本轮账号和当前配置核验，仅指机器人主人，不代表群身份）。"
-	promptSpeakerNotOwner        = "不是主人（按本轮账号和当前配置核验，不代表群身份）。"
-	promptSpeakerAdmin           = "主人指定的管理员，不是主人（按本轮账号和当前配置核验，不代表群身份）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
-	promptSpeakerOwnerPrivate    = "主人（按本轮账号和当前配置核验）。"
-	promptSpeakerNotOwnerPrivate = "不是主人（按本轮账号和当前配置核验）。"
-	promptSpeakerAdminPrivate    = "主人指定的管理员，不是主人（按本轮账号和当前配置核验）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
+	promptSpeakerOwner           = "有全部权限（按本轮账号和当前配置核验，不代表群身份）。"
+	promptSpeakerNotOwner        = "没有管理权限（按本轮账号和当前配置核验，不代表群身份）。"
+	promptSpeakerAdmin           = "机器人管理员（按本轮账号和当前配置核验，不代表群身份）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有拥有全部权限的账号能改：被要求增减机器人管理员时，说明需要那个账号来设置。"
+	promptSpeakerOwnerPrivate    = "有全部权限（按本轮账号和当前配置核验）。"
+	promptSpeakerNotOwnerPrivate = "没有管理权限（按本轮账号和当前配置核验）。"
+	promptSpeakerAdminPrivate    = "机器人管理员（按本轮账号和当前配置核验）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有拥有全部权限的账号能改：被要求增减机器人管理员时，说明需要那个账号来设置。"
 )
 
 var (
-	promptSpeakerOwnerSpec    = tailSpec("speaker_identity.owner", "发言者身份：主人", "当前发言者是主人时，写在 <speaker_identity> 标签里，简要说明当前机器人主人身份，不推断群身份。", promptSpeakerOwner)
-	promptSpeakerNotOwnerSpec = tailSpec("speaker_identity.not_owner", "发言者身份：不是主人", "当前发言者不是主人时，写在 <speaker_identity> 标签里，明说不具备主人能力。", promptSpeakerNotOwner)
-	promptSpeakerAdminSpec    = tailSpec("speaker_identity.admin", "发言者身份：管理员", "当前发言者是主人指定的管理员时，写在 <speaker_identity> 标签里：说明拥有管理权限，但不是主人。", promptSpeakerAdmin)
+	promptSpeakerOwnerSpec    = tailSpec("speaker_identity.owner", "发言者身份：全部权限", "当前发言者是机器人主人账号时，写在 <speaker_identity> 标签里，只说有全部权限，不写称呼，不推断群身份；怎么称呼由人设里的 {{owner}} 决定。", promptSpeakerOwner)
+	promptSpeakerNotOwnerSpec = tailSpec("speaker_identity.not_owner", "发言者身份：无管理权限", "当前发言者不是机器人主人账号时，写在 <speaker_identity> 标签里，明说没有管理权限。", promptSpeakerNotOwner)
+	promptSpeakerAdminSpec    = tailSpec("speaker_identity.admin", "发言者身份：管理员", "当前发言者是机器人管理员时，写在 <speaker_identity> 标签里：说明拥有管理权限。", promptSpeakerAdmin)
 )

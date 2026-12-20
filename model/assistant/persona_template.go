@@ -22,8 +22,31 @@ const personaChatStyleHeading = "## 闲聊口吻"
 // titles) are stripped before sending to the model.
 func (cfg BotConfig) personaPrompt() string {
 	text := stripLeadingPersonaTitle(cfg.SystemPrompt)
+	text = expandPersonaOwner(text, strings.TrimSpace(cfg.OwnerID))
 	return strings.ReplaceAll(text, "{{name}}", NormalizeProfileName(cfg.Name))
 }
+
+// expandPersonaOwner 把 {{owner}} 换成配置里的主人账号：怎么称呼、怎么对待这个账号由人设
+// 自己写，运行时提示里不再说「主人」。发给模型前隐私代理会把账号换成和聊天记录一致的别名
+// （主人账号每轮都登记进别名表）。没配主人时整行去掉，免得留下没对象的句子。
+func expandPersonaOwner(text, owner string) string {
+	if !strings.Contains(text, personaOwnerToken) {
+		return text
+	}
+	if owner != "" {
+		return strings.ReplaceAll(text, personaOwnerToken, owner)
+	}
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !strings.Contains(line, personaOwnerToken) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+const personaOwnerToken = "{{owner}}"
 
 // personaHeadPrompt 是主聊天系统提示词开头的人设：去掉「## 闲聊口吻」一节，
 // 那一节由 personaChatStyle 接到请求末尾。

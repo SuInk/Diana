@@ -345,6 +345,8 @@ func (r *Runtime) withIdentityPrivacyContextVerifying(ctx context.Context, event
 		ctx = withIdentityPrivacyScope(ctx, scope)
 	}
 	scope.register(cfg.OwnerIDForEvent(event), "bot_owner")
+	// 人设里的 {{owner}} 展开成配置的主人账号，关联账号发言时它和上面那个不同，也要换成别名。
+	scope.register(strings.TrimSpace(cfg.OwnerID), "bot_owner")
 	scope.register(firstNonEmpty(cfg.BotAccount, event.SelfID), "bot")
 	scope.register(event.UserID, "user")
 	scope.register(event.GroupID, "group")

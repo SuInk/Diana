@@ -170,8 +170,7 @@ func TestChatGatewayListsNoStickerCatalog(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	rt.SetMessageHistoryStore(store)
 	head, tail := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	stable := rt.chatGatewayStableTail(group, cfg, nil)
-	for _, part := range []string{head, tail, stable} {
+	for _, part := range []string{head, tail} {
 		if strings.Contains(part, stickerShortID(hash)) || strings.Contains(part, "sticker_catalog") {
 			t.Fatalf("主聊天不该列贴纸目录：%q", part)
 		}

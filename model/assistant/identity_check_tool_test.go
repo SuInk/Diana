@@ -98,7 +98,7 @@ func TestIdentityCheckAvailableToNonOwner(t *testing.T) {
 // 默认发言者为普通成员（在稳定头部说明），仅主人或管理员时在尾部显式标注身份。
 func TestRelationshipContextStatesOwnershipBothWays(t *testing.T) {
 	ownerCtx := relationshipPermissionContext(RelationshipPolicy{Owner: true})
-	if !strings.Contains(ownerCtx, "<speaker_identity>主人") {
+	if !strings.Contains(ownerCtx, "<speaker_identity>有全部权限") {
 		t.Fatalf("主人身份未明确声明: %s", ownerCtx)
 	}
 	strangerCtx := relationshipPermissionContext(RelationshipPolicy{})
