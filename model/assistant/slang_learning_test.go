@@ -235,16 +235,53 @@ func observedSlangCandidate(t *testing.T, store *slangNotebookStore, term string
 	return candidate
 }
 
+// sequencedSlangProvider 按调用顺序依次返回回复，并记下每次请求。
+type sequencedSlangProvider struct {
+	mu       sync.Mutex
+	replies  []string
+	requests []llm.GenerateRequest
+}
+
+func (p *sequencedSlangProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	reply := p.replies[min(len(p.requests), len(p.replies)-1)]
+	p.requests = append(p.requests, req)
+	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: reply}, nil
+}
+
+func lastSlangMessage(req llm.GenerateRequest) string {
+	return req.Messages[len(req.Messages)-1].Content
+}
+
+func useSequencedSlangProvider(runtime *Runtime, replies ...string) *sequencedSlangProvider {
+	provider := &sequencedSlangProvider{replies: replies}
+	runtime.SetLLMProviderConfigFactory(func(llm.ProviderConfig) (LLMProvider, error) { return provider, nil })
+	return provider
+}
+
 func TestSlangResearchWritesConfirmedTermToNotebook(t *testing.T) {
-	runtime, store, provider := slangResearchRuntime(t, `{"confirmed":true,"meaning":"把别人的隐私信息扒出来公开","example":"小号被开盒了","sources":["https://example.com/a"]}`)
+	runtime, store, _ := slangResearchRuntime(t, "")
+	provider := useSequencedSlangProvider(runtime,
+		`{"confirmed":true,"meaning":"把别人的隐私信息扒出来公开","example":"小号被开盒了","sources":["https://example.com/a"]}`,
+		`{"meaning":"打开盒子"}`,
+		`{"is_similar":false,"reason":"字面意思和网络用法不同"}`)
 	candidate := observedSlangCandidate(t, store, "开盒", "1", "2", "1")
 	event := slangGroupEvent("1", "")
 	search := &fakeSlangSearch{result: "开盒：网络用语，指公开他人隐私"}
 	if err := runtime.researchSlangCandidateWith(context.Background(), event, runtime.effectiveConfigForEvent(event), candidate, search, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if search.calls != 1 || provider.calls != 1 {
-		t.Fatalf("search calls=%d judge calls=%d", search.calls, provider.calls)
+	if search.calls != 1 || len(provider.requests) != 3 {
+		t.Fatalf("search calls=%d model calls=%d", search.calls, len(provider.requests))
+	}
+	// 裸词推断只给词本身，不能带群聊原话或搜索结果，否则就不是「不靠语境也懂」了。
+	bare := lastSlangMessage(provider.requests[1])
+	if !strings.Contains(bare, "请仅根据这个词条本身") || strings.Contains(bare, "被开盒了") || strings.Contains(bare, "网络用语，指公开") {
+		t.Fatalf("bare prompt = %q", bare)
+	}
+	if compare := lastSlangMessage(provider.requests[2]); !strings.Contains(compare, "把别人的隐私信息扒出来公开") || !strings.Contains(compare, "打开盒子") {
+		t.Fatalf("compare prompt = %q", compare)
 	}
 	entry, found, _ := store.NotebookEntryDetail(context.Background(), notebookGlobalScope("bot-a"), "开盒")
 	if !found || entry.Meaning != "把别人的隐私信息扒出来公开" || entry.EditorUserID != SlangAutoEditorID || !strings.Contains(entry.Note, "https://example.com/a") {
@@ -253,8 +290,34 @@ func TestSlangResearchWritesConfirmedTermToNotebook(t *testing.T) {
 	if got := store.candidate("bot-a", "10001", "开盒"); got.Status != SlangCandidateLearned {
 		t.Fatalf("candidate status = %s", got.Status)
 	}
-	if !strings.Contains(provider.request.Messages[1].Content, "开盒：网络用语") {
+	if !strings.Contains(provider.requests[0].Messages[1].Content, "开盒：网络用语") {
 		t.Fatal("judge should see the search results")
+	}
+}
+
+// 不靠语境也懂的词（www 这类）查实了也不写笔记本，标成已知不再查。
+func TestSlangResearchSkipsSelfEvidentTerm(t *testing.T) {
+	runtime, store, _ := slangResearchRuntime(t, "")
+	provider := useSequencedSlangProvider(runtime,
+		`{"confirmed":true,"meaning":"表示笑声，常放在句尾","sources":[]}`,
+		`{"meaning":"网络用语，日文笑（warau）的缩写，表示笑"}`,
+		`{"is_similar":true,"reason":"都是表示笑"}`)
+	candidate := observedSlangCandidate(t, store, "绝了绝了", "1", "2", "3")
+	event := slangGroupEvent("1", "")
+	if err := runtime.researchSlangCandidateWith(context.Background(), event, runtime.effectiveConfigForEvent(event), candidate, &fakeSlangSearch{result: "表示笑"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 3 {
+		t.Fatalf("model calls=%d", len(provider.requests))
+	}
+	if _, found, _ := store.NotebookEntryDetail(context.Background(), notebookGlobalScope("bot-a"), "绝了绝了"); found {
+		t.Fatal("self-evident term must not be written to the notebook")
+	}
+	if _, found, _ := store.NotebookEntryDetail(context.Background(), "group:10001", "绝了绝了"); found {
+		t.Fatal("self-evident term must not be written to the group notebook")
+	}
+	if got := store.candidate("bot-a", "10001", "绝了绝了"); got.Status != SlangCandidateKnown {
+		t.Fatalf("candidate status = %s", got.Status)
 	}
 }
 
