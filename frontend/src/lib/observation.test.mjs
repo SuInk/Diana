@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendActions, debugSteps, inboundMessage, memoryPeek, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages, traceSearchAPIs, traceSummary } from "./observation.ts";
+import { appendActions, debugSteps, inboundMessage, memoryPeek, newSimulation, nextSimulationMember, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages, traceSearchAPIs, traceSummary } from "./observation.ts";
 
 test("草稿只保留文字，工具历史降为文本，编辑不影响原轨迹", () => {
   const request = { messages: [
@@ -207,4 +207,12 @@ test("调试保留尚未结束的工具和未被后续步骤接收的启动清�
   assert.equal(rows[0].title, "工具调用（未完成）");
   assert.deepEqual(rows[1].tools, ["history"]);
   assert.equal(memoryPeek([{ topic: "发布" }, { entity: "会话" }, { topic: "" }]), "发布、会话");
+});
+
+test("虚拟成员按号码补空位，名字不重复", () => {
+  const state = newSimulation();
+  assert.deepEqual(state.members, [{ id: "20001", name: "青禾" }, { id: "20002", name: "小鱼" }]);
+  assert.equal(state.user, "20001");
+  assert.deepEqual(nextSimulationMember([{ id: "20002", name: "小鱼" }]), { id: "20001", name: "青禾" });
+  assert.deepEqual(nextSimulationMember(state.members), { id: "20003", name: "阿岚" });
 });

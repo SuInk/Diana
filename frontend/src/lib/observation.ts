@@ -328,11 +328,27 @@ export function simulationRoom() {
   };
 }
 
+export type SimulationMember = { id: string; name: string };
+
+// 模拟会话里的成员都是虚拟的：号码从 20001 往上排，名字从下面依次取，用完了按号码起名。
+const simulationMemberNames = ["青禾", "小鱼", "阿岚", "木木", "星野", "团子", "柚子", "南风"];
+
+export function nextSimulationMember(members: SimulationMember[]): SimulationMember {
+  const used = new Set(members.map(m => m.id));
+  let n = 20001;
+  while (used.has(String(n))) n++;
+  const taken = new Set(members.map(m => m.name));
+  const name = simulationMemberNames.find(item => !taken.has(item)) ?? "成员" + String(n).slice(-2);
+  return { id: String(n), name };
+}
+
 export function newSimulation() {
+  const first = nextSimulationMember([]);
   return {
     destination: "",
     room: "group" as "group" | "private" | "trace",
-    user: "20001",
+    user: first.id,
+    members: [first, nextSimulationMember([first])] as SimulationMember[],
     group: simulationRoom(),
     private: simulationRoom(),
     trace: simulationRoom(),
