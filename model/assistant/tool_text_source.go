@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -87,4 +88,65 @@ func toolFileSource(runtime *Runtime, event MessageEvent, owner bool, input map[
 		return nil, fmt.Errorf("内容有 %d 字节，超过上限 %d 字节", len(content), limit)
 	}
 	return []byte(content), nil
+}
+
+// localWorkspaceFilePath 给主人发宿主机工作区里的文件用：校验路径、受保护配置和大小后
+// 返回绝对路径，不读文件内容。工作区在容器里、或不是主人（要按内容校验本群授权）时
+// 返回 ok=false，调用方照旧读字节。
+func localWorkspaceFilePath(runtime *Runtime, event MessageEvent, owner bool, path string, limit int64) (string, bool, error) {
+	if !owner || runtime.boxWorkspaceStore(event) != nil {
+		return "", false, nil
+	}
+	cfg := agent.Config{WorkDir: AgentWorkspaceDir()}
+	if runtime != nil {
+		cfg.MCPConfigPath = runtime.effectiveConfigForEvent(event).AgentMCPConfigPath
+	}
+	rel, err := agent.NormalizeWorkspacePath(cfg.WorkDir, path)
+	if err != nil {
+		return "", false, err
+	}
+	if agent.WorkspaceFileProtected(cfg, rel) {
+		return "", false, fmt.Errorf("%s 是受保护的运行时配置，不能渲染或发送", path)
+	}
+	// 按真实路径校验，防止工作区里的符号链接指到外面去。
+	root, err := filepath.EvalSymlinks(cfg.WorkDir)
+	if err != nil {
+		return "", false, err
+	}
+	abs, err := filepath.EvalSymlinks(filepath.Join(cfg.WorkDir, filepath.FromSlash(rel)))
+	if errors.Is(err, fs.ErrNotExist) {
+		// 找不到时交回旧路径，由它给出带 find_files 提示的报错。
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if inside, err := filepath.Rel(root, abs); err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+		return "", false, fmt.Errorf("%s 指向工作目录之外", path)
+	}
+	if agent.WorkspaceFileProtected(cfg, filepath.ToSlash(mustRel(root, abs))) {
+		return "", false, fmt.Errorf("%s 是受保护的运行时配置，不能渲染或发送", path)
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", false, fmt.Errorf("%s 不是普通文件", path)
+	}
+	if info.Size() == 0 {
+		return "", false, fmt.Errorf("%s 是空文件", path)
+	}
+	if info.Size() > limit {
+		return "", false, fmt.Errorf("文件有 %d 字节，超过上限 %d 字节", info.Size(), limit)
+	}
+	return abs, true, nil
+}
+
+func mustRel(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return rel
 }

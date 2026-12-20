@@ -81,6 +81,8 @@ func TestPrepareFinalizeFilesAutoPhotoDocumentAndValidation(t *testing.T) {
 		{Path: "out/bad.exe"},
 	}); err != nil || len(got.documents) != 1 || got.documents[0].name != "bad.exe" {
 		t.Fatalf("exe should be sent as document, got %+v err=%v", got.documents, err)
+	} else if got.documents[0].data != nil || got.documents[0].path == "" {
+		t.Fatalf("owner host file should pass through by path, got %+v", got.documents[0])
 	}
 
 	// 非主人不能直接读取未经本群授权的宿主机工作区文件。

@@ -165,6 +165,10 @@ func (t *dianaCrossSessionTool) fromSendInput(ctx context.Context, input map[str
 		media.images = append(media.images, path)
 	}
 	for _, doc := range prepared.documents {
+		if doc.path != "" {
+			media.files = append(media.files, MessageSegment{Type: "file", Data: map[string]string{"file": doc.path, "name": doc.name}})
+			continue
+		}
 		dir, err := os.MkdirTemp("", "diana-cross-file-*")
 		if err != nil {
 			return nil, media, err

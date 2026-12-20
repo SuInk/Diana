@@ -75,6 +75,19 @@ func localImageFitsPlatform(platform string, data []byte) bool {
 
 // sendFileAttachment 把内存里的数据作为原文件附件发到当前会话。先写成私有
 // 临时快照再上传，发送过程中数据不会再被外部改动。
+// sendFileAttachmentPath 直接按宿主机原路径发文件，不读进内存、不复制临时快照。
+func (r *Runtime) sendFileAttachmentPath(ctx context.Context, event MessageEvent, path, name string) error {
+	platform, err := r.outboundPlatformForEvent(event)
+	if err != nil {
+		return err
+	}
+	event.Platform = platform
+	if platform != PlatformTelegram && platform != PlatformQQOfficial && !IsOneBotPlatform(platform) {
+		return fmt.Errorf("file attachment sending is unavailable for this platform")
+	}
+	return r.sendLocalFile(ctx, event, path, name)
+}
+
 func (r *Runtime) sendFileAttachment(ctx context.Context, event MessageEvent, name string, data []byte) error {
 	platform, err := r.outboundPlatformForEvent(event)
 	if err != nil {

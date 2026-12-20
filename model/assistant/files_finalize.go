@@ -69,6 +69,8 @@ type preparedFinalizePhoto struct {
 type preparedFinalizeDoc struct {
 	name string
 	data []byte
+	// path 非空时是宿主机上的原文件：直接交给接入端，不读进内存也不复制，data 为空。
+	path string
 }
 
 type preparedFinalizeFiles struct {
@@ -182,6 +184,18 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 			name, err = fileDeliveryName(filepath.Base(resolvedPath))
 			if err != nil {
 				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
+			mode := strings.ToLower(strings.TrimSpace(item.As))
+			ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+			if mode == "document" || ((mode == "" || mode == "auto") && !isFinalizeAutoPhotoExt(ext)) {
+				hostPath, ok, err := localWorkspaceFilePath(r, event, owner, resolvedPath, maxBytes)
+				if err != nil {
+					return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+				}
+				if ok {
+					prepared.documents = append(prepared.documents, preparedFinalizeDoc{name: name, path: hostPath})
+					continue
+				}
 			}
 			data, err = toolFileSource(r, event, owner, map[string]any{"path": resolvedPath}, maxBytes)
 			if err != nil {
@@ -398,7 +412,11 @@ func (r *Runtime) deliverReplyWithFiles(ctx context.Context, event MessageEvent,
 		}
 	}
 	for _, doc := range prepared.documents {
-		if err := r.sendFileAttachment(ctx, event, doc.name, doc.data); err != nil {
+		send := func() error { return r.sendFileAttachment(ctx, event, doc.name, doc.data) }
+		if doc.path != "" {
+			send = func() error { return r.sendFileAttachmentPath(ctx, event, doc.path, doc.name) }
+		}
+		if err := send(); err != nil {
 			return fmt.Errorf("%w: %s: %w", errReplyAttachment, doc.name, err)
 		}
 	}

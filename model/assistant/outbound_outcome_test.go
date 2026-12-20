@@ -605,7 +605,8 @@ func TestOneBotCallTimeoutSelectsMediaTimeout(t *testing.T) {
 		{"image", "send_group_msg", image, 90 * time.Second},
 		{"record", "send_private_msg", record, 90 * time.Second},
 		{"forward with image", "send_group_forward_msg", forward, 90 * time.Second},
-		{"upload", "upload_group_file", map[string]any{"file": "/tmp/a.zip"}, 90 * time.Second},
+		{"upload", "upload_group_file", map[string]any{"file": "/tmp/a.zip"}, 0},
+		{"file segment", "send_group_msg", map[string]any{"message": []any{map[string]any{"type": "file", "data": map[string]any{"file": "/tmp/a.apk"}}}}, 0},
 		{"query", "get_group_msg_history", image, 30 * time.Second},
 	} {
 		if got := oneBotCallTimeout(tc.action, tc.params, oneBotTextActionTimeout); got != tc.want {

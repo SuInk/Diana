@@ -256,7 +256,7 @@ func (s *OneBotReverseServer) CallAPI(ctx context.Context, action string, params
 	// 调用方自己给了期限（上传大文件会给得更长）就照它的来。
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, oneBotCallTimeout(action, params, oneBotReverseCallTimeout))
+		ctx, cancel = withOneBotCallTimeout(ctx, oneBotCallTimeout(action, params, oneBotReverseCallTimeout))
 		defer cancel()
 	}
 	s.connMu.RLock()

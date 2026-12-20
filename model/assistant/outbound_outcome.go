@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -236,9 +237,13 @@ func oneBotAwaitResponse(ctx context.Context, action string, resultCh <-chan cal
 	}
 }
 
-// oneBotCallTimeout 按 action 选等回执的上限：消息里带媒体段（或本身就是上传文件）
-// 的用 oneBotMediaActionTimeout，其余用 textTimeout。
+// oneBotCallTimeout 按 action 选等回执的上限：发文件（file 段或 upload_*）返回 0，
+// 表示不设上限——接入端要读完再传到 QQ，几百 MB 的文件几分钟都正常，按时截断只会
+// 把已经在传的文件误判成失败；其余带媒体段的用 oneBotMediaActionTimeout，纯文本用 textTimeout。
 func oneBotCallTimeout(action string, params map[string]any, textTimeout time.Duration) time.Duration {
+	if oneBotActionCarriesFile(action, params) {
+		return 0
+	}
 	if oneBotActionCarriesMedia(action, params) {
 		return oneBotMediaActionTimeout
 	}
@@ -255,7 +260,22 @@ func oneBotActionCarriesMedia(action string, params map[string]any) bool {
 	return oneBotSegmentsCarryMedia(params["message"]) || oneBotSegmentsCarryMedia(params["messages"])
 }
 
+func oneBotActionCarriesFile(action string, params map[string]any) bool {
+	if strings.HasPrefix(action, "upload_") {
+		return true
+	}
+	if !strings.HasPrefix(action, "send_") {
+		return false
+	}
+	return oneBotSegmentsCarry(params["message"], "file") || oneBotSegmentsCarry(params["messages"], "file")
+}
+
 func oneBotSegmentsCarryMedia(value any) bool {
+	return oneBotSegmentsCarry(value, "image", "video", "record", "file")
+}
+
+// oneBotSegmentsCarry 判断消息段里有没有给定类型的段，合并转发节点里的也算。
+func oneBotSegmentsCarry(value any, kinds ...string) bool {
 	var items []any
 	switch typed := value.(type) {
 	case []map[string]any:
@@ -273,12 +293,12 @@ func oneBotSegmentsCarryMedia(value any) bool {
 			continue
 		}
 		kind, _ := segment["type"].(string)
-		switch kind {
-		case "image", "video", "record", "file":
+		if slices.Contains(kinds, kind) {
 			return true
-		case "node":
-			// 合并转发的节点把媒体放在 data.content 里。
-			if data, ok := segment["data"].(map[string]any); ok && oneBotSegmentsCarryMedia(data["content"]) {
+		}
+		// 合并转发的节点把媒体放在 data.content 里。
+		if kind == "node" {
+			if data, ok := segment["data"].(map[string]any); ok && oneBotSegmentsCarry(data["content"], kinds...) {
 				return true
 			}
 		}
@@ -971,4 +991,12 @@ func (r *Runtime) appendOutboundAppLog(entry applog.Entry) {
 	if err := writer.AppendLog(logCtx, entry); err != nil {
 		log.Printf("diana outbound app log %s not persisted: %v", entry.Action, err)
 	}
+}
+
+// withOneBotCallTimeout 给调用套上期限；timeout 为 0（发文件）时不设期限，只随调用方 ctx 取消。
+func withOneBotCallTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, timeout)
 }

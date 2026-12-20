@@ -118,7 +118,7 @@ func (c *OneBotHTTPChannel) CallAPI(ctx context.Context, action string, params m
 	// 期限就照它的来。以前 client 上固定 60 秒，媒体不够、纯文本又太长。
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, oneBotCallTimeout(action, params, oneBotTextActionTimeout))
+		ctx, cancel = withOneBotCallTimeout(ctx, oneBotCallTimeout(action, params, oneBotTextActionTimeout))
 		defer cancel()
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.String(), bytes.NewReader(body))
