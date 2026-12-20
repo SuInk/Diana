@@ -37,7 +37,7 @@ func TestProactiveReplyTranscriptReadsOldestFirst(t *testing.T) {
 	want := []string{
 		"本人（机器人）叫嘉然，也叫Diana",
 		transcriptLegend(""),
-		`[1分钟前] Bob[reply:Alice]: 晚上吃啥 [图片×1]`,
+		`[1分钟前] Bob[reply:Alice]: 晚上吃啥 <image/>`,
 		`[40秒前] Alice[at:you]: 测距仪多少钱`,
 		`[5秒前] Diana[you][at:Alice（10002）]: 大概两三百块`,
 		`[刚刚] Alice[current]: 这么贵`,
@@ -333,10 +333,10 @@ func TestTaggedTranscriptIncludesCachedMediaDescriptions(t *testing.T) {
 		},
 	}
 	got := proactiveReplyTranscript(payload)
-	if !strings.Contains(got, "[图片: 终端报错 502 Bad Gateway]") {
+	if !strings.Contains(got, "<image>终端报错 502 Bad Gateway</image>") {
 		t.Fatalf("transcript missing recent image description:\n%s", got)
 	}
-	if !strings.Contains(got, `<quoted_message>嘉然[you]: [图片: 小猫瘫在沙发上眼神空洞，表达下班后的极度疲惫]</quoted_message>`) {
+	if !strings.Contains(got, `<quoted_message>嘉然[you]: <image>小猫瘫在沙发上眼神空洞，表达下班后的极度疲惫</image></quoted_message>`) {
 		t.Fatalf("transcript missing image-only quote description:\n%s", got)
 	}
 }

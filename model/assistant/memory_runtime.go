@@ -1642,6 +1642,13 @@ func memoryTextOnlyBracketPlaceholders(text string) bool {
 		return false
 	}
 	matched := 0
+	// 新写法的占位是 XML 标签（<face name="乐"/>、<video/>），先摘掉再看剩下的方括号。
+	if stripped := strings.TrimSpace(stripAllMediaTags(rest)); stripped != rest {
+		if stripped == "" {
+			return true
+		}
+		rest, matched = stripped, 1
+	}
 	for rest != "" {
 		if rest[0] != '[' {
 			return false

@@ -96,7 +96,7 @@ func recallForwardTextFallback(messages []OutgoingMessage) []OutgoingMessage {
 			text = "图片转发失败，原图未包含在本条文本回退中。"
 		}
 		if text == "" && len(msg.VideoURLs) > 0 {
-			text = "[视频]"
+			text = mediaTagVideo
 		}
 		if text == "" {
 			text = "[无法转发的消息]"

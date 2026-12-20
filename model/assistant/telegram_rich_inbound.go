@@ -384,29 +384,29 @@ func telegramRichList(raw any) []any {
 func telegramRichMediaLabel(kind string, block map[string]any) string {
 	switch kind {
 	case "photo":
-		return "[图片]"
+		return mediaTagImage
 	case "video":
-		return "[视频]"
+		return mediaTagVideo
 	case "animation":
-		return "[动图]"
+		return mediaTagAnimation
 	case "audio":
 		if audio, ok := block["audio"].(map[string]any); ok {
 			title, _ := audio["title"].(string)
 			if title = strings.TrimSpace(title); title != "" {
-				return "[音频: " + title + "]"
+				return mediaAudioTag(title)
 			}
 		}
-		return "[音频]"
+		return mediaTagAudio
 	case "voice_note":
-		return "[语音]"
+		return mediaTagVoice
 	case "document":
 		if document, ok := block["document"].(map[string]any); ok {
 			name, _ := document["file_name"].(string)
 			if name = strings.TrimSpace(name); name != "" {
-				return "[文件: " + name + "]"
+				return mediaFileTag(name)
 			}
 		}
-		return "[文件]"
+		return mediaTagFile
 	default:
 		return "[地图]"
 	}

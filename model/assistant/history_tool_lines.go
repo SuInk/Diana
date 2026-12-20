@@ -5,7 +5,6 @@ package assistant
 
 import (
 	"crypto/sha256"
-	"strconv"
 	"strings"
 )
 
@@ -115,7 +114,7 @@ func chatHistoryLineBody(item dianaChatHistoryItem) string {
 	parts := make([]string, 0, 3)
 	text := neutralizeIdentityMarkers(strings.TrimSpace(item.Text))
 	if len(item.FileNames) > 0 {
-		text = strings.TrimSpace(strings.Replace(text, "[文件]", "", 1))
+		text = strings.TrimSpace(stripMediaPlaceholders(text, mediaTagFile))
 	}
 	if text != "" {
 		parts = append(parts, text)
@@ -124,13 +123,13 @@ func chatHistoryLineBody(item dianaChatHistoryItem) string {
 	case len(item.ImageDescriptions) > 0:
 		parts = append(parts, item.ImageDescriptions...)
 	case item.ImageCount > 0:
-		parts = append(parts, chatHistoryCountLabel("图片", item.ImageCount))
+		parts = append(parts, mediaCountTag("image", item.ImageCount))
 	}
-	if item.VideoCount > 0 && !strings.Contains(text, "[视频]") {
-		parts = append(parts, chatHistoryCountLabel("视频", item.VideoCount))
+	if item.VideoCount > 0 && !strings.Contains(text, "[视频]") && !strings.Contains(text, "<video") {
+		parts = append(parts, mediaCountTag("video", item.VideoCount))
 	}
 	if len(item.FileNames) > 0 {
-		parts = append(parts, "[文件: "+neutralizeIdentityMarkers(strings.Join(item.FileNames, "、"))+"]")
+		parts = append(parts, mediaFileTag(neutralizeIdentityMarkers(strings.Join(item.FileNames, "、"))))
 	}
 	if len(parts) == 0 {
 		return "（无文字内容）"
@@ -148,7 +147,7 @@ func chatHistoryLineQuote(item dianaChatHistoryItem) string {
 	case len(item.QuotedImageDescriptions) > 0:
 		media = strings.Join(item.QuotedImageDescriptions, " ")
 	case item.QuotedImageCount > 0:
-		media = chatHistoryCountLabel("图片", item.QuotedImageCount)
+		media = mediaCountTag("image", item.QuotedImageCount)
 	}
 	body = strings.TrimSpace(body + " " + media)
 	if body == "" {
@@ -159,11 +158,4 @@ func chatHistoryLineQuote(item dianaChatHistoryItem) string {
 		sender += historySenderTagBot
 	}
 	return sender + ": " + body
-}
-
-func chatHistoryCountLabel(kind string, count int) string {
-	if count <= 1 {
-		return "[" + kind + "]"
-	}
-	return "[" + kind + "×" + strconv.Itoa(count) + "]"
 }

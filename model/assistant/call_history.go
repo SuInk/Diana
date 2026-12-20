@@ -53,7 +53,7 @@ func formatCallDuration(duration time.Duration) string {
 // callHistoryPromptText 给模型看的那一行：标明是通话记录，不是谁说的话。
 func callHistoryPromptText(event MessageEvent) string {
 	text := strings.TrimSpace(strings.TrimPrefix(historyPlainText(event), "[语音通话]"))
-	return historyLinePrefix(event) + "[语音通话记录，不是谁说的话] 你和主人" + text + "，期间说的话就是这条之前的那几轮"
+	return historyLinePrefix(event) + mediaTagWithBody("call", xmlAttr("note", "语音通话记录，不是谁说的话"), "你和主人"+text+"，期间说的话就是这条之前的那几轮")
 }
 
 // rememberVoiceCall 在主人私聊里记一条通话记录。base 是通话用的主人私聊事件。

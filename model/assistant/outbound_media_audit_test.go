@@ -211,7 +211,7 @@ func TestAuditableReplyTextRestoresSpokenText(t *testing.T) {
 	file := "http://127.0.0.1:8080/media/voice-test.mp3?t=1"
 	voiceSpokenTexts.remember(file, "要念出来的话", time.Minute)
 	reply := "[CQ:record,file=" + escapeCQParameter(file) + "]"
-	if got := auditableReplyText(reply); got != "[语音] 要念出来的话" {
+	if got := auditableReplyText(reply); got != "<voice>要念出来的话</voice>" {
 		t.Fatalf("语音段应换回文字，实际 %q", got)
 	}
 	other := "[CQ:record,file=http://example.com/song.mp3]"

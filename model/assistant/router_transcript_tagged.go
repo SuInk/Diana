@@ -291,14 +291,14 @@ func appendTaggedMediaSummary(body string, images int, descriptions []string) st
 		}
 	}
 	if len(cleaned) > 0 {
-		summary := "[图片: " + taggedBody(strings.Join(cleaned, "；")) + "]"
+		summary := "<image>" + taggedBody(strings.Join(cleaned, "；")) + "</image>"
 		if images > len(cleaned) {
-			summary += fmt.Sprintf(" [图片×%d]", images-len(cleaned))
+			summary += " " + mediaCountTag("image", images-len(cleaned))
 		}
 		return strings.TrimSpace(body + " " + summary)
 	}
 	if images > 0 {
-		return strings.TrimSpace(body + fmt.Sprintf(" [图片×%d]", images))
+		return strings.TrimSpace(body + " " + mediaCountTag("image", images))
 	}
 	return body
 }

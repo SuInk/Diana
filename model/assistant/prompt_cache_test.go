@@ -387,7 +387,7 @@ func TestHistoryFileNameAppearsOnce(t *testing.T) {
 		Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "Yuki-Gemini-20261214.zip"}}},
 	}
 	text := agentImageHistoryPromptTextWithDescriptions(event, 0, historicalNonImageMediaDescriptions(event.Segments))
-	if strings.Count(text, "Yuki-Gemini-20261214.zip") != 1 || !strings.Contains(text, "[文件:Yuki-Gemini-20261214.zip]") {
+	if strings.Count(text, "Yuki-Gemini-20261214.zip") != 1 || !strings.Contains(text, `<file name="Yuki-Gemini-20261214.zip"/>`) {
 		t.Fatalf("file name must appear once, in the sender line: %q", text)
 	}
 	tool := historyFileSummaries([]historyFileSource{{messageID: "m-zip", index: 1, segment: event.Segments[0]}})

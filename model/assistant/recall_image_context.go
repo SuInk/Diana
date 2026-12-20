@@ -589,7 +589,7 @@ func recallDescriptionMessageText(event MessageEvent) string {
 		text = rawMessagePlainText(event.RawMessage)
 	}
 	text = compactRecallImageDescription(text)
-	if len([]rune(text)) < 4 || text == "[图片]" || text == "改好了。[图片]" {
+	if len([]rune(text)) < 4 || mediaPlaceholderOnly(text, mediaTagImage) || strings.TrimSpace(stripMediaPlaceholders(text, mediaTagImage)) == "改好了。" {
 		return ""
 	}
 	return text

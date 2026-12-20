@@ -242,9 +242,10 @@ func webChatDisplayText(item MessageEvent) (string, *DisplayQuote) {
 			return ""
 		},
 		renderForward: forwardDisplayLabel,
+		displayCards:  true,
 	})
 	if hasImageSegment(item.Segments) {
-		text = strings.ReplaceAll(text, "[图片]", "")
+		text = stripMediaPlaceholders(text, mediaTagImage)
 	}
 	text = strings.TrimSpace(text)
 	if text == "" && !hasImageSegment(item.Segments) {

@@ -539,7 +539,7 @@ func (r *Runtime) claimCarryOver(ctx context.Context, event MessageEvent, histor
 		case !eligible[earlierID] || !burstEarlier(turn, item, current, event):
 		case !turn.ready || !preprocessedForCarryOver(item):
 			// 还没预处理完（语音在转写、图和文件在解析、转发还没展开）：这时点名只能
-			// 点到「[语音]」这样的占位，接过来等于把真正的内容吞了。留给它自己那一轮。
+			// 点到「<voice/>」这样的占位，接过来等于把真正的内容吞了。留给它自己那一轮。
 		default:
 			if gap := senderBurstGap(turn, item, current, event); gap < 0 || gap > senderBurstWindow {
 				continue

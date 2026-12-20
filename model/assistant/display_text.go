@@ -43,6 +43,7 @@ func DisplaySegmentsText(segments []MessageSegment, quoted *QuotedMessage, resol
 			return quotedDisplayLabel(quoted, messageID, resolve)
 		},
 		renderForward: forwardDisplayLabel,
+		displayCards:  true,
 	}))
 	return strings.Join(strings.Fields(text), " ")
 }
@@ -82,6 +83,7 @@ func DisplaySegmentsBody(segments []MessageSegment, quoted *QuotedMessage, resol
 			return " "
 		},
 		renderForward: forwardDisplayLabel,
+		displayCards:  true,
 	}))
 	return strings.Join(strings.Fields(text), " "), quote
 }
@@ -126,6 +128,7 @@ func quotedDisplayParts(quoted *QuotedMessage, messageID string, resolve AtMenti
 		// 被引用的消息如果自己也是条回复，只写「[回复]」，不再往下展开一层。
 		renderReply:   func(string) string { return "[回复] " },
 		renderForward: forwardDisplayLabel,
+		displayCards:  true,
 	}))
 	if preview == "" {
 		preview = rawMessagePlainText(quoted.RawMessage)
@@ -149,8 +152,8 @@ const (
 )
 
 // cardSegmentLabel 把一张分享卡片渲染成一行摘要。挖不出任何东西时返回空串，让这一段
-// 像以前一样不写出来——写一个空的「[卡片]」出去只是噪声。
-func cardSegmentLabel(segment MessageSegment) string {
+// 像以前一样不写出来——写一个空的 <card/> 出去只是噪声。
+func cardSegmentLabel(segment MessageSegment, display bool) string {
 	var summary cardSummary
 	switch segment.Type {
 	case "json":
@@ -170,7 +173,10 @@ func cardSegmentLabel(segment MessageSegment) string {
 	if summary.Tag == "" && summary.Title == "" && summary.Desc == "" {
 		return ""
 	}
-	return cardDisplayLabel(summary)
+	if display {
+		return cardDisplayLabel(summary)
+	}
+	return cardPromptLabel(summary)
 }
 
 // forwardDisplayLabel 是合并转发在控制台上的写法。PlainText 会把一长串 base64 resid
@@ -195,19 +201,30 @@ func cardDisplayLabel(summary cardSummary) string {
 		label += "·" + tag
 	}
 	label += "]"
-	title := truncateDisplayCardText(summary.Title)
-	if title != "" {
-		label += " " + title
+	if body := cardSummaryBody(summary); body != "" {
+		label += " " + body
 	}
+	return label + " "
+}
+
+// cardPromptLabel 是卡片给模型看的写法 <card source="来源">标题 — 描述</card>，和其他
+// 媒体占位一样是标签，发送出口能整段去掉。
+func cardPromptLabel(summary cardSummary) string {
+	return mediaTagWithBody("card", xmlAttr("source", truncateDisplayCardText(summary.Tag)), cardSummaryBody(summary)) + " "
+}
+
+func cardSummaryBody(summary cardSummary) string {
+	body := truncateDisplayCardText(summary.Title)
+	title := body
 	// 描述和标题一样时不重复写一遍：分享卡片经常两个字段填同一句话。
 	if desc := truncateDisplayCardText(summary.Desc); desc != "" && desc != title {
 		if title == "" {
-			label += " " + desc
+			body = desc
 		} else {
-			label += " — " + desc
+			body += " — " + desc
 		}
 	}
-	return label + " "
+	return body
 }
 
 // jsonCardSummary 解析 QQ 的 json 卡片。

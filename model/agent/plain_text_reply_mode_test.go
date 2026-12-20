@@ -702,3 +702,17 @@ func TestPlainTextProactiveLookupNotStartedStaysSilent(t *testing.T) {
 		t.Fatalf("err=%v requests=%d response=%#v", err, len(client.requests), resp)
 	}
 }
+
+func TestParsePlainTextReplyOutputStripsMetaThink(t *testing.T) {
+	raw := "<meta name=\"think\">Playful tease. Banter back, short.</meta>\n发什么财，我就一穷机器人"
+	text, silent, _ := parsePlainTextReplyOutput(raw)
+	if silent || text != "发什么财，我就一穷机器人" {
+		t.Fatalf("text=%q silent=%v", text, silent)
+	}
+	if text, silent, _ := parsePlainTextReplyOutput("<thinking>想一下</thinking>好"); silent || text != "好" {
+		t.Fatalf("thinking: text=%q silent=%v", text, silent)
+	}
+	if text, silent, _ := parsePlainTextReplyOutput(`<meta name="think">只有独白</meta>`); !silent || text != "" {
+		t.Fatalf("think-only: text=%q silent=%v", text, silent)
+	}
+}

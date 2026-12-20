@@ -2636,7 +2636,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 	if !strings.Contains(request.Messages[0].Content, "不把别人对其他人的问题冒认") || !strings.Contains(request.Messages[0].Content, "chat_in：") {
 		t.Fatalf("router prompt missing contextual chat-in guidance: %q", request.Messages[0].Content)
 	}
-	for _, want := range []string{"流量不够了能玩什么", "离线小说", "[图片×1]", "你不是最喜欢看小说吗"} {
+	for _, want := range []string{"流量不够了能玩什么", "离线小说", "<image/>", "你不是最喜欢看小说吗"} {
 		if !strings.Contains(request.Messages[1].Content, want) {
 			t.Fatalf("router context missing %q: %q", want, request.Messages[1].Content)
 		}
