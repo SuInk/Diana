@@ -6,27 +6,37 @@ import (
 )
 
 func TestMediaFaceTagStripsOuterBrackets(t *testing.T) {
-	cases := map[string]string{
-		"[乐]": `<face name="乐"/>`,
-		"菜汪":  `<face name="菜汪"/>`,
-		"":    `<face/>`,
-		`a"b`: `<face name="a&#34;b"/>`,
+	cases := []struct{ id, faceType, name, want string }{
+		{"317", "1", "[乐]", `<face id="317" type="1" name="乐"/>`},
+		{"14", "", "微笑", `<face id="14" name="微笑"/>`},
+		{"", "", "菜汪", `<face name="菜汪"/>`},
+		{"", "", "", `<face/>`},
+		{"", "", `a"b`, `<face name="a&#34;b"/>`},
 	}
-	for in, want := range cases {
-		if got := mediaFaceTag(in); got != want {
-			t.Errorf("mediaFaceTag(%q) = %q, want %q", in, got, want)
+	for _, c := range cases {
+		if got := mediaFaceTag(c.id, c.faceType, c.name); got != c.want {
+			t.Errorf("mediaFaceTag(%q,%q,%q) = %q, want %q", c.id, c.faceType, c.name, got, c.want)
 		}
 	}
 }
 
 func TestQQOfficialFaceTextWritesFaceTag(t *testing.T) {
 	ext := base64.StdEncoding.EncodeToString([]byte(`{"text":"[乐]"}`))
-	content := `好<faceType=1,faceId="100200",ext="` + ext + `">`
-	if got := qqOfficialFaceText(content); got != `好<face name="乐"/>` {
+	content := `好<faceType=1,faceId="317",ext="` + ext + `">`
+	if got := qqOfficialFaceText(content); got != `好<face id="317" type="1" name="乐"/>` {
 		t.Fatalf("got %q", got)
 	}
-	if got := qqOfficialFaceText(`<faceType=1,faceId="5">`); got != `<face/>` {
+	if got := qqOfficialFaceText(`<faceType=1,faceId="5">`); got != `<face id="5" type="1"/>` {
 		t.Fatalf("nameless face got %q", got)
+	}
+	if got := qqOfficialFaceText(`<faceType=6,faceId="0",ext="">`); got != `<face/>` {
+		t.Fatalf("sticker face got %q", got)
+	}
+}
+
+func TestOneBotFaceSegmentCarriesID(t *testing.T) {
+	if got := PlainText([]MessageSegment{{Type: "face", Data: map[string]string{"id": "178"}}}); got != `<face id="178"/>` {
+		t.Fatalf("got %q", got)
 	}
 }
 
@@ -71,8 +81,8 @@ func TestMediaPlaceholderOnlyAcceptsLegacyAndTags(t *testing.T) {
 
 func TestSanitizeOutgoingPlaceholders(t *testing.T) {
 	cases := map[string]string{
-		`顺手好多<face name="不存在的表情100200"/>`: "顺手好多",
-		"<sticker></sticker>": "",
+		`顺手好多<face name="干饭"/>`:                          "顺手好多",
+		"<sticker></sticker>":                            "",
 		"改好了 <image operation=edit prompt=加帽子>x</image>": "改好了",
 		"<video/> 看这个 <file name=\"a\"/>":                "看这个",
 		"B 站简介 [视频] [doge]":                              "B 站简介 [视频] [doge]",
@@ -85,19 +95,32 @@ func TestSanitizeOutgoingPlaceholders(t *testing.T) {
 	}
 }
 
-func TestSanitizeOutgoingFaceOnQQ(t *testing.T) {
-	ext := base64.StdEncoding.EncodeToString([]byte(`{"text":"[测试表情甲]"}`))
-	tag := `<faceType=1,faceId="317",ext="` + ext + `">`
-	qqOfficialFaceText(tag)
-	in := `好<face name="测试表情甲"/>`
-	if got := sanitizeOutgoingPlaceholders(in, PlatformQQOfficial); got != "好"+tag {
+// 带 id 的 <face> 来回一圈：QQ 官方入站的标签经模型照抄后，发出时还原成真表情。
+func TestSanitizeOutgoingFaceRoundTrip(t *testing.T) {
+	ext := base64.StdEncoding.EncodeToString([]byte(`{"text":"[乐]"}`))
+	inbound := qqOfficialFaceText(`<faceType=1,faceId="317",ext="` + ext + `">`)
+	reply := "好" + inbound
+	if got := sanitizeOutgoingPlaceholders(reply, PlatformQQOfficial); got != `好<faceType=1,faceId="317",ext="`+ext+`">` {
 		t.Fatalf("qq official got %q", got)
 	}
-	if got := sanitizeOutgoingPlaceholders(in, PlatformOneBotV11); got != "好[CQ:face,id=317]" {
+	if got := sanitizeOutgoingPlaceholders(reply, PlatformOneBotV11); got != "好[CQ:face,id=317]" {
 		t.Fatalf("onebot got %q", got)
 	}
-	if got := sanitizeOutgoingPlaceholders(in, PlatformTelegram); got != "好" {
-		t.Fatalf("telegram got %q", got)
+	if segments := TextToOneBotSegments(sanitizeOutgoingPlaceholders(`好<face id="178"/>`, PlatformOneBotV11)); len(segments) != 2 || segments[1].Type != "face" || segments[1].Data["id"] != "178" {
+		t.Fatalf("onebot segments = %+v", segments)
+	}
+	if got := sanitizeOutgoingPlaceholders(`<face name="乐">317</face>好`, PlatformOneBotV11); got != "[CQ:face,id=317]好" {
+		t.Fatalf("id in body got %q", got)
+	}
+	for _, platform := range []string{PlatformTelegram, PlatformWeixin} {
+		if got := sanitizeOutgoingPlaceholders(reply, platform); got != "好" {
+			t.Fatalf("%s got %q", platform, got)
+		}
+	}
+	for _, tag := range []string{`<face name="乐"/>`, `<face/>`, `<face id="abc"/>`} {
+		if got := sanitizeOutgoingPlaceholders("好"+tag, PlatformOneBotV11); got != "好" {
+			t.Fatalf("face without usable id %q got %q", tag, got)
+		}
 	}
 }
 

@@ -1571,6 +1571,10 @@ var (
 	// <faceType=1,faceId="317",ext="…">、表情商城的 <faceType=4,faceId="",ext="…">，
 	// 以及表情包的 <faceType=6,faceId="0",ext="…">。
 	qqFaceTagPattern = regexp.MustCompile(`<faceType=\d+[^>]*>`)
+	// qqFaceIDPattern、qqFaceTypePattern 抠出表情标签里的 faceId 和 faceType，写进 <face>
+	// 的属性，发出去时原样还原。
+	qqFaceIDPattern   = regexp.MustCompile(`faceId="(\d+)"`)
+	qqFaceTypePattern = regexp.MustCompile(`^<faceType=(\d+)`)
 	// qqFaceExtPattern 从单个表情标签里抠出 base64 的 ext 字段。
 	qqFaceExtPattern = regexp.MustCompile(`ext="([^"]*)"`)
 	// qqStickerFaceTagPattern 匹配表情包标签：只有 faceType=6 的图案是附件图，
@@ -1595,8 +1599,18 @@ func qqOfficialFaceText(content string) string {
 	}
 	return qqFaceTagPattern.ReplaceAllStringFunc(content, func(tag string) string {
 		name := qqOfficialFaceTagName(tag)
-		rememberQQFace(tag, name)
-		return mediaFaceTag(name)
+		// 表情包（faceType=6）的图案是附件图，faceId 是 0，不算能还原的表情。
+		if strings.HasPrefix(tag, "<faceType=6,") {
+			return mediaFaceTag("", "", name)
+		}
+		id, faceType := "", ""
+		if match := qqFaceIDPattern.FindStringSubmatch(tag); match != nil {
+			id = match[1]
+		}
+		if match := qqFaceTypePattern.FindStringSubmatch(tag); match != nil {
+			faceType = match[1]
+		}
+		return mediaFaceTag(id, faceType, name)
 	})
 }
 

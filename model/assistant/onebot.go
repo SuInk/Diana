@@ -1014,6 +1014,9 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 				}
 				builder.WriteString(" ")
 			}
+		case "face":
+			// 带上表情 id，模型照抄回来时发送出口能还原成真表情（见 outgoingFace）。
+			builder.WriteString(mediaFaceTag(segment.Data["id"], "", firstNonEmpty(segment.Data["name"], segment.Data["text"], segment.Data["faceText"])))
 		case "image":
 			// 图片通过多模态 part 传递，不伪装成模型无法读取的文本。
 		case "video":

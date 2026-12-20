@@ -450,7 +450,7 @@ func TestQQGatewayPayloadMarshalOmitsEmptyFields(t *testing.T) {
 	}
 }
 
-// 名字在 ext 的 base64 JSON 里，翻成 <face name="吃芒果"/>；取不到名字时退回 <face/>。
+// 名字在 ext 的 base64 JSON 里，翻成 <face name="吃芒果"/>，有 faceId 时带上 id 和 type；什么都取不到时退回 <face/>。
 func TestQQOfficialFaceTextDecodesNames(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -470,7 +470,7 @@ func TestQQOfficialFaceTextDecodesNames(t *testing.T) {
 		{
 			name:    "face without ext",
 			content: `<faceType=1,faceId="76">`,
-			want:    "<face/>",
+			want:    `<face id="76" type="1"/>`,
 		},
 		{
 			name:    "plain text untouched",

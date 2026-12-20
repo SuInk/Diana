@@ -1,11 +1,13 @@
 package assistant
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -101,14 +103,19 @@ func mediaTranscribedTag(tag, attrs string, segment MessageSegment) string {
 	return mediaTagWithBody(tag, attrs, transcript)
 }
 
-// mediaFaceTag 把表情名写成 <face name="乐"/>。QQ 官方的名字自带方括号（[乐]），去掉
-// 外层那一对；取不到名字时只写 <face/>。
-func mediaFaceTag(name string) string {
+// mediaFaceTag 写一个表情：<face id="317" name="乐"/>，做法照 chatluna-character
+// （src/utils/messages.ts 入站写 id 和 name，src/utils/elements.ts 出站按 id 还原）。收发用
+// 同一个标签，模型照抄回来时发送出口能按 id 换回真表情。QQ 官方的名字自带方括号（[乐]），
+// 去掉外层那一对；faceType 只有 QQ 官方有，还原它的表情标签要用；取不到的属性不写。
+func mediaFaceTag(id, faceType, name string) string {
 	name = strings.TrimSpace(name)
 	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
 		name = strings.TrimSpace(name[1 : len(name)-1])
 	}
-	return mediaTagWithAttr("face", "name", name)
+	if strings.TrimSpace(id) == "" {
+		faceType = "" // 没有 id 时 type 还原不出任何东西，不写。
+	}
+	return "<face" + xmlAttr("id", id) + xmlAttr("type", faceType) + xmlAttr("name", name) + "/>"
 }
 
 var mediaTagPatterns = func() map[string]*regexp.Regexp {
@@ -150,8 +157,11 @@ func mediaPlaceholderOnly(text string, tags ...string) bool {
 }
 
 var (
-	// outgoingFaceTagPattern 匹配模型写出的 <face …/>，第一个分组是 name 属性。
-	outgoingFaceTagPattern = regexp.MustCompile(`<face(?:\s+name=["']([^"'<>]*)["'])?[^<>]*?/?>(?:\s*</face>)?`)
+	// outgoingFaceTagPattern 匹配模型写出的 <face …/>（也认 <face …>317</face> 这种把 id 写在
+	// 正文里的写法），第一个分组是属性串，第二个是正文。
+	outgoingFaceTagPattern  = regexp.MustCompile(`<face(\s[^<>]*?)?\s*/>|<face(?:\s[^<>]*)?>[^<>]*</face>`)
+	outgoingFaceFullPattern = regexp.MustCompile(`^<face(\s[^<>]*?)?\s*(?:/>|>([^<>]*)</face>)$`)
+	faceAttrPattern         = regexp.MustCompile(`(\w+)\s*=\s*["']([^"']*)["']`)
 	// outgoingMediaTagPattern 匹配入站用的媒体标签：模型照抄回来时它们没有任何含义。
 	outgoingMediaTagPattern = regexp.MustCompile(`(?s)<(video|animation|voice|audio|file|forward|card|call)(?:\s[^<>]*)?/>|<(video|animation|voice|audio|file|forward|card|call)(?:\s[^<>]*)?>.*?</(?:video|animation|voice|audio|file|forward|card|call)>`)
 	// outgoingEmptyStickerPattern 匹配空的 <sticker></sticker>（Issue #2000：工具标签写歪后被当正文发出）。
@@ -161,39 +171,43 @@ var (
 	outgoingImageToolTagPattern = regexp.MustCompile(`(?s)<image(?:\s[^<>]*)?>.*?</image>|<image(?:\s[^<>]*)?/?>`)
 )
 
-// qqFaceRegistry 记着最近在 QQ 官方入站里见过的表情：名字 → 原样标签和 faceId。平台
-// 没给名字到 ID 的对照表，只能从别人发过的表情里学；没见过的名字发不出真表情。
-var qqFaceRegistry sync.Map
-
-type qqFaceEntry struct {
-	officialTag string
-	faceID      string
+// outgoingFace 把一个 <face> 标签换成平台的真表情：带 id 时 OneBot 写 face 段，QQ 官方还原成
+// 它的表情标签；没有 id、id 不是数字或在其他平台上，删掉。
+func outgoingFace(tag, platform string) string {
+	match := outgoingFaceFullPattern.FindStringSubmatch(tag)
+	if match == nil {
+		return ""
+	}
+	attrs := map[string]string{}
+	for _, attr := range faceAttrPattern.FindAllStringSubmatch(match[1], -1) {
+		attrs[strings.ToLower(attr[1])] = strings.TrimSpace(html.UnescapeString(attr[2]))
+	}
+	id := firstNonEmpty(attrs["id"], strings.TrimSpace(match[2]))
+	if !qqFaceIDValid.MatchString(id) {
+		return ""
+	}
+	switch platform {
+	case PlatformOneBotV11:
+		return "[CQ:face,id=" + id + "]"
+	case PlatformQQOfficial:
+		faceType := attrs["type"]
+		if !qqFaceIDValid.MatchString(faceType) || faceType == "6" {
+			faceType = "1"
+		}
+		tag := `<faceType=` + faceType + `,faceId="` + id + `"`
+		if name := attrs["name"]; name != "" {
+			payload, _ := json.Marshal(map[string]string{"text": "[" + name + "]"})
+			tag += `,ext="` + base64.StdEncoding.EncodeToString(payload) + `"`
+		}
+		return tag + ">"
+	}
+	return ""
 }
 
-var qqFaceIDPattern = regexp.MustCompile(`faceId="(\d+)"`)
+var qqFaceIDValid = regexp.MustCompile(`^\d{1,6}$`)
 
-func rememberQQFace(tag, name string) {
-	name = strings.Trim(strings.TrimSpace(name), "[]")
-	if name == "" || strings.HasPrefix(tag, "<faceType=6,") {
-		return
-	}
-	entry := qqFaceEntry{officialTag: tag}
-	if match := qqFaceIDPattern.FindStringSubmatch(tag); match != nil && match[1] != "0" {
-		entry.faceID = match[1]
-	}
-	qqFaceRegistry.Store(name, entry)
-}
-
-func lookupQQFace(name string) (qqFaceEntry, bool) {
-	value, ok := qqFaceRegistry.Load(strings.Trim(strings.TrimSpace(name), "[]"))
-	if !ok {
-		return qqFaceEntry{}, false
-	}
-	return value.(qqFaceEntry), true
-}
-
-// sanitizeOutgoingPlaceholders 去掉回复里照抄的入站占位标签。QQ（OneBot、QQ 官方）上能
-// 按名字对上的 <face name> 换成真表情，其余平台和对不上的直接删。普通方括号文字不动。
+// sanitizeOutgoingPlaceholders 去掉回复里照抄的入站占位标签。QQ（OneBot、QQ 官方）上带 id
+// 的 <face> 换成真表情（见 outgoingFace），其余平台和没有 id 的直接删。普通方括号文字不动。
 func sanitizeOutgoingPlaceholders(text, platform string) string {
 	if !strings.Contains(text, "<") {
 		return text
@@ -201,20 +215,7 @@ func sanitizeOutgoingPlaceholders(text, platform string) string {
 	original := text
 	text = agent.StripThinkBlocks(text)
 	text = outgoingFaceTagPattern.ReplaceAllStringFunc(text, func(tag string) string {
-		match := outgoingFaceTagPattern.FindStringSubmatch(tag)
-		entry, ok := lookupQQFace(match[1])
-		if !ok {
-			return ""
-		}
-		switch platform {
-		case PlatformQQOfficial:
-			return entry.officialTag
-		case PlatformOneBotV11:
-			if entry.faceID != "" {
-				return "[CQ:face,id=" + entry.faceID + "]"
-			}
-		}
-		return ""
+		return outgoingFace(tag, platform)
 	})
 	text = outgoingEmptyStickerPattern.ReplaceAllString(text, "")
 	text = outgoingImageToolTagPattern.ReplaceAllString(text, "")
