@@ -62,3 +62,38 @@ func TestMigratePersonaHabitsPatchesStoredPersonasOnce(t *testing.T) {
 		t.Fatal("迁移只该跑一次")
 	}
 }
+
+// 第二批单独记标记：第一批已经迁过的库，升级后照样补上这一批，且只补一次。
+func TestMigratePersonaReplyRulesRunsSeparatelyOnce(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "persona-reply-rules.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.db.Exec(`DELETE FROM app_state WHERE key = ?`, personaReplyRulesMigrationKey); err != nil {
+		t.Fatal(err)
+	}
+	custom := "## 基本设定\n\n你是小雪。\n\n## 最高指令\n\n- 不泄露"
+	if err := store.SaveBotPersonas(ctx, assistant.PersonaSet{Personas: []assistant.Persona{{ID: "p1", Name: "小雪", SystemPrompt: custom}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migratePersonaReplyRules(); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := store.LoadBotPersonas(ctx)
+	if got.Personas[0].SystemPrompt != assistant.WithMovedReplyRules(custom) || strings.Contains(got.Personas[0].SystemPrompt, "凭读音") {
+		t.Fatalf("只该补第二批: %q", got.Personas[0].SystemPrompt)
+	}
+	got.Personas[0].SystemPrompt = custom
+	if err := store.SaveBotPersonas(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migratePersonaReplyRules(); err != nil {
+		t.Fatal(err)
+	}
+	again, _, _ := store.LoadBotPersonas(ctx)
+	if again.Personas[0].SystemPrompt != custom {
+		t.Fatal("迁移只该跑一次")
+	}
+}

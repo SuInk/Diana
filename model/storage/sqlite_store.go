@@ -643,6 +643,9 @@ CREATE INDEX IF NOT EXISTS idx_app_logs_trace_target ON app_logs(kind, action, t
 	if err := s.migratePersonaHabits(); err != nil {
 		return err
 	}
+	if err := s.migratePersonaReplyRules(); err != nil {
+		return err
+	}
 	if err := s.ensureStickerAssets(); err != nil {
 		return err
 	}

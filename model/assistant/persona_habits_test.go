@@ -11,7 +11,7 @@ import (
 // 说话习惯从主聊天规则挪进了 SOUL.md：内置人设都要带上，代码规则里不再重复。
 func TestBuiltinPersonasCarryMovedHabits(t *testing.T) {
 	for _, persona := range BuiltinPersonas() {
-		if got := WithMovedPersonaHabits(persona.SystemPrompt); got != persona.SystemPrompt {
+		if got := WithMovedReplyRules(WithMovedPersonaHabits(persona.SystemPrompt)); got != persona.SystemPrompt {
 			t.Fatalf("内置人设 %s 缺挪进来的说话习惯", persona.ID)
 		}
 	}
@@ -19,7 +19,14 @@ func TestBuiltinPersonasCarryMovedHabits(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	head, _ := rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindGroup, GroupID: "1", UserID: "2"}, nil, cfg, RelationshipPolicy{})
 	rest := head[strings.Index(head, "</persona>"):]
+	var all []personaLine
 	for _, habit := range movedPersonaHabits {
+		all = append(all, personaLine{habit.marker, habit.line})
+	}
+	for _, rule := range movedReplyRules {
+		all = append(all, personaLine{rule.marker, rule.line})
+	}
+	for _, habit := range all {
 		if !strings.Contains(head, habit.line) {
 			t.Fatalf("默认人设没进 head: %q", habit.marker)
 		}
@@ -50,5 +57,18 @@ func TestWithMovedPersonaHabits(t *testing.T) {
 	}
 	if WithMovedPersonaHabits("  ") != "  " {
 		t.Fatal("空人设原样返回，运行时会换成内置默认")
+	}
+}
+
+// WebUI 里改过 emoji、括号、篇幅措辞的，迁进人设时用改过的那句，不换回内置默认。
+func TestWithMovedReplyRulesForKeepsOverrides(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.PromptOverrides = PromptOverrides{promptReplyProportionSpec.Key: "按大家的习惯调整篇幅。"}
+	got := WithMovedReplyRulesFor("你是小雪。", &cfg)
+	if !strings.Contains(got, "- 按大家的习惯调整篇幅。") || strings.Contains(got, "两三句短话说清主线") || !strings.Contains(got, replyEmojiRule) {
+		t.Fatalf("覆盖过的措辞应原样迁进人设: %q", got)
+	}
+	if again := WithMovedReplyRulesFor(got, &cfg); again != got {
+		t.Fatal("重复调用不该越补越多")
 	}
 }

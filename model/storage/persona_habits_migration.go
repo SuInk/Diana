@@ -17,19 +17,40 @@ import (
 // 一次性迁移，2026-12 加入，按约定保留 6 个月。
 const personaHabitsMigrationKey = "storage.personas.moved_chat_habits"
 
+// 第二批：不用 emoji、括号旁白、篇幅、画自己时的形象从主聊天 <rules> 挪进 SOUL.md。
+// 单独一个标记，主人删过第一批的条目不会因为这次迁移被补回来。
+//
+// 一次性迁移，2026-12 加入，按约定保留 6 个月。
+const personaReplyRulesMigrationKey = "storage.personas.moved_reply_rules"
+
 func (s *SQLiteStore) migratePersonaHabits() error {
+	return s.migratePersonaLines(personaHabitsMigrationKey, assistant.WithMovedPersonaHabits)
+}
+
+// 机器人自己的人设按它在 WebUI 里覆盖过的措辞补；分群人设和人设库条目不属于某个
+// 机器人的覆盖，用内置措辞。
+func (s *SQLiteStore) migratePersonaReplyRules() error {
+	return s.migratePersonaLinesFor(personaReplyRulesMigrationKey, assistant.WithMovedReplyRulesFor, assistant.WithMovedReplyRules)
+}
+
+func (s *SQLiteStore) migratePersonaLines(key string, with func(string) string) error {
+	return s.migratePersonaLinesFor(key, func(text string, _ *assistant.BotConfig) string { return with(text) }, with)
+}
+
+// migratePersonaLinesFor 给存量的机器人人设、分群人设和人设库条目各跑一次，用 key 记住做过了。
+func (s *SQLiteStore) migratePersonaLinesFor(key string, withProfile func(string, *assistant.BotConfig) string, with func(string) string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
 	ctx := context.Background()
 	var migrated bool
-	if ok, err := s.loadJSON(ctx, personaHabitsMigrationKey, &migrated); err != nil {
+	if ok, err := s.loadJSON(ctx, key, &migrated); err != nil {
 		return err
 	} else if ok && migrated {
 		return nil
 	}
 	patch := func(text *string) bool {
-		next := assistant.WithMovedPersonaHabits(*text)
+		next := with(*text)
 		if next == *text {
 			return false
 		}
@@ -44,7 +65,11 @@ func (s *SQLiteStore) migratePersonaHabits() error {
 	if ok {
 		changed := false
 		for i := range profiles.Profiles {
-			changed = patch(&profiles.Profiles[i].SystemPrompt) || changed
+			profile := &profiles.Profiles[i]
+			if next := withProfile(profile.SystemPrompt, profile); next != profile.SystemPrompt {
+				profile.SystemPrompt = next
+				changed = true
+			}
 		}
 		if changed {
 			if err := s.SaveBotProfiles(ctx, profiles); err != nil {
@@ -84,5 +109,5 @@ func (s *SQLiteStore) migratePersonaHabits() error {
 			}
 		}
 	}
-	return s.saveJSON(ctx, personaHabitsMigrationKey, true)
+	return s.saveJSON(ctx, key, true)
 }
