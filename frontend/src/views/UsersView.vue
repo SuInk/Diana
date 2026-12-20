@@ -106,6 +106,10 @@
             <label for="user-name">昵称</label>
             <input id="user-name" v-model="draft.display_name" class="input" maxlength="200" />
           </div>
+          <div class="field">
+            <label for="user-note">一句话印象</label>
+            <textarea id="user-note" v-model="noteDraft" class="textarea" rows="2" maxlength="200" placeholder="做梦时根据长期记忆自动写；回复时只带给这个人自己" />
+          </div>
           <h3 class="detail-section-title">最近发言（排查缓冲）</h3>
           <div v-for="(memory, index) in draft.memories" :key="index" class="edit-row">
             <textarea v-model="memory.text" class="textarea" :aria-label="`最近发言 ${index + 1}`" rows="2" maxlength="1000" />
@@ -401,15 +405,29 @@ const confirmForget = ref<UserStructuredMemory | null>(null);
 const clearingMemory = ref(false);
 let listRequest = 0;
 
+const noteDraft = ref("");
+
 function startEdit(): void {
   const profile = detail.value?.profile;
   if (!profile) return;
   draft.value = JSON.parse(JSON.stringify(profile));
+  noteDraft.value = profile.portrait?.find((trait) => trait.field === "note")?.value ?? "";
+}
+
+// 一句话印象存在画像的 note 栏里：手改后按 manual 来源写回，清空就去掉这一栏。
+function withNoteDraft(profile: UserMemoryProfile): UserMemoryProfile {
+  const others = (profile.portrait ?? []).filter((trait) => trait.field !== "note");
+  const note = noteDraft.value.trim();
+  const before = profile.portrait?.find((trait) => trait.field === "note");
+  if (!note) return { ...profile, portrait: others };
+  if (before && before.value === note) return profile;
+  return { ...profile, portrait: [{ field: "note", label: "一句话印象", value: note, source: "manual" }, ...others] };
 }
 
 async function saveUser(remove = false): Promise<void> {
-  const profile = remove ? detail.value?.profile : draft.value;
-  if (!profile || saving.value) return;
+  const current = remove ? detail.value?.profile : draft.value;
+  if (!current || saving.value) return;
+  const profile = remove ? current : withNoteDraft(current);
   saving.value = true;
   try {
     await saveAssistantUser(profile, remove);

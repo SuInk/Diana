@@ -28,6 +28,8 @@ const (
 	PortraitFieldRelation   UserPortraitField = "relation"
 	PortraitFieldTimezone   UserPortraitField = "timezone"
 	PortraitFieldOther      UserPortraitField = "other"
+	// PortraitFieldNote 是做梦时给这个人写的一句话印象，主回复只给当前发言者带上这一句。
+	PortraitFieldNote UserPortraitField = "note"
 )
 
 const (
@@ -39,6 +41,8 @@ const (
 
 	maxPortraitValueRunes    = 60
 	maxPortraitEvidenceRunes = 60
+	// 一句话印象不按字数卡死，这里只防异常长的输出。
+	maxPortraitNoteRunes = 200
 	// minPortraitConfidence 只用于推断的画像：画像写错比不写更糟，宁可漏。
 	minPortraitConfidence = 0.75
 )
@@ -57,6 +61,7 @@ type PortraitFieldSpec struct {
 // 换了工作之后旧值不该和新值并排留着。可以同时成立多条的栏（习惯、爱好、关系）
 // 才给多个位置。
 var portraitFieldSpecs = []PortraitFieldSpec{
+	{Field: PortraitFieldNote, Label: "一句话印象", Hint: "跟他聊天时最用得上的长期情况，一句话", Capacity: 1},
 	{Field: PortraitFieldResidence, Label: "居住地点", Hint: "常住的城市或地区，不要记具体门牌地址", Capacity: 1},
 	{Field: PortraitFieldOccupation, Label: "职业", Hint: "职业、行业或在读身份", Capacity: 1},
 	{Field: PortraitFieldRoutine, Label: "作息", Hint: "长期的起居和活跃时段", Capacity: 1},
@@ -176,12 +181,29 @@ func NormalizePortraitTrait(trait UserPortraitTrait, now time.Time) (UserPortrai
 	return UserPortraitTrait{
 		Field:      field,
 		Label:      PortraitFieldLabel(field),
-		Value:      truncateRunesFromStart(value, maxPortraitValueRunes),
+		Value:      truncateRunesFromStart(value, portraitValueLimit(field)),
 		Evidence:   truncateRunesFromStart(strings.Join(strings.Fields(trait.Evidence), " "), maxPortraitEvidenceRunes),
 		Confidence: trait.Confidence,
 		Source:     source,
 		UpdatedAt:  updatedAt.UTC(),
 	}, true
+}
+
+func portraitValueLimit(field UserPortraitField) int {
+	if field == PortraitFieldNote {
+		return maxPortraitNoteRunes
+	}
+	return maxPortraitValueRunes
+}
+
+// PortraitNote 取出画像里的一句话印象，没有时为空。
+func PortraitNote(traits []UserPortraitTrait) string {
+	for _, trait := range traits {
+		if trait.Field == PortraitFieldNote {
+			return strings.TrimSpace(trait.Value)
+		}
+	}
+	return ""
 }
 
 // MergePortraitTraits 把新观察并进已有画像，返回排好序的完整画像。
