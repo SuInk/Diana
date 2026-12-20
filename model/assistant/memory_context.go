@@ -115,8 +115,10 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 	}
 	items = r.expandMemoryAssociations(loadCtx, store, query, event, items)
 	cancel()
+	groupNames := r.memorySourceGroupNames(ctx, store, items, event)
 	for index := range items {
 		items[index].CompactRecall = true
+		items[index].Content = relocateGroupRelativeWording(items[index], event, groupNames)
 		if crossGroup && items[index].SubjectUserID == "" && items[index].SourceSession != sessionKey(event) && strings.HasPrefix(items[index].SourceSession, groupHistorySessionPrefix(event)) {
 			items[index].SubjectName = "其他群公共记忆"
 		}
@@ -145,6 +147,57 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		usage.Reason = contextLayerReasonRankCap
 	}
 	return text, usage
+}
+
+// memoryGroupNameLookup 是能从本地历史查群名的记忆存储（SQLite 实现了它）。
+type memoryGroupNameLookup interface {
+	GroupNamesByID(ctx context.Context, groupIDs []string) map[string]string
+}
+
+// memorySourceGroupNames 查出别处群来源记忆的群名，只查和当前会话不同的群。
+//
+// 改写后的正文会带上群号，所以这里顺手把群号登记进号码代理：正文不是结构化字段，
+// 代理自己认不出 Telegram 那种负数群号，不登记就会以真号发给模型。
+func (r *Runtime) memorySourceGroupNames(ctx context.Context, store StructuredMemoryStore, items []StructuredMemoryItem, event MessageEvent) map[string]string {
+	var ids []string
+	for _, item := range items {
+		if source := strings.TrimSpace(item.SourceGroupID); source != "" && source != strings.TrimSpace(event.GroupID) && strings.Contains(item.Content, "本群") {
+			ids = append(ids, source)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if scope := identityPrivacyScopeFromContext(ctx); scope != nil {
+		for _, id := range ids {
+			scope.register(id, "group")
+		}
+	}
+	lookup, ok := store.(memoryGroupNameLookup)
+	if !ok {
+		return nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	return lookup.GroupNamesByID(lookupCtx, ids)
+}
+
+// relocateGroupRelativeWording 把别处群里记下的「本群」换成那个群的真实群名。
+//
+// 群里抽记忆时，正文常写成「在本群连续说…」「本群的接话概率」。这条记忆被带到私聊
+// 或别的群时，「本群」就指向了眼前这个会话：2026-12-20 私聊里问「你是谁」，注入的
+// 记忆几乎全写着「在本群」，回复就成了「我是你群里的夸夸担当」。群名后附群号，查不到群名时只写
+// 群号。只改注入的文字，不动存储里的原文；当前群自己的记忆原样保留。
+func relocateGroupRelativeWording(item StructuredMemoryItem, event MessageEvent, groupNames map[string]string) string {
+	source := strings.TrimSpace(item.SourceGroupID)
+	if source == "" || source == strings.TrimSpace(event.GroupID) {
+		return item.Content
+	}
+	label := "群（" + source + "）"
+	if name := strings.TrimSpace(groupNames[source]); name != "" {
+		label = "「" + name + "」群（" + source + "）"
+	}
+	return strings.ReplaceAll(item.Content, "本群", label)
 }
 
 func mergeRetrievedMemoryCandidates(current, additional []StructuredMemoryItem) []StructuredMemoryItem {
