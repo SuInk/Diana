@@ -115,7 +115,7 @@ func chatHistoryLineBody(item dianaChatHistoryItem) string {
 	parts := make([]string, 0, 3)
 	text := neutralizeIdentityMarkers(strings.TrimSpace(item.Text))
 	if len(item.FileNames) > 0 {
-		text = strings.TrimSpace(strings.Replace(text, "[文件]", "", 1))
+		text = strings.TrimSpace(stripMediaPlaceholders(text, mediaTagFile))
 	}
 	if text != "" {
 		parts = append(parts, text)
@@ -126,11 +126,11 @@ func chatHistoryLineBody(item dianaChatHistoryItem) string {
 	case item.ImageCount > 0:
 		parts = append(parts, chatHistoryCountLabel("图片", item.ImageCount))
 	}
-	if item.VideoCount > 0 && !strings.Contains(text, "[视频]") {
+	if item.VideoCount > 0 && !strings.Contains(text, "[视频]") && !strings.Contains(text, "<video") {
 		parts = append(parts, chatHistoryCountLabel("视频", item.VideoCount))
 	}
 	if len(item.FileNames) > 0 {
-		parts = append(parts, "[文件: "+neutralizeIdentityMarkers(strings.Join(item.FileNames, "、"))+"]")
+		parts = append(parts, mediaFileTag(neutralizeIdentityMarkers(strings.Join(item.FileNames, "、"))))
 	}
 	if len(parts) == 0 {
 		return "（无文字内容）"

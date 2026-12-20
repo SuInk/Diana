@@ -167,7 +167,7 @@ func TestFileAttachmentRecordsDeliveryAndHistory(t *testing.T) {
 		t.Fatalf("delivery stages = %v, want %v", stages, want)
 	}
 	history := r.contextHistory(event)
-	if len(history) != 2 || !history[1].Outbound || PlainText(history[1].Segments) != "[文件:paper.pdf]" {
+	if len(history) != 2 || !history[1].Outbound || PlainText(history[1].Segments) != `<file name="paper.pdf"/>` {
 		t.Fatalf("history = %#v", history)
 	}
 }

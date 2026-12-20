@@ -5777,8 +5777,7 @@ func proactiveReplyTriggerText(event MessageEvent, fallback string) string {
 	if strings.Contains(raw, "[CQ:") {
 		return textSegmentsOnly(CQToSegments(raw))
 	}
-	raw = strings.ReplaceAll(raw, "[图片]", "")
-	raw = strings.ReplaceAll(raw, "[视频]", "")
+	raw = stripMediaPlaceholders(raw, mediaTagImage, mediaTagVideo)
 	return normalizeChatWhitespace(raw)
 }
 
@@ -7615,7 +7614,7 @@ func (r *Runtime) outgoingHistoryEvent(source MessageEvent, msg OutgoingMessage)
 		raw = firstNonEmpty(strings.TrimSpace(PlainText(segments)), raw)
 	}
 	if strings.TrimSpace(raw) == "" && len(msg.VideoURLs) > 0 {
-		raw = "[视频]"
+		raw = mediaTagVideo
 	}
 	if strings.TrimSpace(raw) == "" && !hasImageSegment(segments) {
 		return MessageEvent{}

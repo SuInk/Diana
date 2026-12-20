@@ -239,6 +239,13 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 			}
 		}
 	}
+	// 回复里照抄的入站占位（<face/>、<video/>、写歪的 <image …>…</image>、空 <sticker>）在
+	// 所有平台的出口统一去掉；删完什么都不剩的这条不发。
+	platform, _ := r.outboundPlatformForEvent(event)
+	var dropped bool
+	if msg, dropped = sanitizeOutgoingMessagePlaceholders(msg, platform); dropped {
+		return nil, nil
+	}
 	if blockedErr := r.blockedGroupSendError(event); blockedErr != nil {
 		return nil, blockedErr
 	}

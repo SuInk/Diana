@@ -63,7 +63,7 @@ func TestChatHistoryLineRendersMainContextFormat(t *testing.T) {
 		{
 			name: "images without description and file",
 			item: dianaChatHistoryItem{MessageID: "4", LocalTime: "2026-12-12 04:22:00 +08:00", Sender: "Bob", SenderUserID: "u3", Text: "[文件]", ImageCount: 2, FileCount: 1, FileNames: []string{"报告.pdf"}},
-			want: "[12-12 04:22:00 #4] Bob（u3）: [图片×2] [文件: 报告.pdf]",
+			want: "[12-12 04:22:00 #4] Bob（u3）: [图片×2] <file name=\"报告.pdf\"/>",
 		},
 		{
 			name: "empty",

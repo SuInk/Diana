@@ -296,7 +296,7 @@ func TestPlainTextCarriesCardsAndKeepsForwardID(t *testing.T) {
 		{Type: "json", Data: map[string]string{"data": `{"meta":{"news":{"title":"标题","tag":"哔哩哔哩"}}}`}},
 		{Type: "forward", Data: map[string]string{"id": "WpH3vk"}},
 	}}
-	if got := PlainText(event.Segments); got != "[卡片·哔哩哔哩] 标题 [合并转发:WpH3vk]" {
+	if got := PlainText(event.Segments); got != `[卡片·哔哩哔哩] 标题 <forward id="WpH3vk"/>` {
 		t.Fatalf("plain text = %q", got)
 	}
 }

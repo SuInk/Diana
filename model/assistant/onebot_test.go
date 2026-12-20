@@ -33,7 +33,7 @@ func TestCQToSegmentsAndPlainText(t *testing.T) {
 
 func TestPlainTextIncludesForwardSummary(t *testing.T) {
 	got := PlainText(CQToSegments("[CQ:forward,id=abc123]"))
-	if got != "[合并转发:abc123]" {
+	if got != `<forward id="abc123"/>` {
 		t.Fatalf("PlainText = %q", got)
 	}
 }

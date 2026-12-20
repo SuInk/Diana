@@ -72,7 +72,7 @@ func TestTelegramInboundRichMessageFlattensToText(t *testing.T) {
 		"▸ 展开细节",
 		"  折叠内容",
 		"---",
-		"[图片] 截图",
+		"<image/> 截图",
 		"由小雪生成 $x^2$",
 	}, "\n")
 	if event.RawMessage != want {

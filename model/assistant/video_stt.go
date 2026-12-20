@@ -21,7 +21,7 @@ import (
 	"github.com/SuInk/diana/internal/procgroup"
 )
 
-// 视频的音轨也走语音识别插槽转成文字，写进视频段，和语音消息的「[语音转写]」一样随消息
+// 视频的音轨也走语音识别插槽转成文字，写进视频段，和语音消息 <voice transcript="…"/> 的转写一样随消息
 // 进上下文和历史。以前视频只抽几张画面，模型听不见里面的话：口播、对白、歌词全靠猜，
 // 视频读取提示里还得专门叮嘱「不要臆测声音或台词」。
 //
@@ -244,7 +244,7 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-// videoTranscriptText 是视频段跟在「[视频]」后面的转写文字，没有转写时为空。
+// videoTranscriptText 是视频段跟在 <video/> 后面的转写文字，没有转写时为空。
 func videoTranscriptText(segment MessageSegment) string {
 	transcript := strings.Join(strings.Fields(segment.Data[videoSTTTranscriptKey]), " ")
 	if transcript == "" {

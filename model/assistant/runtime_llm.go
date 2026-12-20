@@ -1715,7 +1715,7 @@ func hasCaptionedImage(segments []MessageSegment) bool {
 	for _, segment := range segments {
 		switch segment.Type {
 		case "text":
-			if text := strings.TrimSpace(segment.Data["text"]); text != "" && text != "[图片]" {
+			if text := strings.TrimSpace(segment.Data["text"]); !mediaPlaceholderOnly(text, mediaTagImage) {
 				caption = true
 			}
 		case "image":
@@ -1738,7 +1738,7 @@ func imageOnlyPrompt(text string, event MessageEvent) bool {
 		return false
 	}
 	text = strings.TrimSpace(text)
-	return text == "" || text == "[图片]"
+	return mediaPlaceholderOnly(text, mediaTagImage)
 }
 
 func runtimeLLMMessageEmpty(msg llm.Message) bool {

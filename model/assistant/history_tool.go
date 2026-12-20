@@ -1775,11 +1775,11 @@ func historyToolEventText(event MessageEvent) string {
 	for _, segment := range event.Segments {
 		switch segment.Type {
 		case "video":
-			labels = appendUniqueStrings(labels, "[视频]")
+			labels = appendUniqueStrings(labels, mediaTagVideo)
 		case "file":
-			labels = appendUniqueStrings(labels, "[文件]")
+			labels = appendUniqueStrings(labels, mediaTagFile)
 		case "forward":
-			labels = appendUniqueStrings(labels, "[合并转发]")
+			labels = appendUniqueStrings(labels, mediaTagForward)
 		}
 	}
 	if len(labels) > 0 {
@@ -1805,11 +1805,11 @@ func historyToolQuotedText(quoted *QuotedMessage) string {
 	for _, segment := range quoted.Segments {
 		switch segment.Type {
 		case "video":
-			return "[视频]"
+			return mediaTagVideo
 		case "file":
-			return "[文件]"
+			return mediaTagFile
 		case "forward":
-			return "[合并转发]"
+			return mediaTagForward
 		}
 	}
 	if hasImageSegment(quoted.Segments) {

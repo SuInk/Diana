@@ -328,7 +328,7 @@ func weixinEventFromMessage(msg weixinMessage, selfID string) (MessageEvent, boo
 			if item.VoiceItem != nil && strings.TrimSpace(item.VoiceItem.Text) != "" {
 				parts = append(parts, strings.TrimSpace(item.VoiceItem.Text))
 			} else {
-				parts = append(parts, "[语音]")
+				parts = append(parts, mediaTagVoice)
 			}
 		case weixinItemImage:
 			hasImage = true
@@ -337,9 +337,9 @@ func weixinEventFromMessage(msg weixinMessage, selfID string) (MessageEvent, boo
 			if item.FileItem != nil {
 				name = strings.TrimSpace(item.FileItem.FileName)
 			}
-			parts = append(parts, strings.TrimSpace("[文件] "+name))
+			parts = append(parts, mediaFileTag(name))
 		case weixinItemVideo:
-			parts = append(parts, "[视频]")
+			parts = append(parts, mediaTagVideo)
 		}
 		if quoted == nil && item.RefMsg != nil {
 			quoted = weixinQuoted(item)
@@ -360,7 +360,7 @@ func weixinEventFromMessage(msg weixinMessage, selfID string) (MessageEvent, boo
 	}
 	raw := text
 	if raw == "" {
-		raw = "[图片]"
+		raw = mediaTagImage
 	}
 	event := MessageEvent{
 		Kind:        EventKindPrivate,
@@ -422,7 +422,7 @@ func (c *WeixinChannel) attachImages(ctx context.Context, api weixinAPI, cdnBase
 			}
 		}
 		log.Printf("weixin: 入站图片取回失败 message=%s: %v", event.MessageID, err)
-		event.Segments = append(event.Segments, MessageSegment{Type: "text", Data: map[string]string{"text": "[图片]"}})
+		event.Segments = append(event.Segments, MessageSegment{Type: "text", Data: map[string]string{"text": mediaTagImage}})
 	}
 }
 

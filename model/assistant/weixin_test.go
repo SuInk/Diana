@@ -394,7 +394,7 @@ func TestWeixinEventFromMessageMapsItemTypes(t *testing.T) {
 	if !ok {
 		t.Fatal("message was not mapped")
 	}
-	want := "语音转写\n[文件] 报告.pdf\n[视频]\n看这个"
+	want := "语音转写\n<file name=\"报告.pdf\"/>\n<video/>\n看这个"
 	if event.RawMessage != want {
 		t.Fatalf("raw = %q, want %q", event.RawMessage, want)
 	}
@@ -403,7 +403,7 @@ func TestWeixinEventFromMessageMapsItemTypes(t *testing.T) {
 	}
 
 	imageOnly := weixinMessage{FromUserID: "u", ItemList: []weixinMessageItem{{Type: weixinItemImage, ImageItem: &weixinImageItem{}}}}
-	if event, ok := weixinEventFromMessage(imageOnly, "bot"); !ok || event.RawMessage != "[图片]" {
+	if event, ok := weixinEventFromMessage(imageOnly, "bot"); !ok || event.RawMessage != "<image/>" {
 		t.Fatalf("image-only message = %+v ok=%v", event, ok)
 	}
 	if _, ok := weixinEventFromMessage(weixinMessage{FromUserID: "u"}, "bot"); ok {

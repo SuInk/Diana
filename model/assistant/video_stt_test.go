@@ -17,21 +17,21 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// 视频转写跟在「[视频]」后面进正文；超出时长上限时写明只转了前多少秒。
+// 视频转写跟在 <video/> 后面进正文；超出时长上限时写明只转了前多少秒。
 func TestVideoTranscriptRendersAfterVideoPlaceholder(t *testing.T) {
 	segments := []MessageSegment{
 		{Type: "text", Data: map[string]string{"text": "看这个 "}},
 		{Type: "video", Data: map[string]string{"file": "a.mp4", videoSTTTranscriptKey: "大家好\n今天  教你做饭"}},
 	}
 	got := PlainText(segments)
-	if !strings.Contains(got, "[视频] [视频语音转写，自动识别可能有错字] 大家好 今天 教你做饭") {
+	if !strings.Contains(got, "<video/> [视频语音转写，自动识别可能有错字] 大家好 今天 教你做饭") {
 		t.Fatalf("plain text = %q", got)
 	}
 	file := MessageSegment{Type: "file", Data: map[string]string{"name": "clip.mp4", videoSTTTranscriptKey: "前面一段", videoSTTTruncatedKey: "300"}}
-	if got := PlainText([]MessageSegment{file}); !strings.Contains(got, "[文件:clip.mp4] [视频语音转写，只转了前 300 秒") {
+	if got := PlainText([]MessageSegment{file}); !strings.Contains(got, `<file name="clip.mp4"/>`+" [视频语音转写，只转了前 300 秒") {
 		t.Fatalf("file plain text = %q", got)
 	}
-	if got := PlainText([]MessageSegment{{Type: "video", Data: map[string]string{"file": "a.mp4"}}}); got != "[视频]" {
+	if got := PlainText([]MessageSegment{{Type: "video", Data: map[string]string{"file": "a.mp4"}}}); got != "<video/>" {
 		t.Fatalf("untranscribed video = %q", got)
 	}
 }

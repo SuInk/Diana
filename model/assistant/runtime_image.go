@@ -351,7 +351,7 @@ func rawMessageWithoutImagePlaceholders(raw string) string {
 	if strings.Contains(raw, "[CQ:") {
 		return strings.TrimSpace(PlainText(CQToSegments(raw)))
 	}
-	return strings.TrimSpace(strings.ReplaceAll(raw, "[图片]", ""))
+	return strings.TrimSpace(stripMediaPlaceholders(raw, mediaTagImage))
 }
 
 func historicalImageStateChanged(before, after MessageEvent) bool {
@@ -654,7 +654,7 @@ func videoOnlyMessage(event MessageEvent, fallback string) bool {
 	if strings.Contains(raw, "[CQ:video") {
 		return videoOnlyMessage(MessageEvent{Segments: CQToSegments(raw)}, "")
 	}
-	return strings.TrimSpace(strings.ReplaceAll(raw, "[视频]", "")) == ""
+	return mediaPlaceholderOnly(raw, mediaTagVideo)
 }
 
 func appendUniqueForwardMedia(segments, media []MessageSegment) []MessageSegment {
@@ -1043,7 +1043,7 @@ func historicalAudioDescriptions(segments []MessageSegment) []string {
 	return lines
 }
 
-// historicalFileDescription 写一个文件的摘要。历史行正文里已经有「[文件:名字]」，withName
+// historicalFileDescription 写一个文件的摘要。历史行正文里已经有 <file name="名字"/>，withName
 // 为 false 时不再写名字：12-14 生产里同一个文件名在发送者那行和摘要行各出现一次，名字
 // 里带着别人的昵称，模型把文件认成了那人发的。
 func historicalFileDescription(index int, segment MessageSegment, withName bool) string {

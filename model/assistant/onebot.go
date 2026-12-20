@@ -1014,27 +1014,21 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 		case "image":
 			// 图片通过多模态 part 传递，不伪装成模型无法读取的文本。
 		case "video":
-			builder.WriteString("[视频]")
+			builder.WriteString(mediaTagVideo)
 			if transcript := videoTranscriptText(segment); transcript != "" {
 				builder.WriteString(" ")
 				builder.WriteString(transcript)
 			}
 		case "record":
 			if transcript := strings.TrimSpace(segment.Data[voiceSTTTranscriptKey]); transcript != "" {
-				builder.WriteString("[语音转写] ")
-				builder.WriteString(transcript)
+				builder.WriteString(mediaVoiceTag(transcript))
 			} else {
-				builder.WriteString("[语音]")
+				builder.WriteString(mediaTagVoice)
 			}
 		case "file":
 			// 文件段只放摘要文本，真正文件读取交给文件解析插件处理。
 			name := firstNonEmpty(segment.Data["name"], segment.Data["file"], segment.Data["filename"])
-			if name == "" {
-				name = "文件"
-			}
-			builder.WriteString("[文件:")
-			builder.WriteString(name)
-			builder.WriteString("]")
+			builder.WriteString(mediaFileTag(name))
 			if transcript := videoTranscriptText(segment); transcript != "" {
 				builder.WriteString(" ")
 				builder.WriteString(transcript)
@@ -1055,11 +1049,9 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 			if summary := strings.TrimSpace(segment.Data["summary"]); summary != "" {
 				builder.WriteString(summary)
 			} else if id := firstNonEmpty(segment.Data["id"], segment.Data["resid"], segment.Data["forward_id"]); id != "" {
-				builder.WriteString("[合并转发:")
-				builder.WriteString(id)
-				builder.WriteString("]")
+				builder.WriteString(mediaForwardTag(id))
 			} else {
-				builder.WriteString("[合并转发]")
+				builder.WriteString(mediaTagForward)
 			}
 		case "markdown":
 			// QQ 官方机器人的回复几乎都是 markdown 段加按钮段，正文全在 content 里；

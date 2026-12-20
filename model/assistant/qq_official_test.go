@@ -450,7 +450,7 @@ func TestQQGatewayPayloadMarshalOmitsEmptyFields(t *testing.T) {
 	}
 }
 
-// 名字在 ext 的 base64 JSON 里，翻成 [表情:[吃芒果]]；取不到名字时退回 [表情]。
+// 名字在 ext 的 base64 JSON 里，翻成 <face name="吃芒果"/>；取不到名字时退回 <face/>。
 func TestQQOfficialFaceTextDecodesNames(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -460,17 +460,17 @@ func TestQQOfficialFaceTextDecodesNames(t *testing.T) {
 		{
 			name:    "named face",
 			content: `别这样<faceType=4,faceId="",ext="eyJ0ZXh0IjoiW+WQg+iKkuaenF0ifQ==">`,
-			want:    "别这样[表情:[吃芒果]]",
+			want:    `别这样<face name="吃芒果"/>`,
 		},
 		{
 			name:    "face without a name",
 			content: `<faceType=6,faceId="0",ext="eyJ0ZXh0IjoiIn0=">`,
-			want:    "[表情]",
+			want:    "<face/>",
 		},
 		{
 			name:    "face without ext",
 			content: `<faceType=1,faceId="76">`,
-			want:    "[表情]",
+			want:    "<face/>",
 		},
 		{
 			name:    "plain text untouched",
@@ -485,7 +485,7 @@ func TestQQOfficialFaceTextDecodesNames(t *testing.T) {
 	}
 }
 
-// 用户上传的表情（相册直传或转存别人发的）是空名标签配一张附件图：正文只剩 [表情]
+// 用户上传的表情（相册直传或转存别人发的）是空名标签配一张附件图：正文只剩 <face/>
 // 占位，图要单独拆出来，并补上 sub_type=1 才会被认成表情包进库。
 func TestQQOfficialSelfMadeStickerKeepsImageBesidePlaceholder(t *testing.T) {
 	data := json.RawMessage(`{
@@ -497,7 +497,7 @@ func TestQQOfficialSelfMadeStickerKeepsImageBesidePlaceholder(t *testing.T) {
 	if !ok {
 		t.Fatal("sticker message was not mapped")
 	}
-	if event.RawMessage != "[表情]" {
+	if event.RawMessage != "<face/>" {
 		t.Fatalf("text = %q, want the placeholder", event.RawMessage)
 	}
 	images := 0
@@ -586,7 +586,7 @@ func TestQQOfficialPlainImageIsNotMarkedAsSticker(t *testing.T) {
 }
 
 // 引用消息里的表情包附件图补不进标记：qqOfficialQuotedPayload 拿到的 content 已经
-// 被 qqOfficialFaceText 换成了 [表情] 占位，认不出表情标签。这里钉住现状，改动这条
+// 被 qqOfficialFaceText 换成了 <face/> 占位，认不出表情标签。这里钉住现状，改动这条
 // 链路时先决定引用里的表情要不要也进表情包库。
 func TestQQOfficialQuotedStickerImageStaysPlain(t *testing.T) {
 	data := json.RawMessage(`{
@@ -848,12 +848,12 @@ func TestQQOfficialEventFromDispatchMergedForwardMediaSegments(t *testing.T) {
 		"[发送者] 张三",
 		"",
 		"=== 消息 3 ===",
-		"[消息内容] [表情]",
+		"[消息内容] <face/>",
 		"[发送者] 张三",
 		"[附件1] 类型:图片 文件名:E0EADC9617A004546F5531A7A80AE50A.jpg 尺寸:720x720 大小:77.4KB URL:" + imageURL,
 		"",
 		"=== 消息 4 ===",
-		"[消息内容] [表情]",
+		"[消息内容] <face/>",
 		"[发送者] 张三",
 		"[附件1] 类型:动图 文件名:9B96163CD7A3D14F282544DB1C663769.gif 尺寸:300x327 大小:4.6MB URL:" + gifURL,
 		"",
@@ -1035,14 +1035,14 @@ func TestQQOfficialMergedForwardMediaHandlesGroupChatRecord(t *testing.T) {
 	if images != 3 || videos != 1 {
 		t.Fatalf("images = %d videos = %d, want 3 images and 1 video from the record", images, videos)
 	}
-	// 表情标签已翻成 [表情] 占位，一次性地址也已抹掉。
+	// 表情标签已翻成 <face/> 占位，一次性地址也已抹掉。
 	if strings.Contains(event.RawMessage, "<faceType") {
 		t.Fatalf("raw message kept the face tag: %q", event.RawMessage)
 	}
 	if strings.Contains(event.RawMessage, "multimedia.nt.qq.com.cn") {
 		t.Fatalf("raw message kept download urls: %q", event.RawMessage)
 	}
-	if !strings.Contains(event.RawMessage, "[消息内容] [表情]") {
+	if !strings.Contains(event.RawMessage, "[消息内容] <face/>") {
 		t.Fatalf("raw message lost the face placeholder: %q", event.RawMessage)
 	}
 }

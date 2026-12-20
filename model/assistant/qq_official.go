@@ -1582,8 +1582,8 @@ var (
 //
 // 名字只藏在标签的 ext 里：base64 解开是 JSON，text 字段就是表情名。商店表情和
 // 表情配文的名字自带方括号（如 [吃芒果]），原生 emoji 的不带（如菜汪）。原样透传
-// 会把一串协议码带进模型上下文，翻成 [表情:菜汪] 模型才分得清表情和正文里写的字。
-// 名字取不到时（ext 里的 text 为空，或标签里根本没有 ext）退回 [表情]，至少让模型
+// 会把一串协议码带进模型上下文，翻成 <face name="菜汪"/> 模型才分得清表情和正文里写的字。
+// 名字取不到时（ext 里的 text 为空，或标签里根本没有 ext）退回 <face/>，至少让模型
 // 知道这里有个表情。
 //
 // 表情图不在这里：商店表情官方只给名字、不给图，表情包（相册直传、表情配文）的
@@ -1594,10 +1594,9 @@ func qqOfficialFaceText(content string) string {
 		return content
 	}
 	return qqFaceTagPattern.ReplaceAllStringFunc(content, func(tag string) string {
-		if name := qqOfficialFaceTagName(tag); name != "" {
-			return "[表情:" + name + "]"
-		}
-		return "[表情]"
+		name := qqOfficialFaceTagName(tag)
+		rememberQQFace(tag, name)
+		return mediaFaceTag(name)
 	})
 }
 
@@ -1627,7 +1626,7 @@ func qqOfficialFaceTagName(tag string) string {
 // 其余标签不是表情包：原生 emoji（faceType=1，名字不带方括号，如菜汪）算文本，
 // 可以和普通配图同发，配图不能进表情包库；商店表情（faceType=4）只给名字、不给图。
 //
-// content 必须是未经 qqOfficialFaceText 转换的原文：标签一旦被替换成 [表情] 占位就
+// content 必须是未经 qqOfficialFaceText 转换的原文：标签一旦被替换成 <face/> 占位就
 // 认不出来了。
 func qqOfficialStickerFace(content string) (name string, isSticker bool) {
 	tag := qqStickerFaceTagPattern.FindString(content)
@@ -1644,7 +1643,7 @@ func qqOfficialStickerFace(content string) (name string, isSticker bool) {
 // asr_refer_text 转写（有转写时不必再跑本地语音识别）；其余（裸值 file，md/zip/mp3
 // 这类）落成文件段，文件名和大小留给文件解析插件。
 //
-// 表情包也走图片段这条路：content 只剩 <faceType=6,…> 标签（正文是 [表情] 占位），
+// 表情包也走图片段这条路：content 只剩 <faceType=6,…> 标签（正文是 <face/> 占位），
 // 图案本体就是附件图，所以入站不会被当成纯文字消息。
 func qqOfficialMediaSegments(attachments []qqOfficialAttachment) []MessageSegment {
 	var segments []MessageSegment
