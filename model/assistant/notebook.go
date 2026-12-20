@@ -531,14 +531,28 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 	}
 	cfg := r.effectiveConfigForEvent(event)
 	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
-	shown := make([]NotebookEntry, len(entries))
-	for i, entry := range entries {
+	shown := make([]NotebookEntry, 0, len(entries))
+	for _, entry := range entries {
+		if noisyAutoSlangEntry(entry) {
+			continue
+		}
 		if namesSelf(selfNames, entry.Term, entry.Aliases...) {
 			entry = asSelfNameEntry(entry)
 		}
-		shown[i] = entry
+		shown = append(shown, entry)
+	}
+	if len(shown) == 0 {
+		return ""
 	}
 	return formatNotebookContext(shown)
+}
+
+// noisyAutoSlangEntry 认出 isNoisyAutoSlangTerm 拦截之前就被自动学习写进笔记本的
+// www、233 这类词条。它们一命中就把「常放在句尾」之类的用法说明塞进每轮上下文，
+// 群里谁说一句 www 都会触发，模型照着学成口癖。只跳过不删：条目还在笔记本里能看能删，
+// 群友手动写的同名词条照常生效。
+func noisyAutoSlangEntry(entry NotebookEntry) bool {
+	return entry.EditorUserID == SlangAutoEditorID && isNoisyAutoSlangTerm(entry.Term)
 }
 
 func (r *Runtime) notebookStore() NotebookStore {

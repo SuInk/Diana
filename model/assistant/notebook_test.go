@@ -280,6 +280,37 @@ func TestNotebookContextInjectsMatchedEntries(t *testing.T) {
 	}
 }
 
+func TestNotebookContextSkipsNoisyAutoLearnedEntries(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := newNotebookRuntime(t, store)
+	ctx := context.Background()
+	// 噪音过滤上线前自动学进来的 www：命中后不该再进上下文。
+	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		ScopeKey: "group:20002", Term: "www", Meaning: "表示笑声，常放在句尾",
+		EditorUserID: SlangAutoEditorID, Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := "这也太逗了www"
+	if block := runtime.notebookContext(ctx, notebookTestEvent("10005", text), text); block != "" {
+		t.Fatalf("自动学习的噪音词条不该进上下文: %q", block)
+	}
+	if block := runtime.notebookContextForRouting(ctx, notebookTestEvent("10005", text), text); block != "" {
+		t.Fatalf("接话判断也不该带上噪音词条: %q", block)
+	}
+
+	// 群友手动写的同名词条照常生效。
+	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		ScopeKey: "group:20002", Term: "www", Meaning: "群里约定的暗号",
+		EditorUserID: "10005", Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if block := runtime.notebookContext(ctx, notebookTestEvent("10005", text), text); !strings.Contains(block, "群里约定的暗号") {
+		t.Fatalf("手动词条应当注入: %q", block)
+	}
+}
+
 func TestProactiveRouterReceivesMatchedNotebookContext(t *testing.T) {
 	store := newMemoryNotebookStore()
 	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"笔记本说明 zgm 是公开询问在干嘛"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}
