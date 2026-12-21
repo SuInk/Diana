@@ -111,6 +111,58 @@ func TestDuplicateMemoryKeepsDistinctFacts(t *testing.T) {
 	}
 }
 
+// 线上同一件事的几种说法是不同时间写入的，保留分各不相同。无论哪条最新，都只留最新的
+// 那条；以前最新的那条写得短时，会剩下好几条。
+func TestSplitDuplicateMemoriesIgnoresWriteOrder(t *testing.T) {
+	variants := []string{
+		"2026-10-26，Alice 称其拿到了学校教务系统的 root shell，并发现 SSH 服务对公网暴露。",
+		"2026-10-26，Alice 称其拿到学校教务系统的 root shell，发现 SSH 服务对公网暴露。",
+		"2026-10-26 Alice 称其已经拿到了学校教务系统的 root shell，并发现 SSH 服务对公网暴露。",
+		"2026-10-26，Alice 声称拿到了学校教务系统的 root shell，并发现 SSH 服务直接对公网暴露。",
+		"2026-10-26，Alice 称自己拿到了学校教务系统的 root shell，还发现 SSH 服务对公网暴露。",
+		"2026-10-26，Alice 称其获得学校教务系统的 root shell，并发现 SSH 服务对公网暴露。",
+	}
+	for shift := range variants {
+		for _, step := range []int{1, -1} {
+			var items []retainedMemory
+			for index, content := range variants {
+				rank := (index*step + shift + len(variants)) % len(variants)
+				items = append(items, retainedMemory{
+					id: fmt.Sprint(index), kind: string(assistant.MemoryKindEpisode), topic: "教务系统访问事件", content: content,
+					subjectName: "Alice", score: 0.7 + float64(rank)/100, verified: int64(rank),
+				})
+			}
+			kept, duplicates := splitDuplicateMemories(items)
+			if len(kept) != 1 || len(duplicates) != len(variants)-1 || kept[0].verified != int64(len(variants)-1) {
+				t.Errorf("shift=%d step=%d：应只留最新一条，实际留下 %+v", shift, step, kept)
+			}
+		}
+	}
+}
+
+// 笼统的短句和两件事都像，不能把它们串成一件；刚写入的即使重复也留下。
+func TestSplitDuplicateMemoriesKeepsDistinctAndFresh(t *testing.T) {
+	item := func(id, content string, score float64, fresh bool) retainedMemory {
+		return retainedMemory{id: id, kind: string(assistant.MemoryKindPreference), topic: "饮食", content: content, subjectName: "Alice", score: score, protected: fresh}
+	}
+	kept, duplicates := splitDuplicateMemories([]retainedMemory{
+		item("short", "Alice 平时喜欢吃水果", 0.5, false),
+		item("apple", "Alice 平时喜欢吃水果，尤其是脆一点的苹果", 0.6, false),
+		item("durian", "Alice 平时喜欢吃水果，但完全受不了榴莲的味道", 0.6, false),
+	})
+	if len(kept) != 2 || len(duplicates) != 1 || duplicates[0].id != "short" {
+		t.Fatalf("两件不同的事都应留下：kept=%+v duplicates=%+v", kept, duplicates)
+	}
+	kept, duplicates = splitDuplicateMemories([]retainedMemory{
+		item("old", "Alice 平时喜欢吃水果和酸奶", 0.9, false),
+		item("fresh1", "Alice 平时喜欢吃水果", 0.5, true),
+		item("fresh2", "Alice 平时喜欢吃水果和酸奶。", 0.5, true),
+	})
+	if len(kept) != 2 || !kept[0].protected || !kept[1].protected || len(duplicates) != 1 || duplicates[0].id != "old" {
+		t.Fatalf("刚写入的都应留下：kept=%+v duplicates=%+v", kept, duplicates)
+	}
+}
+
 func containsKeyPrefix(keys []string, prefix string) bool {
 	for _, key := range keys {
 		if strings.HasPrefix(key, prefix) {

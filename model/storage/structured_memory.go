@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -833,37 +834,53 @@ type retainedMemory struct {
 	protected                             bool
 }
 
-// splitDuplicateMemories 把同一件事的多条记忆分出来：保留分高的（刚写入的最优先）
-// 留下，其余算重复。
+// splitDuplicateMemories 把同一件事的多条记忆分出来：每组留保留分最高的一条，刚写入的
+// 都留下，其余算重复。
+//
+// 分组按正文从长到短，每条只和各组最长的那条比，和写入时间无关。以前按保留分排，拿
+// 最近的说法去比：它碰巧写得短，别的说法就和它对不上，同一件事剩下好几条。也不做
+// 「和组里任意一条像就并入」：一句笼统的短话会把两件不同的事串成一组。
 func splitDuplicateMemories(items []retainedMemory) (kept, duplicates []retainedMemory) {
 	ordered := append([]retainedMemory(nil), items...)
 	sort.SliceStable(ordered, func(i, j int) bool {
 		a, b := ordered[i], ordered[j]
-		if a.protected != b.protected {
-			return a.protected
+		if left, right := len([]rune(a.content)), len([]rune(b.content)); left != right {
+			return left > right
 		}
-		if a.score != b.score {
-			return a.score > b.score
+		if a.content != b.content {
+			return a.content < b.content
 		}
-		if a.verified != b.verified {
-			return a.verified > b.verified
-		}
-		return len([]rune(a.content)) > len([]rune(b.content))
+		return a.id < b.id
 	})
+	var groups [][]retainedMemory
 	for _, item := range ordered {
-		duplicate := false
-		if !item.protected {
-			for _, other := range kept {
-				if duplicateMemory(item, other) {
-					duplicate = true
-					break
-				}
-			}
-		}
-		if duplicate {
-			duplicates = append(duplicates, item)
+		index := slices.IndexFunc(groups, func(group []retainedMemory) bool {
+			return duplicateMemory(item, group[0])
+		})
+		if index < 0 {
+			groups = append(groups, []retainedMemory{item})
 		} else {
-			kept = append(kept, item)
+			groups[index] = append(groups[index], item)
+		}
+	}
+	for _, group := range groups {
+		// 组内已按长度排好，分数和时间都相同时留更完整的那条。
+		sort.SliceStable(group, func(i, j int) bool {
+			a, b := group[i], group[j]
+			if a.protected != b.protected {
+				return a.protected
+			}
+			if a.score != b.score {
+				return a.score > b.score
+			}
+			return a.verified > b.verified
+		})
+		for index, item := range group {
+			if index == 0 || item.protected {
+				kept = append(kept, item)
+			} else {
+				duplicates = append(duplicates, item)
+			}
 		}
 	}
 	return kept, duplicates

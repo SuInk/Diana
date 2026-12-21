@@ -164,7 +164,8 @@ func TestClaimMemoryJobSkipsWriteTransactionWhenNothingDue(t *testing.T) {
 		}
 	}
 	for _, line := range logs.output() {
-		if strings.Contains(line, "begin_transaction") {
+		// 只认领取自己的事务：开库后的后台回填也会开写事务，日志可能混进来。
+		if strings.Contains(line, "MemoryJob") && strings.Contains(line, "begin_transaction") {
 			t.Fatalf("claim opened a write transaction with nothing due: %s", line)
 		}
 	}
