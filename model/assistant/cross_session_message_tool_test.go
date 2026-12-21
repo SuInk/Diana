@@ -708,6 +708,57 @@ func TestCrossSessionToolForwardsExistingMessageNatively(t *testing.T) {
 	}
 }
 
+// 原生转发不经过普通发送出口，也要写进目标会话的历史；接入端随后推回来的
+// message_sent 不再记第二遍。
+func TestCrossSessionToolRemembersNativeForwardInTargetHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		input  map[string]any
+		target MessageEvent
+	}{
+		"group":   {map[string]any{"group_id": "456"}, MessageEvent{Kind: EventKindGroup, GroupID: "456", UserID: "10000"}},
+		"private": {map[string]any{}, MessageEvent{Kind: EventKindPrivate, UserID: "555"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			channel := newFriendRosterChannel("555")
+			runtime := crossSessionTestRuntime(channel, BotConfig{OwnerID: "555"})
+			source := crossSessionForwardSource()
+			source.Quoted.Segments = source.Quoted.Segments[:2]
+			tc.input["message_ids"] = []any{"70001"}
+			if _, err := newDianaCrossSessionTool(runtime, source, true).Run(context.Background(), tc.input); err != nil {
+				t.Fatal(err)
+			}
+			if calls := crossSessionNativeForwardCalls(channel); len(calls) != 1 {
+				t.Fatalf("没有走原生转发：%#v", calls)
+			}
+			history := runtime.history[sessionKey(tc.target)]
+			if len(history) != 1 {
+				t.Fatalf("目标会话历史 = %#v", history)
+			}
+			got := history[0]
+			if !got.Outbound || !strings.Contains(got.RawMessage, "http://x.com/example/status/1 看这个。") {
+				t.Fatalf("历史里不是转过去的原文：%#v", got)
+			}
+			for _, segment := range got.Segments {
+				if segment.Type == "reply" {
+					t.Fatalf("原会话的回复引用不该带过去：%#v", got.Segments)
+				}
+			}
+			if len(runtime.history[sessionKey(source)]) != 0 {
+				t.Fatal("不该记到来源会话")
+			}
+			echo := tc.target
+			echo.Platform, echo.SelfID, echo.MessageID = PlatformOneBotV11, "10000", got.MessageID
+			echo.Segments, echo.selfSent = got.Segments, true
+			if err := runtime.HandleEvent(context.Background(), echo); err != nil {
+				t.Fatal(err)
+			}
+			if n := len(runtime.history[sessionKey(tc.target)]); n != 1 {
+				t.Fatalf("回推后历史有 %d 条", n)
+			}
+		})
+	}
+}
+
 // 私聊目的地用好友转发接口。
 func TestCrossSessionToolForwardsExistingMessageToFriend(t *testing.T) {
 	channel := newFriendRosterChannel("555")

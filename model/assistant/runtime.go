@@ -7612,7 +7612,24 @@ func (r *Runtime) rememberOutgoingWithMessageIDAndTime(ctx context.Context, sour
 	r.enqueueHistoryImageDescriptions(event)
 }
 
+// withOutboundHistoryNamespace 给没带命名空间的投递事件补上机器人归属。提醒、审批、
+// 通话通知和控制台测试消息的事件是自己拼的，不经过入站绑定；多机器人运行时漏了它，
+// 消息会记到不带机器人的会话键下，对应会话的历史里读不到。
+func (r *Runtime) withOutboundHistoryNamespace(event MessageEvent) MessageEvent {
+	if strings.TrimSpace(event.ContextNamespace) != "" {
+		return event
+	}
+	r.mu.RLock()
+	_, multi := r.channel.(*MultiChannel)
+	r.mu.RUnlock()
+	if multi {
+		event.ContextNamespace = strings.TrimSpace(event.ProfileID)
+	}
+	return event
+}
+
 func (r *Runtime) outgoingHistoryEvent(source MessageEvent, msg OutgoingMessage) MessageEvent {
+	source = r.withOutboundHistoryNamespace(source)
 	source = r.messageEventWithLatestSemanticSource(source)
 	segments := outgoingSegmentsForHistory(msg)
 	if len(segments) == 0 {
