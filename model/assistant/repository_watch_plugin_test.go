@@ -1596,6 +1596,49 @@ func TestRepositoryWatchStarNotifyThresholdAccumulatesAcrossPolls(t *testing.T) 
 	}
 }
 
+// 有人取消 star 后数字悄悄回落，上次通知的数字还停在高位。这时新来的 star 要照常报
+// 「+1」和名单，不能拿高位去减，报成「+0（56 → 56）」。
+func TestRepositoryWatchStarAfterUnstarIsNotZeroDelta(t *testing.T) {
+	for _, test := range []struct {
+		name                       string
+		threshold, last, current   int
+		wantPrevious, wantNotified int
+		wantAnnounced              bool
+	}{
+		{name: "回到上次通知的数字", threshold: 1, last: 55, current: 56, wantPrevious: 55, wantNotified: 56, wantAnnounced: true},
+		{name: "仍低于上次通知的数字", threshold: 1, last: 52, current: 53, wantPrevious: 52, wantNotified: 53, wantAnnounced: true},
+		{name: "累计阈值下净增为零", threshold: 3, last: 55, current: 56, wantNotified: 56},
+		{name: "累计阈值下净增为负", threshold: 3, last: 52, current: 53, wantNotified: 56},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := applyRepositoryStarNotifyThreshold(Reminder{
+				WatchStars: true, StarNotifyThreshold: test.threshold, LastStarCount: test.last, LastNotifiedStarCount: 56,
+			}, repositoryWatchChange{
+				Stars:    &repositoryWatchStarChange{Previous: test.last, Current: test.current, Delta: 1, AddedUsers: []repositoryWatchStargazer{{Login: "newcomer"}}},
+				Snapshot: repositoryWatchSnapshot{StarCount: test.current, HasStarCount: true},
+			})
+			if got.Snapshot.StarNotifiedCount != test.wantNotified {
+				t.Fatalf("notified count = %d, want %d", got.Snapshot.StarNotifiedCount, test.wantNotified)
+			}
+			if !test.wantAnnounced {
+				if got.Stars != nil {
+					t.Fatalf("net-zero growth was announced: %#v", got.Stars)
+				}
+				return
+			}
+			if got.Stars == nil {
+				t.Fatal("new star was not announced")
+			}
+			rendered := renderRepositoryWatchChanges(got)
+			for _, want := range []string{fmt.Sprintf("Star +1（%d → %d）", test.wantPrevious, test.current), "@newcomer"} {
+				if !strings.Contains(rendered, want) {
+					t.Fatalf("rendered=%q missing %q", rendered, want)
+				}
+			}
+		})
+	}
+}
+
 func TestRepositoryWatchLegacyStarThresholdStartsAtObservedCount(t *testing.T) {
 	change := applyRepositoryStarNotifyThreshold(Reminder{WatchStars: true, LastStarCount: 50}, repositoryWatchChange{
 		Stars: &repositoryWatchStarChange{Previous: 50, Current: 51, Delta: 1}, Snapshot: repositoryWatchSnapshot{StarCount: 51, HasStarCount: true},
