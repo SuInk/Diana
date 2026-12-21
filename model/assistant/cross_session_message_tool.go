@@ -882,7 +882,7 @@ func (r *Runtime) deliverCrossSessionForwards(ctx context.Context, source, event
 	for index, forward := range forwards {
 		var err error
 		if native {
-			err = r.forwardSingleMessageNative(ctx, event, forward.messageID)
+			err = r.forwardSingleMessageNative(ctx, event, forward)
 			if err == nil {
 				continue
 			}
@@ -916,11 +916,11 @@ func (r *Runtime) crossSessionNativeForwardAvailable(source, event MessageEvent)
 	return IsOneBotPlatform(event.Platform)
 }
 
-// forwardSingleMessageNative 让接入端把 messageID 那条消息原样发到 event 的会话。
-func (r *Runtime) forwardSingleMessageNative(ctx context.Context, event MessageEvent, messageID string) error {
-	id, err := strconv.ParseInt(strings.TrimSpace(messageID), 10, 64)
+// forwardSingleMessageNative 让接入端把 forward 指的那条消息原样发到 event 的会话。
+func (r *Runtime) forwardSingleMessageNative(ctx context.Context, event MessageEvent, forward crossSessionForward) error {
+	id, err := strconv.ParseInt(strings.TrimSpace(forward.messageID), 10, 64)
 	if err != nil {
-		return fmt.Errorf("消息 ID %q 不是接入端认得的数字 ID", messageID)
+		return fmt.Errorf("消息 ID %q 不是接入端认得的数字 ID", forward.messageID)
 	}
 	action := "forward_friend_single_msg"
 	params := map[string]any{"message_id": id}
@@ -945,9 +945,32 @@ func (r *Runtime) forwardSingleMessageNative(ctx context.Context, event MessageE
 		return err
 	}
 	// 回推里会出现这条机器人自己的消息，认领掉才不会被当成别人发的新消息。
-	r.outboundEchoes.claim(event, apiMessageID(result))
+	messageID := apiMessageID(result)
+	r.outboundEchoes.claim(event, messageID)
 	r.groupOwnSends.note(event, time.Now())
+	// 这条不经过 sendOutgoing，message_sent 回推也不入库，得在这里自己写进目标会话的
+	// 历史，否则那边的人接着问，机器人不知道自己发过什么。
+	sentTime := apiMessageTime(result)
+	if sentTime > 0 {
+		r.observePlatformTimestamp(event, sentTime)
+	}
+	r.rememberOutgoingWithMessageIDAndTime(ctx, event, routeOutgoingToEvent(event, forward.historyMessage()), messageID, sentTime)
 	return nil
+}
+
+// historyMessage 是原生转发写进目标会话历史的内容。回复引用指向原会话里的消息，
+// 在目标会话里没有意义，去掉。
+func (f crossSessionForward) historyMessage() OutgoingMessage {
+	segments := make([]MessageSegment, 0, len(f.segments))
+	for _, segment := range f.segments {
+		if segment.Type != "reply" {
+			segments = append(segments, segment)
+		}
+	}
+	if len(segments) == 0 {
+		return OutgoingMessage{Text: strings.TrimSpace(f.raw), LiteralText: true}
+	}
+	return OutgoingMessage{Segments: segments}
 }
 
 // replayCrossSessionForward 照原文重发一条已有消息：文字和图片合成一条，语音、
