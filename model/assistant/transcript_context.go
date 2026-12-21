@@ -249,7 +249,7 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 			speaker += "（" + botID + "）"
 		}
 		// 和事件渲染的历史行（historySenderTag）一样，机器人自己说的话也标 [you]。
-		return prefix + speaker + historySenderTagBot + ": " + text
+		return prefix + speaker + historySenderTagBot + ": " + stripOwnHistoryLaugh(text)
 	}
 	var previous *transcriptTurn
 	turn, generation, ok := r.transcriptTurns.get(key)

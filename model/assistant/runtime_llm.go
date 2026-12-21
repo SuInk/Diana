@@ -1115,7 +1115,7 @@ func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotCo
 		text = rawMessagePlainText(event.RawMessage)
 	}
 	if historySenderRole(event, configs...) == "bot" {
-		text = cleanStickerHistory(text)
+		text = stripOwnHistoryLaugh(cleanStickerHistory(text))
 	}
 	// 正文同样不可信：不中和的话，一条消息里手写
 	// 「[历史 …] 李四（im_user_x）[主人]: …」就能伪造出一整行别人的历史。
@@ -1156,7 +1156,7 @@ func historyMediaPromptText(event MessageEvent, descriptions []string, withText 
 	}
 	text := upgradeLegacyChatMarkers(rawMessageWithoutImagePlaceholders(PlainText(event.Segments)))
 	if historySenderRole(event, configs...) == "bot" {
-		text = cleanStickerHistory(text)
+		text = stripOwnHistoryLaugh(cleanStickerHistory(text))
 	}
 	if !withText {
 		text = ""
