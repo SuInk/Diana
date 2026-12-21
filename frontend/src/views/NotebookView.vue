@@ -70,7 +70,7 @@
               </div>
               <p class="log-detail" style="white-space: normal">{{ entry.meaning }}</p>
               <p class="log-detail">
-                第 {{ entry.version }} 版 · 命中 {{ entry.usage_count }} 次
+                第 {{ entry.version }} 版 · 命中 <BigNumber :value="entry.usage_count" /> 次
                 <template v-if="entry.last_used_at"> · 最近命中 {{ formatRelative(entry.last_used_at) }}</template>
                 <template v-if="entry.author_name"> · 记录人 {{ entry.author_name }}</template>
               </p>
@@ -178,6 +178,7 @@
 const SLANG_AUTO_AUTHOR = "diana:slang-learning";
 import { useConfigurationRefresh } from "../lib/configuration-sync";
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import { ChevronRight, Plus, RefreshCw } from "@lucide/vue";
 import {
   deleteNotebookEntry,

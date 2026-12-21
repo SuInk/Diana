@@ -111,7 +111,7 @@
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { RefreshCw } from "@lucide/vue";
 import { getGroupTokenUsage, listAppLogs, type AppLogEntry, type AppLogQueryOptions, type AppLogTab } from "../api";
-import { formatNumber, formatTime } from "../lib/format";
+import { formatCompactNumber, formatTime } from "../lib/format";
 import { usagePurposeLabel } from "../lib/llm-usage";
 import { displayChatIdentity } from "../lib/message-display";
 import { toastError } from "../lib/toast";
@@ -327,7 +327,7 @@ function actorAccount(actor: string): string {
   return separator < 0 ? actor : actor.slice(separator + 1).trim();
 }
 
-const countLabel = computed(() => `${nextCursor.value ? "已加载 " : ""}${formatNumber(logs.value.length)} 条${nextCursor.value ? "，还有更早的" : ""}`);
+const countLabel = computed(() => `${nextCursor.value ? "已加载 " : ""}${formatCompactNumber(logs.value.length)} 条${nextCursor.value ? "，还有更早的" : ""}`);
 
 function isLLMCall(log: AppLogEntry): boolean {
   return log.action === "llm_usage" || log.action === "llm_call_failed";
@@ -355,7 +355,7 @@ function llmCallSummary(log: AppLogEntry): string {
     const output = metaNumber(log, "output_tokens");
     const cached = metaNumber(log, "cached_input_tokens");
     if (input || output) {
-      parts.push(`输入 ${formatNumber(input)}${cached ? `（缓存 ${formatNumber(cached)}）` : ""} · 输出 ${formatNumber(output)} Token`);
+      parts.push(`输入 ${formatCompactNumber(input)}${cached ? `（缓存 ${formatCompactNumber(cached)}）` : ""} · 输出 ${formatCompactNumber(output)} Token`);
     } else {
       parts.push("上游没报用量");
     }

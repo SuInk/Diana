@@ -117,6 +117,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { listAgentResidency, listManagedExtensions, manageExtension, saveAgentResidencyList, type AgentResidencyEntry, type ManagedExtension } from '../api';
+import { formatCompactNumber } from '../lib/format';
 
 // 档位跟着「正在编辑的这台机器人」走，不跟顶栏的全局作用域：在机器人配置页里改
 // 的就是眼前这一台，两者不一致时按全局作用域取数会改错机器人。
@@ -171,8 +172,7 @@ const hasDetail = (item: AgentResidencyEntry) => !!item.detail && item.detail !=
 const residentCost = (item: AgentResidencyEntry) => item.resident_tokens || 0;
 const deferredCost = (item: AgentResidencyEntry) => item.deferred_tokens || 0;
 function formatTokens(value: number) {
-  if (!value) return '0 tok';
-  return value < 1000 ? `${value} tok` : `${(value / 1000).toFixed(1)}k tok`;
+  return `${formatCompactNumber(value)} tok`;
 }
 
 function add(item: AgentResidencyEntry) {

@@ -23,7 +23,7 @@
           </div>
           <button class="btn ghost small" type="button" :disabled="loading" @click="search">搜索</button>
           <SkeletonBlock v-if="loading && !users.length" width="64px" height="18px" />
-          <span v-else class="muted" style="font-size: 12.5px">共 {{ total }} 人</span>
+          <span v-else class="muted" style="font-size: 12.5px">共 <BigNumber :value="total" /> 人</span>
 
           <div class="cluster user-sort">
             <div class="segmented" role="radiogroup" aria-label="人员列表排序">
@@ -72,7 +72,7 @@
                 <span v-if="user.ai?.likely" class="badge" title="不作为学说话的参照">机器人</span>
               </div>
               <p class="log-detail">
-                画像 {{ user.portrait_count ?? 0 }} 项 · 长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 {{ formatNumber(user.message_count) }} 条
+                画像 {{ user.portrait_count ?? 0 }} 项 · 长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 <BigNumber :value="user.message_count" /> 条
                 <template v-if="user.last_seen_at"> · 最近活跃 {{ formatRelative(user.last_seen_at) }}</template>
               </p>
             </div>
@@ -119,7 +119,7 @@
         <template v-else>
         <div class="cluster" style="gap: 8px">
           <span class="badge">
-            消息 {{ formatNumber(detail.profile.message_count) }} 条<template v-if="detail.linked_summary">（合并 {{ formatNumber(detail.linked_summary.message_count) }} 条）</template>
+            消息 <BigNumber :value="detail.profile.message_count" /> 条<template v-if="detail.linked_summary">（合并 <BigNumber :value="detail.linked_summary.message_count" /> 条）</template>
           </span>
           <span v-if="detail.profile.last_seen_at" class="muted" style="font-size: 12.5px">
             最近活跃 {{ formatTime(detail.profile.last_seen_at) }}
@@ -349,6 +349,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import AppSelect from "../components/AppSelect.vue";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { currentView, viewQuery } from "../router";
@@ -371,7 +372,7 @@ import {
   type UserMemoryProfile,
   type UserStructuredMemory
 } from "../api";
-import { formatNumber, formatRelative, formatTime } from "../lib/format";
+import { formatRelative, formatTime } from "../lib/format";
 import { subscriptionPlatformLabel } from "../lib/rss-display";
 import { toastError, toastSuccess } from "../lib/toast";
 import EmptyState from "../components/EmptyState.vue";

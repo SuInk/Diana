@@ -17,16 +17,16 @@
 
     <div class="stack">
       <div class="stat-grid task-stats">
-        <StatCard label="全部任务" :loading="initialLoading" :value="formatNumber(tasks.length)" :foot="`${reminderCount} 个提醒 / ${eventTriggerCount} 个事件触发 / ${scheduleCount} 个周期查询 / ${repositoryWatchCount} 个仓库订阅 / ${rssWatchCount} 个 RSS 订阅`">
+        <StatCard label="全部任务" :loading="initialLoading" :value="formatCompactNumber(tasks.length)" :foot="`${reminderCount} 个提醒 / ${eventTriggerCount} 个事件触发 / ${scheduleCount} 个周期查询 / ${repositoryWatchCount} 个仓库订阅 / ${rssWatchCount} 个 RSS 订阅`">
           <template #icon><ListTodo :size="14" aria-hidden="true" /></template>
         </StatCard>
-        <StatCard label="运行中" :loading="initialLoading" :value="formatNumber(activeCount)" :foot="pausedCount ? `${retryingCount} 个正在重试 / ${pausedCount} 个已暂停` : `${retryingCount} 个正在重试`">
+        <StatCard label="运行中" :loading="initialLoading" :value="formatCompactNumber(activeCount)" :foot="pausedCount ? `${retryingCount} 个正在重试 / ${pausedCount} 个已暂停` : `${retryingCount} 个正在重试`">
           <template #icon><Clock3 :size="14" aria-hidden="true" /></template>
         </StatCard>
-        <StatCard label="占用额度" :loading="initialLoading" :value="formatNumber(quotaCount)" foot="已完成或取消后释放">
+        <StatCard label="占用额度" :loading="initialLoading" :value="formatCompactNumber(quotaCount)" foot="已完成或取消后释放">
           <template #icon><Gauge :size="14" aria-hidden="true" /></template>
         </StatCard>
-        <StatCard label="已结束" :loading="initialLoading" :value="formatNumber(finishedCount)" :foot="`${usedCount} 个已执行 / ${cancelledCount} 个已取消 / ${expiredCount} 个已到期`">
+        <StatCard label="已结束" :loading="initialLoading" :value="formatCompactNumber(finishedCount)" :foot="`${usedCount} 个已执行 / ${cancelledCount} 个已取消 / ${expiredCount} 个已到期`">
           <template #icon><CircleCheck :size="14" aria-hidden="true" /></template>
         </StatCard>
       </div>
@@ -124,7 +124,7 @@
                   Release <strong class="mono">{{ task.last_release_tag }}</strong>
                 </span>
                 <span v-if="task.watch_stars">
-                  Star <strong class="mono">{{ task.last_star_count ?? 0 }}</strong>
+                  Star <strong class="mono"><BigNumber :value="task.last_star_count ?? 0" /></strong>
                   <template v-if="task.star_notify_mode === 'milestone'"> · 里程碑 <strong>{{ (task.star_notify_milestones ?? []).join(" / ") }}</strong></template>
                   <template v-else> · 增长阈值 <strong>{{ task.star_notify_threshold || 1 }}</strong></template>
                 </span>
@@ -259,6 +259,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import { botScope, matchesBotScope } from "../lib/bot-scope";
 import {
   Bell,
@@ -301,7 +302,7 @@ import {
   type AssistantTaskStatus,
   type SubagentTask
 } from "../api";
-import { formatClock, formatNumber, formatTime } from "../lib/format";
+import { formatClock, formatCompactNumber, formatTime } from "../lib/format";
 import { navigate } from "../router";
 import { askConfirm } from "../lib/confirm";
 import GoalPanel from "../components/GoalPanel.vue";

@@ -22,7 +22,7 @@
         </div>
         <p class="muted">{{ demo ? "演示模式下无法导入或导出备份。" : "仅导入可信备份。预览确认并重启后才会替换数据。" }}</p>
         <p v-if="download" role="status">
-          已生成备份，含 {{ formatNumber(download.messages) }} 条消息、{{ formatNumber(download.media) }} 个媒体文件。
+          已生成备份，含 <BigNumber :value="download.messages" /> 条消息、<BigNumber :value="download.media" /> 个媒体文件。
           <a :href="downloadURL(download)" download>重新下载</a>
         </p>
       </div>
@@ -36,9 +36,9 @@
         <dl>
           <div><dt>备份时间</dt><dd>{{ formatTime(summary.created_at) }}</dd></div>
           <div><dt>Diana 版本</dt><dd>{{ summary.version }}</dd></div>
-          <div><dt>聊天消息</dt><dd>{{ formatNumber(summary.messages) }} 条</dd></div>
-          <div><dt>媒体文件</dt><dd>{{ formatNumber(summary.media) }} 个</dd></div>
-          <div><dt>解压后大小</dt><dd>{{ formatBytes(summary.bytes) }} · {{ formatNumber(summary.files) }} 个文件</dd></div>
+          <div><dt>聊天消息</dt><dd><BigNumber :value="summary.messages" /> 条</dd></div>
+          <div><dt>媒体文件</dt><dd><BigNumber :value="summary.media" /> 个</dd></div>
+          <div><dt>解压后大小</dt><dd>{{ formatBytes(summary.bytes) }} · <BigNumber :value="summary.files" /> 个文件</dd></div>
         </dl>
         <p>{{ pending ? "下次启动时会恢复这份备份，重启前可以取消。" : "确认后，下次启动时将整套替换数据。备份之后收到的消息不会合并。" }} 恢复后请用备份中的管理账号和密码重新登录。</p>
         <p class="muted">原数据会保留在数据库旁的 .diana-backup 目录。备份中的插件和自动任务也会随服务启动。</p>
@@ -58,10 +58,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { Download, LoaderCircle, RotateCw, Upload } from "@lucide/vue";
 import { changeDataRestore, exportDataBackup, getDataBackupStatus, previewDataBackup, type DataBackup } from "../api";
 import { askConfirm } from "../lib/confirm";
-import { formatBytes, formatNumber, formatTime } from "../lib/format";
+import { formatBytes, formatTime } from "../lib/format";
 
 const props = defineProps<{ active: boolean; restarting: boolean }>();
 defineEmits<{ restart: [] }>();

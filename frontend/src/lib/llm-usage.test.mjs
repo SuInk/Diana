@@ -86,7 +86,7 @@ test("缓存利用率用输入 Token 做分母，并可分别查看筛选结果"
   assert.equal(cacheUtilization(1, 100000), "<0.1%");
   assert.equal(cacheUtilization(0, 100), "0.0%");
   assert.equal(cacheUtilization(0, 0), "—");
-  assert.equal(cacheUsageDisplay(742180, 1284600), "742,180 Token（57.8%）");
+  assert.equal(cacheUsageDisplay(742180, 1284600, "zh-CN"), "74.2万 Token（57.8%）");
   assert.equal(cacheUsageDisplay(0, 0), "0 Token（—）");
   // 总利用率按输入量加权，不把每个模型的百分比直接平均。
   const models = groupLLMUsage([entry("reply", "a", "large", 900, 0), {

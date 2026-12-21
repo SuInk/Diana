@@ -3,20 +3,36 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { formatCompactNumber, formatDurationMS, niceAxisMax } from "./format.ts";
+import { compactLocale, formatCompactNumber, formatDurationMS, niceAxisMax } from "./format.ts";
 
-test("四位数以下照原样给，不必读成 0.97K", () => {
-  assert.equal(formatCompactNumber(0), "0");
-  assert.equal(formatCompactNumber(7), "7");
-  assert.equal(formatCompactNumber(999), "999");
+test("中文按万/亿收，不足一万照原样给", () => {
+  const zh = (value) => formatCompactNumber(value, "zh-CN");
+  assert.equal(zh(0), "0");
+  assert.equal(zh(999), "999");
+  assert.equal(zh(9999), "9,999");
+  assert.equal(zh(10_000), "1万");
+  assert.equal(zh(412_000), "41.2万");
+  assert.equal(zh(1_381_020), "138万");
+  assert.equal(zh(99_999_999), "1亿");
+  assert.equal(zh(123_316_043), "1.23亿");
+  assert.equal(formatCompactNumber(123_316_043, "zh-TW"), "1.23億");
 });
 
-test("按量级收进 K/M/B，小数位随整数位递减", () => {
-  assert.equal(formatCompactNumber(1000), "1.00K");
-  assert.equal(formatCompactNumber(12_345), "12.3K");
-  assert.equal(formatCompactNumber(412_000), "412K");
-  assert.equal(formatCompactNumber(1_381_020), "1.38M");
-  assert.equal(formatCompactNumber(2_500_000_000), "2.50B");
+test("其他语言按 K/M/B 收，不足一千照原样给", () => {
+  const en = (value) => formatCompactNumber(value, "en-US");
+  assert.equal(en(999), "999");
+  assert.equal(en(12_345), "12.3K");
+  assert.equal(en(412_000), "412K");
+  assert.equal(en(999_999), "1M");
+  assert.equal(en(123_316_043), "123M");
+  assert.equal(en(2_500_000_000), "2.5B");
+});
+
+test("语言列表里有中文就用中文单位，没有才用 K/M/B", () => {
+  assert.equal(compactLocale(["zh-CN", "en"]), "zh-CN");
+  assert.equal(compactLocale(["en-US", "zh-TW"]), "zh-TW");
+  assert.equal(compactLocale(["es-ES", "en"]), "en-US");
+  assert.equal(compactLocale([]), "zh-CN");
 });
 
 test("缺值和非数不该把卡片打成 NaN", () => {

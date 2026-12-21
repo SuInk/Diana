@@ -24,7 +24,7 @@
     <p v-else-if="entries === undefined" class="hint" style="margin: 0">当前统计尚未提供分类明细。</p>
     <p v-else-if="rows.length === 0" class="hint" style="margin: 0">{{ filter ? '这个筛选条件下没有调用记录。' : '这个时间范围内还没有调用记录。' }}</p>
     <template v-else>
-      <p class="hint" style="margin: 0">{{ filter ? '筛选合计' : '分类合计' }} {{ formatNumber(subtotal) }} Token · {{ formatNumber(calls) }} 次调用 · 缓存命中 {{ cacheUsageDisplay(cachedTokens, inputTokens) }} · 按总 Token 从高到低排列</p>
+      <p class="hint" style="margin: 0">{{ filter ? '筛选合计' : '分类合计' }} <BigNumber :value="subtotal" /> Token · <BigNumber :value="calls" /> 次调用 · 缓存命中 {{ cacheUsageDisplay(cachedTokens, inputTokens) }} · 按总 Token 从高到低排列</p>
       <p class="hint token-breakdown-scroll-hint" style="margin: 0">左右滑动查看完整明细</p>
       <div class="token-breakdown-table-wrap" role="region" aria-label="Token 分类明细表，可横向滚动" tabindex="0">
         <table class="token-breakdown-table">
@@ -47,11 +47,11 @@
                 <span>{{ row.label }}</span>
                 <small v-if="row.detail && row.detail !== row.label" class="muted">{{ row.detail }}</small>
               </th>
-              <td class="token-breakdown-total">{{ formatNumber(row.total_tokens) }}</td>
+              <td class="token-breakdown-total"><BigNumber :value="row.total_tokens" /></td>
               <td>{{ usageShare(row.total_tokens, subtotal) }}</td>
               <td>
-                {{ formatNumber(row.recorded_calls) }}
-                <small v-if="row.missing_usage_calls" class="text-warn">{{ formatNumber(row.missing_usage_calls) }} 次未报用量</small>
+                <BigNumber :value="row.recorded_calls" />
+                <small v-if="row.missing_usage_calls" class="text-warn"><BigNumber :value="row.missing_usage_calls" /> 次未报用量</small>
                 <button
                   v-if="row.failed_calls"
                   type="button"
@@ -59,15 +59,15 @@
                   title="点击查看这部分失败的模型调用日志"
                   @click="emit('inspectFailures', row)"
                 >
-                  失败 {{ formatNumber(row.failed_calls) }} 次 ↗
+                  失败 <BigNumber :value="row.failed_calls" /> 次 ↗
                 </button>
               </td>
-              <td>{{ formatNumber(row.input_tokens) }}</td>
+              <td><BigNumber :value="row.input_tokens" /></td>
               <td :title="cacheUsageDisplay(row.cached_input_tokens, row.input_tokens)">
-                {{ formatNumber(row.cached_input_tokens) }}
+                <BigNumber :value="row.cached_input_tokens" />
                 <small class="muted">{{ cacheUtilization(row.cached_input_tokens, row.input_tokens) }}</small>
               </td>
-              <td>{{ formatNumber(row.output_tokens) }}</td>
+              <td><BigNumber :value="row.output_tokens" /></td>
               <td>
                 <span>{{ row.output_tokens_per_second > 0 ? `${row.output_tokens_per_second.toFixed(1)} tok/s` : "—" }}</span>
                 <small v-if="row.ttft_calls > 0 && row.avg_ttft_ms > 0" class="muted">首字 {{ formatDurationMS(row.avg_ttft_ms) }}</small>
@@ -76,15 +76,16 @@
           </tbody>
         </table>
       </div>
-      <p class="hint" style="margin: 0">使用方式指每次模型调用的用途；占比以{{ filter ? '筛选结果' : '当前范围' }}的总 Token 为分母。缓存命中同时显示数量和利用率，利用率 = 缓存命中 ÷ 输入 Token；缓存已包含在输入中。{{ missingCalls ? `有 ${formatNumber(missingCalls)} 次调用未报用量，Token 合计可能偏少。` : '' }}</p>
+      <p class="hint" style="margin: 0">使用方式指每次模型调用的用途；占比以{{ filter ? '筛选结果' : '当前范围' }}的总 Token 为分母。缓存命中同时显示数量和利用率，利用率 = 缓存命中 ÷ 输入 Token；缓存已包含在输入中。{{ missingCalls ? `有 ${formatCompactNumber(missingCalls)} 次调用未报用量，Token 合计可能偏少。` : '' }}</p>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import type { LLMUsageBreakdown } from "../api";
-import { formatDurationMS, formatNumber } from "../lib/format";
+import { formatCompactNumber, formatDurationMS } from "../lib/format";
 import AppSelect from "./AppSelect.vue";
 import { cacheUsageDisplay, cacheUtilization, groupLLMUsage, usageShare, type UsageDimension, type UsageGroup } from "../lib/llm-usage";
 

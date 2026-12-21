@@ -37,10 +37,10 @@
       <div><dt>轮次</dt><dd>第 {{ goal.round || 0 }} 轮</dd></div>
       <div><dt>{{ goal.finished ? "用时" : "已运行" }}</dt><dd>{{ elapsed }}</dd></div>
       <div><dt>开始</dt><dd>{{ formatTime(goal.started_at) }}</dd></div>
-      <div v-if="goal.token_budget || goal.tokens_used" class="goal-tokens">
+      <div v-if="goal.token_budget || goal.tokens_used" class="goal-tokens" :title="tokensTitle">
         <dt>Token</dt>
         <dd>
-          {{ formatTokens(goal.tokens_used || 0) }}<template v-if="goal.token_budget"> / {{ formatTokens(goal.token_budget) }}</template>
+          {{ formatCompactNumber(goal.tokens_used || 0) }}<template v-if="goal.token_budget"> / {{ formatCompactNumber(goal.token_budget) }}</template>
           <span v-if="goal.token_budget" class="goal-meter" aria-hidden="true"><i :style="{ width: `${budgetPercent}%` }" /></span>
         </dd>
       </div>
@@ -73,7 +73,7 @@ import { CircleCheck, CircleSlash, LoaderCircle, MessageCircleQuestion, Pencil, 
 import MarkdownText from "./MarkdownText.vue";
 import { clearAssistantGoal, editAssistantGoal, type AssistantGoal } from "../api";
 import { askConfirm } from "../lib/confirm";
-import { formatTime } from "../lib/format";
+import { formatCompactNumber, formatNumber, formatTime } from "../lib/format";
 import { toastError, toastSuccess } from "../lib/toast";
 
 const props = withDefaults(defineProps<{ goal: AssistantGoal; editable?: boolean }>(), { editable: true });
@@ -135,11 +135,10 @@ const timeline = computed(() => {
 // 默认只露最近一条、压成一行：长任务一轮轮记下来能有几十条，列表里每张卡都该一眼扫完。
 const visibleTimeline = computed(() => (expanded.value ? timeline.value : timeline.value.slice(-1)));
 
-function formatTokens(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1000) return `${Math.round(value / 1000)}k`;
-  return String(value);
-}
+const tokensTitle = computed(() => {
+  const used = formatNumber(props.goal.tokens_used || 0);
+  return props.goal.token_budget ? `${used} / ${formatNumber(props.goal.token_budget)}` : used;
+});
 
 function startEdit(): void {
   draft.value = props.goal.goal;

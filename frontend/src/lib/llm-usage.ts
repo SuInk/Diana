@@ -2,7 +2,7 @@
 // Licensed under the Limited Redistribution License in the repository root.
 
 import type { LLMUsageBreakdown } from "../api";
-import { formatNumber } from "./format.ts";
+import { formatCompactNumber } from "./format.ts";
 
 export type UsageDimension = "purpose" | "model" | "provider";
 
@@ -307,6 +307,6 @@ export function splitCacheUsage(entries: readonly LLMUsageBreakdown[]): CacheSpl
   return split;
 }
 
-export function cacheUsageDisplay(cachedInputTokens: number, inputTokens: number): string {
-  return `${formatNumber(cachedInputTokens)} Token（${cacheUtilization(cachedInputTokens, inputTokens)}）`;
+export function cacheUsageDisplay(cachedInputTokens: number, inputTokens: number, locale?: string): string {
+  return `${formatCompactNumber(cachedInputTokens, locale)} Token（${cacheUtilization(cachedInputTokens, inputTokens)}）`;
 }

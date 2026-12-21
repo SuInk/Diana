@@ -109,7 +109,7 @@
         <StatCard
           label="模型并发"
           :loading="initialLoading"
-          :value="formatNumber(status?.llm_concurrency?.active ?? 0)"
+          :value="formatCompactNumber(status?.llm_concurrency?.active ?? 0)"
           :foot="llmConcurrencyFoot"
           clickable
           @activate="openDetail = 'concurrency'"
@@ -121,6 +121,7 @@
           :label="`${cardRangeLabel} Token`"
           :loading="cardsLoading"
           :value="formatCompactNumber(selectedUsage?.total_tokens ?? 0)"
+          :hint="`${formatNumber(selectedUsage?.total_tokens ?? 0)} Token`"
           :foot="llmUsageFoot"
           clickable
           @activate="openDetail = 'usage'"
@@ -267,7 +268,7 @@
       <div class="stack" style="gap: 14px">
         <div class="usage-detail-total">
           <span class="muted">{{ activeDetail.totalLabel }}</span>
-          <strong>{{ activeDetail.total }}</strong>
+          <strong :title="activeDetail.totalHint">{{ activeDetail.total }}</strong>
         </div>
         <div v-if="activeDetail.rows.length" class="stack" style="gap: 10px; font-size: 13px">
           <div v-for="row in activeDetail.rows" :key="row.label" class="info-row">
@@ -291,13 +292,13 @@
         <div v-if="openDetail === 'errors'" class="stack error-modal-detail" style="gap: 12px">
           <div class="cluster" style="gap: 8px">
             <button class="btn small" type="button" @click="closeAndRun(() => openEventsWithRange({ result: 'error' }))">
-              查看异常事件（{{ formatNumber(rangeEventErrors) }}）
+              查看异常事件（<BigNumber :value="rangeEventErrors" />）
             </button>
             <button class="btn small" type="button" @click="closeAndRun(() => openLogsWithRange({ kind: 'llm', status: 'failed' }))">
-              失败的模型调用（{{ formatNumber(selectedUsage?.failed_calls ?? 0) }}）
+              失败的模型调用（<BigNumber :value="selectedUsage?.failed_calls ?? 0" />）
             </button>
             <button class="btn small" type="button" @click="closeAndRun(() => openLogsWithRange({ kind: 'error' }))">
-              运行错误日志（{{ formatNumber(rangeAppErrors) }}）
+              运行错误日志（<BigNumber :value="rangeAppErrors" />）
             </button>
           </div>
 
@@ -338,8 +339,8 @@
               >
                 <div class="error-category-top">
                   <strong>{{ cat.label }}</strong>
-                  <span class="badge err">{{ formatNumber(cat.count) }} 次</span>
-                  <span v-if="cat.recovered_count" class="badge warn">转后备恢复 {{ formatNumber(cat.recovered_count) }}</span>
+                  <span class="badge err"><BigNumber :value="cat.count" /> 次</span>
+                  <span v-if="cat.recovered_count" class="badge warn">转后备恢复 <BigNumber :value="cat.recovered_count" /></span>
                   <span class="muted" style="margin-left: auto">{{ formatRelative(cat.latest_at) }} ↗</span>
                 </div>
                 <p v-if="cat.sample" class="muted error-category-sample">{{ truncate(cat.sample, 120) }}</p>
@@ -393,6 +394,7 @@
 <script setup lang="ts">
 import { useConfigurationRefresh } from "../lib/configuration-sync";
 import { computed, onMounted, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import {
   Activity,
   ArrowRight,
@@ -432,17 +434,7 @@ import { pushStatsSnapshot, pushStatusSnapshot, scopedStats, stream, type BotEve
 import { liveFeedKey } from "../lib/live-events";
 import { navigate } from "../router";
 import { botScope, matchesBotScope } from "../lib/bot-scope";
-import {
-  formatBytes,
-  formatClock,
-  formatCompactNumber,
-  formatDurationMS,
-  formatNumber,
-  formatRelative,
-  formatTime,
-  formatUptime,
-  truncate
-} from "../lib/format";
+import { formatBytes, formatClock, formatCompactNumber, formatDurationMS, formatNumber, formatRelative, formatTime, formatUptime, truncate } from "../lib/format";
 import { displayMessageText, displayChatIdentity } from "../lib/message-display";
 import { toastError, toastSuccess } from "../lib/toast";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
@@ -670,9 +662,9 @@ const totalAbnormalCount = computed(
   () => rangeEventErrors.value + (selectedUsage.value?.failed_calls ?? 0) + rangeAppErrors.value
 );
 
-const messagesValue = computed(() => formatNumber(rangeMessages.value));
-const handledValue = computed(() => formatNumber(rangeHandled.value));
-const errorsValue = computed(() => formatNumber(totalAbnormalCount.value));
+const messagesValue = computed(() => formatCompactNumber(rangeMessages.value));
+const handledValue = computed(() => formatCompactNumber(rangeHandled.value));
+const errorsValue = computed(() => formatCompactNumber(totalAbnormalCount.value));
 
 function deltaText(current: number, previous: number | undefined): string {
   if (previous === undefined || previous <= 0) return "";
@@ -683,12 +675,12 @@ function deltaText(current: number, previous: number | undefined): string {
 
 const inboundFoot = computed(() => {
   const pendingEvents = status.value?.pending_events ?? 0;
-  if (pendingEvents > 0) return `队列积压 ${formatNumber(pendingEvents)}`;
+  if (pendingEvents > 0) return `队列积压 ${formatCompactNumber(pendingEvents)}`;
   const delta = deltaText(rangeMessages.value, overview.value?.previous.messages);
   const base =
     overview.value && overview.value.current.active_users > 0
-      ? `${formatNumber(overview.value.current.active_users)} 人 · ${formatNumber(overview.value.current.active_groups)} 群`
-      : `累计 ${formatNumber(stats.value?.total_events ?? 0)}`;
+      ? `${formatCompactNumber(overview.value.current.active_users)} 人 · ${formatCompactNumber(overview.value.current.active_groups)} 群`
+      : `累计 ${formatCompactNumber(stats.value?.total_events ?? 0)}`;
   return delta ? `${base} · ${delta}` : base;
 });
 
@@ -696,7 +688,7 @@ const handledFoot = computed(() => {
   const base =
     rangeMessages.value > 0
       ? `回复率 ${((rangeHandled.value / rangeMessages.value) * 100).toFixed(1)}%`
-      : `累计 ${formatNumber(stats.value?.handled_events ?? 0)}`;
+      : `累计 ${formatCompactNumber(stats.value?.handled_events ?? 0)}`;
   const delta = deltaText(rangeHandled.value, overview.value?.previous.handled);
   return delta ? `${base} · ${delta}` : base;
 });
@@ -704,9 +696,9 @@ const handledFoot = computed(() => {
 const errorsFoot = computed(() => {
   if (totalAbnormalCount.value === 0) return "无异常记录";
   const parts: string[] = [];
-  if (rangeEventErrors.value > 0) parts.push(`事件 ${formatNumber(rangeEventErrors.value)}`);
-  if ((selectedUsage.value?.failed_calls ?? 0) > 0) parts.push(`模型 ${formatNumber(selectedUsage.value?.failed_calls ?? 0)}`);
-  if (rangeAppErrors.value > 0) parts.push(`日志 ${formatNumber(rangeAppErrors.value)}`);
+  if (rangeEventErrors.value > 0) parts.push(`事件 ${formatCompactNumber(rangeEventErrors.value)}`);
+  if ((selectedUsage.value?.failed_calls ?? 0) > 0) parts.push(`模型 ${formatCompactNumber(selectedUsage.value?.failed_calls ?? 0)}`);
+  if (rangeAppErrors.value > 0) parts.push(`日志 ${formatCompactNumber(rangeAppErrors.value)}`);
   return parts.join(" · ");
 });
 
@@ -733,7 +725,7 @@ const coolingCandidates = computed(() =>
 
 const llmConcurrencyFoot = computed(() => {
   const concurrency = status.value?.llm_concurrency;
-  const peak = `实时 · 峰值 ${formatNumber(concurrency?.peak ?? 0)}`;
+  const peak = `实时 · 峰值 ${formatCompactNumber(concurrency?.peak ?? 0)}`;
   if (coolingCandidates.value.length > 0) {
     return `${peak} · ${coolingCandidates.value.length} 冷却`;
   }
@@ -743,7 +735,7 @@ const llmConcurrencyFoot = computed(() => {
 
 const llmUsageFoot = computed(() => {
   const u = selectedUsage.value;
-  const calls = formatNumber(u?.calls ?? 0);
+  const calls = formatCompactNumber(u?.calls ?? 0);
   const split = u?.breakdown?.length ? splitCacheUsage(u.breakdown) : null;
   const cacheStr = split
     ? cacheUtilization(split.cached_input_tokens, split.input_tokens)
@@ -923,6 +915,8 @@ interface DetailView {
   title: string;
   totalLabel: string;
   total: string;
+  /** total 是缩写时，悬停显示的完整数字。 */
+  totalHint?: string;
   rows: DetailRow[];
   note: string;
 }
@@ -957,66 +951,66 @@ const detailViews = computed<Record<DetailID, DetailView>>(() => {
     messages: {
       title: `${rangeLabel.value}消息`,
       totalLabel: "合计",
-      total: formatNumber(rangeMessages.value),
+      total: formatCompactNumber(rangeMessages.value),
       rows: [
-        { label: "已回复", value: formatNumber(rangeHandled.value), onClick: () => closeAndRun(() => openEventsWithRange({ result: "replied" })) },
-        { label: "未回复", value: formatNumber(overview.value?.current.not_replied ?? 0), onClick: () => closeAndRun(() => openEventsWithRange({ result: "not_replied" })) },
+        { label: "已回复", value: formatCompactNumber(rangeHandled.value), onClick: () => closeAndRun(() => openEventsWithRange({ result: "replied" })) },
+        { label: "未回复", value: formatCompactNumber(overview.value?.current.not_replied ?? 0), onClick: () => closeAndRun(() => openEventsWithRange({ result: "not_replied" })) },
         {
           label: "消息异常",
-          value: formatNumber(rangeEventErrors.value),
+          value: formatCompactNumber(rangeEventErrors.value),
           tone: rangeEventErrors.value > 0 ? "text-err" : undefined,
           onClick: () => closeAndRun(() => openEventsWithRange({ result: "error" }))
         },
         ...(overview.value
           ? [
-              { label: "活跃会话 / 成员", value: `${formatNumber(overview.value.current.active_groups)} 个群 · ${formatNumber(overview.value.current.active_users)} 人` },
-              { label: "前一等长周期", value: `${formatNumber(overview.value.previous.messages)} 条` }
+              { label: "活跃会话 / 成员", value: `${formatCompactNumber(overview.value.current.active_groups)} 个群 · ${formatCompactNumber(overview.value.current.active_users)} 人` },
+              { label: "前一等长周期", value: `${formatCompactNumber(overview.value.previous.messages)} 条` }
             ]
           : []),
-        { label: "队列积压", value: formatNumber(status.value?.pending_events ?? 0), hint: "此刻还没处理完的消息，实时值" },
-        { label: "累计收到", value: formatNumber(stats.value?.total_events ?? 0), hint: "自有记录以来的总数" }
+        { label: "队列积压", value: formatCompactNumber(status.value?.pending_events ?? 0), hint: "此刻还没处理完的消息，实时值" },
+        { label: "累计收到", value: formatCompactNumber(stats.value?.total_events ?? 0), hint: "自有记录以来的总数" }
       ],
       note: "统计所选范围内进入处理队列的全部消息，按消息发生时间计；点击上方分项可直接进入事件明细。"
     },
     handled: {
       title: `${rangeLabel.value}已回复`,
       totalLabel: "合计",
-      total: formatNumber(rangeHandled.value),
+      total: formatCompactNumber(rangeHandled.value),
       rows: [
         ...share(rangeHandled.value),
         { label: "平均响应", value: avgReplyValue.value },
-        ...(overview.value ? [{ label: "前一等长周期", value: `${formatNumber(overview.value.previous.handled)} 条` }] : []),
+        ...(overview.value ? [{ label: "前一等长周期", value: `${formatCompactNumber(overview.value.previous.handled)} 条` }] : []),
         { label: "查看已回复事件", value: "打开事件明细", onClick: () => closeAndRun(() => openEventsWithRange({ result: "replied" })) },
-        { label: "累计已回复", value: formatNumber(stats.value?.handled_events ?? 0) }
+        { label: "累计已回复", value: formatCompactNumber(stats.value?.handled_events ?? 0) }
       ],
       note: "回复发出去了就算，按处理完成的时间计。"
     },
     errors: {
       title: `${rangeLabel.value}异常与错误`,
       totalLabel: "异常总计",
-      total: formatNumber(totalAbnormalCount.value),
+      total: formatCompactNumber(totalAbnormalCount.value),
       rows: [
         {
           label: "消息处理 / 投递异常",
-          value: `${formatNumber(rangeEventErrors.value)} 条`,
+          value: `${formatCompactNumber(rangeEventErrors.value)} 条`,
           tone: rangeEventErrors.value > 0 ? "text-err" : undefined,
           onClick: () => closeAndRun(() => openEventsWithRange({ result: "error" }))
         },
         {
           label: "模型调用失败",
-          value: `${formatNumber(usage?.failed_calls ?? 0)} 次${(usage?.recovered_calls ?? 0) > 0 ? `（其中转后备恢复 ${formatNumber(usage?.recovered_calls)} 次）` : ""}`,
+          value: `${formatCompactNumber(usage?.failed_calls ?? 0)} 次${(usage?.recovered_calls ?? 0) > 0 ? `（其中转后备恢复 ${formatCompactNumber(usage?.recovered_calls)} 次）` : ""}`,
           tone: (usage?.failed_calls ?? 0) > 0 ? "text-err" : undefined,
           hint: llmSuccessRateHint(usage),
           onClick: () => closeAndRun(() => openLogsWithRange({ kind: "llm", status: "failed" }))
         },
         {
           label: "运行错误日志",
-          value: `${formatNumber(rangeAppErrors.value)} 条`,
+          value: `${formatCompactNumber(rangeAppErrors.value)} 条`,
           tone: rangeAppErrors.value > 0 ? "text-err" : undefined,
           onClick: () => closeAndRun(() => openLogsWithRange({ kind: "error" }))
         },
         ...share(rangeEventErrors.value),
-        { label: "累计历史异常事件", value: formatNumber(stats.value?.error_events ?? 0) }
+        { label: "累计历史异常事件", value: formatCompactNumber(stats.value?.error_events ?? 0) }
       ],
       note: "汇总消息处理/发送失败、模型请求失败和运行期错误日志三类来源；点击任意行或下方列表可直接定位到对应日志或调试调用链。"
     },
@@ -1026,21 +1020,21 @@ const detailViews = computed<Record<DetailID, DetailView>>(() => {
       total: avgReplyValue.value,
       rows: [
         overview.value
-          ? { label: "回复样本", value: `${formatNumber(overview.value.current.replies_measured)} 次回复` }
+          ? { label: "回复样本", value: `${formatCompactNumber(overview.value.current.replies_measured)} 次回复` }
           : { label: "回复样本", value: "本次运行的全部回复", hint: "重启后从零开始计" },
         { label: "模型输出吞吐", value: (usage?.output_tokens_per_second ?? 0) > 0 ? `${usage!.output_tokens_per_second!.toFixed(1)} tok/s` : "—" },
         { label: "流式首 Token 均值", value: (usage?.ttft_calls ?? 0) > 0 ? formatDurationMS(usage?.avg_ttft_ms) : "—" },
-        { label: "回复并发", value: formatNumber(status.value?.active_workers ?? 0), hint: "此刻正在生成回复的 worker 数，实时值" },
-        { label: "后台任务", value: formatNumber(status.value?.active_subagent_tasks ?? 0), hint: "此刻在跑的后台子任务，实时值" }
+        { label: "回复并发", value: formatCompactNumber(status.value?.active_workers ?? 0), hint: "此刻正在生成回复的 worker 数，实时值" },
+        { label: "后台任务", value: formatCompactNumber(status.value?.active_subagent_tasks ?? 0), hint: "此刻在跑的后台子任务，实时值" }
       ],
       note: "整轮回复耗时含模型调用、工具执行与发送；下方最慢/最快样本可直接点击跳去事件调用链排查。"
     },
     concurrency: {
       title: "模型并发与通道健康",
       totalLabel: "当前在飞",
-      total: formatNumber(concurrency?.active ?? 0),
+      total: formatCompactNumber(concurrency?.active ?? 0),
       rows: [
-        { label: "本次运行峰值", value: formatNumber(concurrency?.peak ?? 0), hint: "重启后从零开始计" },
+        { label: "本次运行峰值", value: formatCompactNumber(concurrency?.peak ?? 0), hint: "重启后从零开始计" },
         ...(concurrency?.models ?? []).map((entry) => ({
           label: `${entry.model}${entry.provider ? `（${entry.provider}）` : ""}`,
           value: `×${entry.active}`,
@@ -1058,31 +1052,32 @@ const detailViews = computed<Record<DetailID, DetailView>>(() => {
     usage: {
       title: `${rangeLabel.value} Token`,
       totalLabel: "合计",
-      total: formatNumber(usage?.total_tokens ?? 0),
+      total: formatCompactNumber(usage?.total_tokens ?? 0),
+      totalHint: formatNumber(usage?.total_tokens ?? 0),
       rows: [
-        { label: "输入", value: formatNumber(usage?.input_tokens ?? 0) },
+        { label: "输入", value: formatCompactNumber(usage?.input_tokens ?? 0), hint: formatNumber(usage?.input_tokens ?? 0) },
         ...cacheRows(usage),
-        { label: "输出", value: formatNumber(usage?.output_tokens ?? 0) },
+        { label: "输出", value: formatCompactNumber(usage?.output_tokens ?? 0), hint: formatNumber(usage?.output_tokens ?? 0) },
         {
           label: "成功调用",
-          value: `${formatNumber(usage?.calls ?? 0)} 次`,
+          value: `${formatCompactNumber(usage?.calls ?? 0)} 次`,
           onClick: () => closeAndRun(() => openLogsWithRange({ kind: "llm", status: "ok" }))
         },
         {
           label: "失败请求",
-          value: `${formatNumber(usage?.failed_calls ?? 0)} 次`,
+          value: `${formatCompactNumber(usage?.failed_calls ?? 0)} 次`,
           tone: (usage?.failed_calls ?? 0) > 0 ? "text-err" : undefined,
           hint: llmSuccessRateHint(usage),
           onClick: () => closeAndRun(() => openLogsWithRange({ kind: "llm", status: "failed" }))
         },
         ...(overview.value
-          ? [{ label: "前一等长周期", value: `${formatNumber(overview.value.previous.total_tokens)} Token（${formatNumber(overview.value.previous.recorded_calls)} 次调用）` }]
+          ? [{ label: "前一等长周期", value: `${formatCompactNumber(overview.value.previous.total_tokens)} Token（${formatCompactNumber(overview.value.previous.recorded_calls)} 次调用）` }]
           : []),
         ...((usage?.missing_usage_calls ?? 0) > 0
           ? [
               {
                 label: "上游没报用量",
-                value: `${formatNumber(usage?.missing_usage_calls ?? 0)} 次`,
+                value: `${formatCompactNumber(usage?.missing_usage_calls ?? 0)} 次`,
                 hint: "这些调用的 token 没被计入，合计只会偏少"
               }
             ]

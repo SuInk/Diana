@@ -65,13 +65,13 @@
 
         <p v-if="overview?.window.unpriced_calls" class="unpriced-note">
           <CircleHelp :size="14" aria-hidden="true" />
-          <span>{{ formatCount(overview.window.unpriced_calls) }} 次调用没有单价，未计入金额</span>
+          <span><BigNumber :value="overview.window.unpriced_calls" /> 次调用没有单价，未计入金额</span>
           <button type="button" class="link-button" @click="tab = 'prices'">补单价</button>
         </p>
         <p v-if="overview?.window.plan_calls" class="plan-note">
           <Package :size="14" aria-hidden="true" />
           <span>
-            花费含 {{ formatCount(overview.window.plan_calls) }} 次包月套餐调用，按开放平台同款模型的按量价折算 <strong>{{ money(overview.window.plan_reference_micros) }}</strong> 计入（套餐实际按月付费）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到按量价未折算</template>
+            花费含 <BigNumber :value="overview.window.plan_calls" /> 次包月套餐调用，按开放平台同款模型的按量价折算 <strong>{{ money(overview.window.plan_reference_micros) }}</strong> 计入（套餐实际按月付费）<template v-if="overview.window.plan_unrated_calls">，其中 <BigNumber :value="overview.window.plan_unrated_calls" /> 次查不到按量价未折算</template>
           </span>
         </p>
 
@@ -101,7 +101,7 @@
                 <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
                 <span>{{ money(buckets[hoverBar].total_micros) }}</span>
                 <small v-if="buckets[hoverBar].plan_reference_micros">其中套餐折算 {{ money(buckets[hoverBar].plan_reference_micros) }}</small>
-                <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatTokens(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
+                <small><BigNumber :value="buckets[hoverBar].calls" /> 次调用 · <BigNumber :value="buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens" /> Token</small>
               </div>
             </div>
           </div>
@@ -116,16 +116,16 @@
                 <tr v-for="row in overview?.by_model ?? []" :key="row.key">
                   <td>
                     <span class="mono">{{ row.key || "未知模型" }}</span>
-                    <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
+                    <small v-if="row.unpriced_calls" class="warn-text"><BigNumber :value="row.unpriced_calls" /> 次未定价</small>
                     <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
-                    <small class="narrow-only">{{ share(row.total_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
+                    <small class="narrow-only">{{ share(row.total_micros) }} · <BigNumber :value="row.input_tokens + row.output_tokens" /> Token</small>
                   </td>
                   <td><strong>{{ money(row.total_micros) }}</strong></td>
                   <td class="col-wide">{{ share(row.total_micros) }}</td>
-                  <td>{{ formatCount(row.calls) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.input_tokens) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.output_tokens) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.cached_input_tokens) }}</td>
+                  <td><BigNumber :value="row.calls" /></td>
+                  <td class="col-wide"><BigNumber :value="row.input_tokens" /></td>
+                  <td class="col-wide"><BigNumber :value="row.output_tokens" /></td>
+                  <td class="col-wide"><BigNumber :value="row.cached_input_tokens" /></td>
                 </tr>
                 <tr v-if="overview && !overview.by_model.length"><td colspan="7" class="muted">暂无记录</td></tr>
               </tbody>
@@ -147,7 +147,7 @@
                     </td>
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
-                    <td>{{ formatCount(row.calls) }}</td>
+                    <td><BigNumber :value="row.calls" /></td>
                   </tr>
                   <tr v-if="overview && !overview.by_provider.length"><td colspan="4" class="muted">暂无记录</td></tr>
                 </tbody>
@@ -164,7 +164,7 @@
                     <td>{{ groupName(row.group_id ?? "") }}<small>{{ row.group_id }}<template v-if="!botScope"> · {{ formatBotProfileLabel(row.profile_id) }}</template></small></td>
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
-                    <td>{{ formatCount(row.calls) }}</td>
+                    <td><BigNumber :value="row.calls" /></td>
                   </tr>
                   <tr v-if="overview && !overview.by_group.length"><td colspan="4" class="muted">暂无群聊花费</td></tr>
                 </tbody>
@@ -181,7 +181,7 @@
                     <td>{{ usagePurposeLabel(row.key) }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></td>
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
-                    <td>{{ formatCount(row.calls) }}</td>
+                    <td><BigNumber :value="row.calls" /></td>
                   </tr>
                   <tr v-if="overview && !overview.by_purpose.length"><td colspan="4" class="muted">暂无记录</td></tr>
                 </tbody>
@@ -200,7 +200,7 @@
                   <td>{{ formatBotProfileLabel(row.profile_id) }}</td>
                   <td><strong>{{ money(row.total_micros) }}</strong></td>
                   <td>{{ share(row.total_micros) }}</td>
-                  <td>{{ formatCount(row.calls) }}</td>
+                  <td><BigNumber :value="row.calls" /></td>
                 </tr>
               </tbody>
             </table>
@@ -281,7 +281,7 @@
                         <small class="narrow-only">{{ priceText(row) }}</small>
                       </td>
                       <td>
-                        <template v-if="row.calls"><strong>{{ money(row.cost_micros + (row.plan_reference_micros ?? 0)) }}</strong><small>{{ formatCount(row.calls) }} 次</small></template>
+                        <template v-if="row.calls"><strong>{{ money(row.cost_micros + (row.plan_reference_micros ?? 0)) }}</strong><small><BigNumber :value="row.calls" /> 次</small></template>
                         <template v-else>—</template>
                       </td>
                       <td class="col-wide">
@@ -341,6 +341,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import { CalendarDays, CalendarRange, CircleHelp, Package, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
@@ -357,6 +358,7 @@ import {
   billingExtraRanges, billingQuickRanges, bucketDailyCosts, displayToUSD, formatLocalDay, formatMoney, formatUnitPrice,
   projectPeriodSpend, resolveBillingRange, usdToDisplay, type BillingRangeKey
 } from "../lib/billing";
+import { formatCompactNumber } from "../lib/format";
 import { usagePurposeLabel } from "../lib/llm-usage";
 import { toastError, toastSuccess } from "../lib/toast";
 
@@ -421,15 +423,8 @@ const money = (micros?: number) => formatMoney(micros ?? 0, draft.value ?? saved
 const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney);
 const currencySymbol = computed(() => (draft.value?.currency === "CNY" ? "¥" : "$"));
 const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
-const formatCount = (value: number) => value.toLocaleString("zh-CN");
-function formatTokens(value: number): string {
-  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
-  if (value >= 1e4) return `${(value / 1e3).toFixed(1)}K`;
-  return formatCount(value);
-}
 function callsFoot(amount?: BillingAmount): string {
-  return amount ? `${formatCount(amount.calls)} 次调用` : "";
+  return amount ? `${formatCompactNumber(amount.calls)} 次调用` : "";
 }
 const windowFoot = computed(() => {
   const window = overview.value?.window;
@@ -553,7 +548,7 @@ function priceText(row: BillingPriceRow): string {
 
 function planFoot(amount: BillingAmount): string {
   const reference = amount.plan_reference_micros ? ` · 折算 ${money(amount.plan_reference_micros)}` : " · 查不到按量价";
-  return `含套餐 ${formatCount(amount.plan_calls)} 次${reference}`;
+  return `含套餐 ${formatCompactNumber(amount.plan_calls)} 次${reference}`;
 }
 
 function catalogTitle(row: BillingPriceRow): string {

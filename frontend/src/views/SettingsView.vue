@@ -202,7 +202,7 @@
               <div class="storage-breakdown">
                 <div class="storage-breakdown-head">
                   <h3>数据目录里是什么</h3>
-                  <span class="muted">{{ formatBytes(storage.diana_bytes) }} · {{ formatNumber(storage.diana_files) }} 个文件</span>
+                  <span class="muted">{{ formatBytes(storage.diana_bytes) }} · <BigNumber :value="storage.diana_files" /> 个文件</span>
                 </div>
                 <div v-if="categorySegments.length > 0" class="storage-bar" role="img" :aria-label="categoryBarLabel">
                   <span
@@ -250,7 +250,7 @@
                         </td>
                         <td class="storage-dir-num">{{ formatBytes(directory.bytes) }}</td>
                         <td class="storage-dir-num muted">{{ storageShareLabel(directory.bytes, storage.diana_bytes) }}</td>
-                        <td class="storage-dir-num muted">{{ formatNumber(directory.files) }}</td>
+                        <td class="storage-dir-num muted"><BigNumber :value="directory.files" /></td>
                         <td>
                           <button v-if="directory.key === 'history-media'" class="btn small ghost" type="button" @click="storageCleanup = 'history'">清理原件</button>
                           <button v-else-if="directory.key === 'download-cache'" class="btn small ghost" type="button" @click="storageCleanup = 'cache'">清理缓存</button>
@@ -531,6 +531,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import TrustedLoginSettings from "../components/TrustedLoginSettings.vue";
 import AccessAddresses from "../components/AccessAddresses.vue";
@@ -580,7 +581,7 @@ import {
 } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { accentOptions, theme } from "../lib/theme";
-import { formatBytes, formatNumber, formatTime, formatUptime } from "../lib/format";
+import { formatBytes, formatTime, formatUptime } from "../lib/format";
 import { storageCategorySegments, storageDirectories, storageDiskSegments, storageDiskTotal, storageShareLabel, storageWidth } from "../lib/storage-usage";
 import { toastError, toastSuccess } from "../lib/toast";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
