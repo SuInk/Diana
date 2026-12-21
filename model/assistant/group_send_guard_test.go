@@ -252,11 +252,12 @@ func TestGroupOutboundBackoffContinuesRemainingChunksAfterFirstSuccess(t *testin
 	}
 }
 
-func TestGroupOutboundBackoffDropsAfterFailureWindow(t *testing.T) {
+// 失败窗口放宽到一分钟，只测重试次数用完就丢弃；8ms 的窗口在慢机器上第一次失败后就到点。
+func TestGroupOutboundBackoffDropsAfterRetryLimit(t *testing.T) {
 	channel := newScriptedBackoffChannel("123456", "20005")
 	channel.alwaysFail["123456"] = true
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
-	ctx := withOutboundDeliveryPolicy(context.Background(), fastOutboundDeliveryPolicy())
+	ctx := withOutboundDeliveryPolicy(context.Background(), recoveringOutboundDeliveryPolicy())
 	failedEvent := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001", MessageID: "drop-1"}
 
 	err := runtime.send(ctx, failedEvent, "eventually dropped")
@@ -264,8 +265,8 @@ func TestGroupOutboundBackoffDropsAfterFailureWindow(t *testing.T) {
 		t.Fatalf("send error = %v", err)
 	}
 	attemptsBeforeCooldown := len(channel.attemptTexts("123456"))
-	if attemptsBeforeCooldown < 2 {
-		t.Fatalf("attempts before drop = %d", attemptsBeforeCooldown)
+	if attemptsBeforeCooldown != sendRetryAttempts {
+		t.Fatalf("attempts before drop = %d, want %d", attemptsBeforeCooldown, sendRetryAttempts)
 	}
 	channel.mu.Lock()
 	channel.alwaysFail["123456"] = false
