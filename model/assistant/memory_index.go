@@ -157,6 +157,9 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 					if item.Kind != "" && item.Kind != NotebookKindTerm && item.Kind != NotebookKindFact {
 						continue
 					}
+					if noisyAutoSlangEntry(item) {
+						continue
+					}
 					label := strings.TrimSpace(item.Term)
 					meaning := strings.TrimSpace(item.Meaning)
 					if label == "" || meaning == "" {

@@ -298,6 +298,10 @@ func TestNotebookContextSkipsNoisyAutoLearnedEntries(t *testing.T) {
 	if block := runtime.notebookContextForRouting(ctx, notebookTestEvent("10005", text), text); block != "" {
 		t.Fatalf("接话判断也不该带上噪音词条: %q", block)
 	}
+	// 常驻目录每轮都带，漏一条等于每轮都在教这个口癖。
+	if index := runtime.memoryEntityIndexContext(ctx, notebookTestEvent("10005", text)); strings.Contains(index, "表示笑声") {
+		t.Fatalf("常驻词条目录不该带上噪音词条: %q", index)
+	}
 
 	// 群友手动写的同名词条照常生效。
 	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{

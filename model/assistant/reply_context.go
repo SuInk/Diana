@@ -598,7 +598,7 @@ func annotateReplyMessage(text string, event MessageEvent, sourceContext semanti
 		text += "\n\n【重试】" + notice
 	}
 	quotedCoveredBySemanticBlock := event.Quoted != nil && event.Quoted.Semantic && len(eventSemanticSourceMessageIDs(event)) > 0
-	if quoted := quotedPromptText(event.Quoted); quoted != "" && !quotedCoveredBySemanticBlock {
+	if quoted := eventQuotePromptText(event); quoted != "" && !quotedCoveredBySemanticBlock {
 		text += "\n\n" + quoted
 	}
 	if reference := recentTextReferencePrompt(event.recentTextReference); reference != "" {
