@@ -27,7 +27,7 @@ var leakedChatWrapperTags = map[string]bool{
 
 // leakedChatBlockTags 是提示词里的上下文块、模型的思考和状态、工具调用格式：连内容一起删。
 var leakedChatBlockTags = map[string]bool{
-	"think": true, "thinking": true, "status": true, "silent": true,
+	"think": true, "thinking": true, "status": true, "silent": true, "wait": true,
 	"quoted_message": true, "message_id": true, "message_time": true,
 	"persona": true, "chat_style": true, "rules": true, "platform": true, "privacy_proxy": true, "id_proxy": true,
 	"skills": true, "entity_index": true, "notebook_hits": true, "owner": true,

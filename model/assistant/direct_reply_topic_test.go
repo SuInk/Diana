@@ -422,13 +422,13 @@ func TestQuickFollowUpRuleLeavesOthersToTheJudge(t *testing.T) {
 	quoteOther := textEvent("quote", "user", "这条呢", root.Time+3)
 	quoteOther.Quoted = &QuotedMessage{MessageID: "unrelated"}
 	for _, follow := range []MessageEvent{late, other, link, mentionOther, quoteOther} {
-		if r.quickFollowUpBySameSender(root, time.Time{}, nil, follow, time.Time{}, follow.RawMessage) {
+		if r.quickFollowUpBySameSender(root, time.Time{}, nil, follow, time.Time{}, follow.RawMessage, false) {
 			t.Fatalf("%s should not merge by the quick follow-up rule", follow.MessageID)
 		}
 	}
 	quoteRoot := textEvent("quote-root", "user", "就是这条", root.Time+3)
 	quoteRoot.Quoted = &QuotedMessage{MessageID: "root"}
-	if !r.quickFollowUpBySameSender(root, time.Time{}, nil, quoteRoot, time.Time{}, quoteRoot.RawMessage) {
+	if !r.quickFollowUpBySameSender(root, time.Time{}, nil, quoteRoot, time.Time{}, quoteRoot.RawMessage, false) {
 		t.Fatal("quoting the pending message itself is still talking to the bot")
 	}
 }

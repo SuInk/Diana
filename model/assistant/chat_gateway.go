@@ -32,7 +32,7 @@ var (
 	// <silent> 的整轮按静默处理；写在正文中间或末尾的只去掉标记，前面的话照发。
 	chatGatewayLeadingSilentPattern = regexp.MustCompile(`(?is)^<silent\b`)
 	chatGatewayStraySilentTagRegex  = regexp.MustCompile(`(?is)</?silent\b[^>]*>`)
-	chatGatewayTruncatedTagPattern  = regexp.MustCompile(`(?is)^</?(?:reply|quote|diana-quote|message|send|silent)(?:\s[^>]*)?$`)
+	chatGatewayTruncatedTagPattern  = regexp.MustCompile(`(?is)^</?(?:reply|quote|diana-quote|message|send|silent|wait)(?:\s[^>]*)?$`)
 	chatGatewayBlankLinePattern     = regexp.MustCompile(`\r?\n[ \t]*\r?\n+`)
 )
 
@@ -130,6 +130,9 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	}
 	if replyReferenceMode(cfg) == ReplyDecorationAuto {
 		fmtParts = append(fmtParts, "要引用更早的某条消息时，把那一条写成 <message quote=\"MSG_ID\">内容</message>")
+	}
+	if offersReplyWait(cfg, event) {
+		fmtParts = append(fmtParts, replyWaitRule)
 	}
 	if event.Kind == EventKindGroup {
 		fmtParts = append(fmtParts, `不想说话就只输出 <silent reason="..."/>，用几个字写明原因（只记日志）`)

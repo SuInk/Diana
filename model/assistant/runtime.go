@@ -2687,7 +2687,7 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		r.markSenderTurnSideEffect(event)
 	})
 	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
-	replyCtx = withReplyRedoTools(replyCtx)
+	replyCtx = withReplyWaitState(withReplyRedoTools(replyCtx))
 	var reply string
 	richRetried := false
 	for attempt := 0; attempt < 3; attempt++ {
@@ -4810,7 +4810,9 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 		Proactive:        unpromptedReplyTurn(ctx, event),
 		CallerClock:      gatewayMode,
 	})
+	var replyWait time.Duration
 	if err == nil && gatewayMode {
+		resp.Text, replyWait = takeReplyWait(resp.Text)
 		resp, err = parser.parse(resp, false)
 	} else if err == nil {
 		resp.Text = r.cleanOutgoingExpressions(event, resp.Text)
@@ -4818,10 +4820,14 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if err == nil {
 		redoTools.remember(resp.Executed)
 	}
-	detached := stopDetach()
 	stopInterjections()
 	// 接进来却没赶上被取走的，这一轮结束后另起一轮答。
 	r.replySteerLeftovers(closeSteer())
+	// 压住期间仍可能转后台，回复权不会因为等人而一直占着。
+	if err == nil && !resp.Silent && offersReplyWait(cfg, event) && r.holdReplyForMore(ctx, event, replyWait) {
+		err = errDirectReplySupplemented
+	}
+	detached := stopDetach()
 	if replyKey != "" && err == nil {
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
