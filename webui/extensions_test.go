@@ -44,7 +44,7 @@ func TestExtensionEndpointUsesRequestAndBoundsBody(t *testing.T) {
 		t.Fatalf("request scope lost: %d %+v", response.Code, r.request)
 	}
 	response = httptest.NewRecorder()
-	request = httptest.NewRequest(http.MethodPost, "/api/assistant/extensions", strings.NewReader(`{"content":"`+strings.Repeat("x", 4<<20)+`"}`))
+	request = httptest.NewRequest(http.MethodPost, "/api/assistant/extensions", strings.NewReader(`{"content":"`+strings.Repeat("x", 17<<20)+`"}`))
 	request.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(response, request)
 	if response.Code != 400 {

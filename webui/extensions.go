@@ -21,7 +21,7 @@ func (h *BotHandler) extensions(c *gin.Context) {
 	}
 	req := agent.ExtensionAdminRequest{Operation: "list", ProfileID: c.Query("profile")}
 	if c.Request.Method == http.MethodPost {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 3<<20)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20)
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "扩展请求格式错误或过大"})
 			return
@@ -34,7 +34,13 @@ func (h *BotHandler) extensions(c *gin.Context) {
 			}
 		}
 	}
-	ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
+	timeout := 45 * time.Second
+	if req.Kind == "mcp" && (req.Operation == "test" || req.Operation == "enabled" || req.Operation == "save") {
+		// stdio 首次拉包（如 npx / uvx）允许配置最高 300s 的 startup_timeout_sec；
+		// 具体单次连接上限仍由 probeMCPServer 按该服务的 startup_timeout_sec 严格截断。
+		timeout = 320 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
 	result, err := r.AdministerExtensions(ctx, req)
 	if err != nil {

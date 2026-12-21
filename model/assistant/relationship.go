@@ -62,11 +62,12 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		// list_capabilities 不收录：它是整份扩展目录（全部 Skill 和 MCP 服务），
 		// 群成员的注册表现在挂在共享底座下，收录了就等于把主人装的东西全列出来。
 		// 放给成员的 MCP 工具会直接出现在工具列表里。
-		"read_skill":             true,
-		"capabilities":           true,
-		dianaChatHistoryToolName: true,
-		dianaImageSearchToolName: true,
-		dianaMemoryToolName:      true,
+		"read_skill":                 true,
+		agent.SkillRunScriptToolName: true,
+		"capabilities":               true,
+		dianaChatHistoryToolName:     true,
+		dianaImageSearchToolName:     true,
+		dianaMemoryToolName:          true,
 		// 只发 MCP 这一轮交出来的媒体，不碰本机文件；能调哪些 MCP 另有成员放行名单管。
 		dianaMCPMediaToolName: true,
 		"telegram_images":     true,

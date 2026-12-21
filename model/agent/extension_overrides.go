@@ -310,6 +310,11 @@ func (r *ToolRegistry) ApplyExtensionOverrides(values map[string]bool) {
 	if _, ok := r.Get("read_skill"); ok {
 		r.Register(tools.Read)
 	}
+	if existing, ok := r.Get(SkillRunScriptToolName); ok {
+		if runTool, ok := existing.(*SkillsRunScriptTool); ok {
+			r.Register(runTool.withProvider(r.Skills, nil))
+		}
+	}
 	r.mu.Lock()
 	previous := r.extensions
 	if previous != nil {

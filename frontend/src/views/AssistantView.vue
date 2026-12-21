@@ -1814,9 +1814,9 @@
                   <label class="switch">
                     <input v-model="form.agent_command_sandbox_allow_network" type="checkbox" />
                     <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许插件脚本和装包联网</span>
+                    <span class="switch-label">允许 Skill/插件脚本和装包联网</span>
                   </label>
-                  <span class="hint">默认关闭。插件脚本和装软件时能不能联网。</span>
+                  <span class="hint">默认关闭。不在工作区容器内运行时，Skill 脚本、插件脚本和装软件能不能联网。</span>
                 </div>
                 <div class="field wide">
                   <label for="agent-box-access">工作区容器（bash）</label>

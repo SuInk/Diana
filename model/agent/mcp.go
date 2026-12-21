@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,9 +21,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SuInk/diana/internal/procgroup"
+	"github.com/SuInk/diana/internal/secretmask"
 	"github.com/SuInk/diana/model/netguard"
+	"github.com/SuInk/diana/model/netproxy"
 	"github.com/SuInk/diana/model/version"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pelletier/go-toml/v2"
@@ -42,6 +46,7 @@ type mcpServerConfig struct {
 	// Plugin runtimes use the bot's command policy and already-resolved settings.
 	commandPolicy     *Config           `json:"-" toml:"-"`
 	literalSettings   bool              `json:"-" toml:"-"`
+	Transport         string            `json:"transport,omitempty" toml:"transport,omitempty"`
 	Command           string            `json:"command,omitempty" toml:"command,omitempty"`
 	Args              []string          `json:"args,omitempty" toml:"args,omitempty"`
 	Env               map[string]string `json:"env,omitempty" toml:"env,omitempty"`
@@ -66,6 +71,57 @@ type mcpServerConfig struct {
 	ExposeCallerIdentity bool `json:"expose_caller_identity,omitempty" toml:"expose_caller_identity,omitempty"`
 }
 
+func (cfg *mcpServerConfig) UnmarshalJSON(data []byte) error {
+	type plainMCPServerConfig mcpServerConfig
+	var raw struct {
+		plainMCPServerConfig
+		Type             string `json:"type,omitempty"`
+		Disabled         *bool  `json:"disabled,omitempty"`
+		WorkingDirectory string `json:"working_directory,omitempty"`
+		WorkingDirCamel  string `json:"workingDirectory,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	parsed := mcpServerConfig(raw.plainMCPServerConfig)
+	if strings.TrimSpace(parsed.Transport) == "" && strings.TrimSpace(raw.Type) != "" {
+		parsed.Transport = raw.Type
+	}
+	if parsed.Enabled == nil && raw.Disabled != nil {
+		enabled := !*raw.Disabled
+		parsed.Enabled = &enabled
+	}
+	if strings.TrimSpace(parsed.CWD) == "" {
+		if strings.TrimSpace(raw.WorkingDirectory) != "" {
+			parsed.CWD = raw.WorkingDirectory
+		} else if strings.TrimSpace(raw.WorkingDirCamel) != "" {
+			parsed.CWD = raw.WorkingDirCamel
+		}
+	}
+	if normalized, err := normalizeMCPTransportChoice(parsed.Transport); err == nil {
+		parsed.Transport = normalized
+	}
+	*cfg = parsed
+	return nil
+}
+
+func normalizeMCPTransportChoice(raw string) (string, error) {
+	cleaned := strings.ToLower(strings.TrimSpace(raw))
+	cleaned = strings.ReplaceAll(cleaned, "-", "_")
+	switch cleaned {
+	case "", "auto":
+		return "", nil
+	case "stdio":
+		return "stdio", nil
+	case "http", "streamable_http", "streamablehttp":
+		return "streamable_http", nil
+	case "sse":
+		return "sse", nil
+	default:
+		return "", fmt.Errorf("unsupported MCP transport %q", raw)
+	}
+}
+
 func (cfg mcpServerConfig) enabled() bool {
 	return cfg.Enabled == nil || *cfg.Enabled
 }
@@ -78,6 +134,9 @@ func (cfg mcpServerConfig) inheritEnvironment() bool {
 
 func (cfg mcpServerConfig) transport() string {
 	if strings.TrimSpace(cfg.URL) != "" {
+		if normalized, _ := normalizeMCPTransportChoice(cfg.Transport); normalized == "sse" {
+			return "sse"
+		}
 		return "streamable_http"
 	}
 	if strings.TrimSpace(cfg.Command) != "" {
@@ -98,6 +157,16 @@ func (cfg mcpServerConfig) validate() error {
 	hasURL := strings.TrimSpace(cfg.URL) != ""
 	if hasCommand == hasURL {
 		return errors.New("configure exactly one of command or url")
+	}
+	normalized, err := normalizeMCPTransportChoice(cfg.Transport)
+	if err != nil {
+		return err
+	}
+	if normalized == "stdio" && !hasCommand {
+		return errors.New("stdio transport requires command")
+	}
+	if (normalized == "streamable_http" || normalized == "sse") && !hasURL {
+		return fmt.Errorf("%s transport requires url", normalized)
 	}
 	if cfg.StartupTimeoutSec < 0 || cfg.ToolTimeoutSec < 0 {
 		return errors.New("timeouts cannot be negative")
@@ -244,10 +313,17 @@ type mcpServerRuntime struct {
 	name   string
 	config mcpServerConfig
 	client *MCPClient
-	tools  []*MCPTool
+	tools  []Tool
 }
 
 func startMCPServerRuntime(ctx context.Context, name string, server mcpServerConfig, cfg Config, usedNames map[string]bool) (*mcpServerRuntime, error) {
+	return startMCPServerRuntimeWithHook(ctx, name, server, cfg, usedNames, nil)
+}
+
+func startMCPServerRuntimeWithHook(ctx context.Context, name string, server mcpServerConfig, cfg Config, usedNames map[string]bool, onToolsChanged func()) (*mcpServerRuntime, error) {
+	if server.commandPolicy == nil {
+		server.Command, server.Args = splitMCPCommandLine(server.Command, server.Args)
+	}
 	if err := server.validate(); err != nil {
 		return nil, fmt.Errorf("mcp server %q: %w", name, err)
 	}
@@ -255,34 +331,69 @@ func startMCPServerRuntime(ctx context.Context, name string, server mcpServerCon
 	toolTimeout := time.Duration(firstPositive(server.ToolTimeoutSec*1000, cfg.MCPToolTimeoutMS)) * time.Millisecond
 	startCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	client, err := startMCPClient(startCtx, name, server, cfg.WorkDir, toolTimeout)
+	client, err := startMCPClientWithHook(startCtx, name, server, cfg.WorkDir, toolTimeout, onToolsChanged)
 	if err != nil {
 		return nil, err
 	}
 	runtime := &mcpServerRuntime{name: name, config: server, client: client}
-	tools, err := client.ListTools(startCtx)
+	tools, err := discoverMCPRuntimeTools(startCtx, name, server, client, usedNames)
 	if err != nil {
 		_ = runtime.Close()
-		return nil, client.redactor.error(fmt.Errorf("mcp server %q tools/list failed: %w", name, err))
+		return nil, err
 	}
-	for _, raw := range tools {
+	runtime.tools = tools
+	return runtime, nil
+}
+
+func discoverMCPRuntimeTools(ctx context.Context, name string, server mcpServerConfig, client *MCPClient, usedNames map[string]bool) ([]Tool, error) {
+	caps, instructions, _, _ := client.serverCapabilities(ctx)
+	instructions = truncateMCPInstructions(instructions, 400)
+
+	var rawTools []mcpToolInfo
+	listed, err := client.ListTools(ctx)
+	if err != nil {
+		// 仅暴露 Resources 或 Prompts、未实现 tools/list 的服务不视为启动失败。
+		if caps == nil || caps.Tools != nil || (caps.Resources == nil && caps.Prompts == nil) {
+			return nil, client.redactor.error(fmt.Errorf("mcp server %q tools/list failed: %w", name, err))
+		}
+	} else {
+		rawTools = listed
+	}
+
+	rawToolNames := make(map[string]bool, len(rawTools))
+	var out []Tool
+	for _, raw := range rawTools {
+		rawToolNames[raw.Name] = true
 		if !server.allowsTool(raw.Name) {
 			continue
 		}
 		modelName := uniqueMCPModelToolName(name, raw.Name, usedNames)
-		runtime.tools = append(runtime.tools, &MCPTool{
+		out = append(out, &MCPTool{
 			client:     client,
 			serverName: name,
 			rawName:    raw.Name,
 			modelName:  modelName,
+			title:      client.redactor.text(raw.Title),
+			readOnly:   raw.ReadOnly,
 			// 工具描述和 schema 是服务端自己写的，会原样进模型的工具列表；回显了
 			// 令牌的服务在这里就被截住。
 			description:  client.redactor.text(raw.Description),
+			instructions: instructions,
 			inputSchema:  json.RawMessage(client.redactor.text(string(raw.InputSchema))),
 			outputSchema: json.RawMessage(client.redactor.text(string(raw.OutputSchema))),
 		})
 	}
-	return runtime, nil
+	out = append(out, buildMCPCapabilityTools(client, name, server, caps, rawToolNames, usedNames)...)
+	return out, nil
+}
+
+func truncateMCPInstructions(raw string, maxRunes int) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || maxRunes <= 0 || utf8.RuneCountInString(raw) <= maxRunes {
+		return raw
+	}
+	runes := []rune(raw)
+	return strings.TrimSpace(string(runes[:maxRunes])) + "…"
 }
 
 func (r *mcpServerRuntime) Close() error {
@@ -294,6 +405,8 @@ func (r *mcpServerRuntime) Close() error {
 
 type mcpToolInfo struct {
 	Name         string
+	Title        string
+	ReadOnly     bool
 	Description  string
 	InputSchema  json.RawMessage
 	OutputSchema json.RawMessage
@@ -304,7 +417,10 @@ type MCPTool struct {
 	serverName   string
 	rawName      string
 	modelName    string
+	title        string
+	readOnly     bool
 	description  string
+	instructions string
 	inputSchema  json.RawMessage
 	outputSchema json.RawMessage
 }
@@ -316,7 +432,18 @@ func (t *MCPTool) Description() string {
 	if description == "" {
 		description = "MCP 工具"
 	}
-	return fmt.Sprintf("MCP 服务 %s 的工具 %s。%s", t.serverName, t.rawName, description)
+	header := fmt.Sprintf("MCP 服务 %s 的工具 %s", t.serverName, t.rawName)
+	if title := strings.TrimSpace(t.title); title != "" && title != t.rawName && !strings.Contains(description, title) {
+		header += "（" + title + "）"
+	}
+	if t.readOnly {
+		header += " [只读]"
+	}
+	text := fmt.Sprintf("%s。%s", header, description)
+	if inst := strings.TrimSpace(t.instructions); inst != "" && !strings.Contains(description, inst) {
+		text += " 服务说明：" + inst
+	}
+	return text
 }
 
 // InputSchema 把上游 MCP 的 schema 原样转发给 provider。它此前被拼进描述文本，
@@ -354,28 +481,34 @@ type MCPClient struct {
 	toolTimeout    time.Duration
 	startupTimeout time.Duration
 	// redactor 把这条服务的凭据从返回给模型的文本里换成掩码，见 mcp_secrets.go。
-	redactor *mcpRedactor
+	redactor       *mcpRedactor
+	onToolsChanged func()
 
-	mu            sync.Mutex
-	current       *mcpSession
-	closed        bool
-	lastReconnect time.Time
-	reconnectErr  error
+	mu                sync.Mutex
+	current           *mcpSession
+	resolvedTransport string
+	closed            bool
+	lastReconnect     time.Time
+	reconnectErr      error
 }
 
 type mcpSession struct {
-	session *mcpsdk.ClientSession
-	stderr  *lockedBuffer
-	done    chan struct{}
+	session       *mcpsdk.ClientSession
+	stderr        *lockedBuffer
+	done          chan struct{}
+	transportName string
 	// process 是 stdio 服务的子进程，HTTP 服务为 nil。
-	process *exec.Cmd
+	process   *exec.Cmd
+	closeHTTP func()
 }
 
-// close 先按 SDK 的流程体面地关（关 stdin、等退出、再 TERM/KILL 父进程），再把
-// 进程组里剩下的收掉。npx、uvx 起的服务真正干活的是孙进程：SDK 只杀父进程，
-// 孙进程不认 stdin 关闭的话就一直挂在后台。
+// close 先按 SDK 的流程体面地关（关会话、关 stdin、等退出、再 TERM/KILL 父进程），再把底层
+// HTTP 长连接流和进程组里剩下的孙进程收掉。
 func (s *mcpSession) close() error {
 	err := s.session.Close()
+	if s.closeHTTP != nil {
+		s.closeHTTP()
+	}
 	if s.process != nil {
 		_ = procgroup.Kill(s.process)
 	}
@@ -395,17 +528,45 @@ func (s *mcpSession) alive() bool {
 const mcpReconnectBackoff = 5 * time.Second
 
 func startMCPClient(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration) (*MCPClient, error) {
+	return startMCPClientWithHook(ctx, name, cfg, workDir, toolTimeout, nil)
+}
+
+func startMCPClientWithHook(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration, onToolsChanged func()) (*MCPClient, error) {
 	startupTimeout := time.Duration(DefaultMCPStartupTimeoutMS) * time.Millisecond
 	if deadline, ok := ctx.Deadline(); ok {
 		startupTimeout = time.Until(deadline)
 	}
-	client := &MCPClient{name: name, config: cfg, workDir: workDir, toolTimeout: toolTimeout, startupTimeout: startupTimeout, redactor: newMCPRedactor(cfg)}
-	session, err := connectMCPSession(ctx, name, cfg, workDir, toolTimeout)
+	client := &MCPClient{
+		name:           name,
+		config:         cfg,
+		workDir:        workDir,
+		toolTimeout:    toolTimeout,
+		startupTimeout: startupTimeout,
+		redactor:       newMCPRedactor(cfg),
+		onToolsChanged: onToolsChanged,
+	}
+	session, err := connectMCPSessionWithHook(ctx, name, cfg, workDir, toolTimeout, "", client.notifyToolsChanged)
 	if err != nil {
 		return nil, err
 	}
 	client.current = session
+	client.resolvedTransport = session.transportName
 	return client, nil
+}
+
+func (c *MCPClient) notifyToolsChanged() {
+	if c != nil && c.onToolsChanged != nil {
+		c.onToolsChanged()
+	}
+}
+
+func (c *MCPClient) activeTransport() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.resolvedTransport
 }
 
 // mcpClientVersion 在握手里报出 Diana 的版本。以前写死成 0.5.0，服务端日志和兼容判断
@@ -420,126 +581,292 @@ func mcpClientVersion() string {
 // connectMCPSession 建一个会话。连不上时的报错会进能力目录和工具结果：URL 连同查询
 // 参数、服务的 stderr 都可能带着令牌，统一过一遍掩码再往外交。
 func connectMCPSession(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration) (*mcpSession, error) {
-	session, err := openMCPSession(ctx, name, cfg, workDir, toolTimeout)
+	return connectMCPSessionWithHook(ctx, name, cfg, workDir, toolTimeout, "", nil)
+}
+
+func connectMCPSessionWithHook(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration, preferredTransport string, onToolsChanged func()) (*mcpSession, error) {
+	session, err := openMCPSession(ctx, name, cfg, workDir, toolTimeout, preferredTransport, onToolsChanged)
 	if err != nil {
 		return nil, newMCPRedactor(cfg).error(err)
 	}
 	return session, nil
 }
 
-func openMCPSession(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration) (*mcpSession, error) {
-	var (
-		transport mcpsdk.Transport
-		stderr    *lockedBuffer
-		process   *mcpProcessTransport
-	)
-	if command := resolveLocalMCPCommand(cfg.Command); command != "" {
-		cmd := procgroup.Isolate(exec.Command(command, cfg.Args...))
+func newMCPSDKClient(roots []*mcpsdk.Root, onToolsChanged func(), useSubscriptionRPC bool) *mcpsdk.Client {
+	caps := &mcpsdk.ClientCapabilities{}
+	if len(roots) > 0 {
+		caps.RootsV2 = &mcpsdk.RootCapabilities{ListChanged: true}
+	}
+	opts := &mcpsdk.ClientOptions{
+		Capabilities: caps,
+	}
+	if onToolsChanged != nil && useSubscriptionRPC {
+		opts.ToolListChangedHandler = func(context.Context, *mcpsdk.ToolListChangedRequest) {
+			onToolsChanged()
+		}
+	}
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "diana-agent", Version: mcpClientVersion()}, opts)
+	if len(roots) > 0 {
+		client.AddRoots(roots...)
+	}
+	if onToolsChanged != nil && !useSubscriptionRPC {
+		client.AddReceivingMiddleware(func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+			return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+				if method == "notifications/tools/list_changed" {
+					onToolsChanged()
+				}
+				return next(ctx, method, req)
+			}
+		})
+	}
+	return client
+}
+
+func openMCPSession(ctx context.Context, name string, cfg mcpServerConfig, workDir string, toolTimeout time.Duration, preferredTransport string, onToolsChanged func()) (*mcpSession, error) {
+	rawCommand := cfg.Command
+	args := cfg.Args
+	if cfg.commandPolicy == nil {
+		rawCommand, args = splitMCPCommandLine(rawCommand, args)
+	}
+	if command := resolveLocalMCPCommand(rawCommand); command != "" {
+		if cfg.commandPolicy != nil {
+			command = strings.TrimSpace(cfg.Command)
+		}
+		cmd := procgroup.Isolate(exec.Command(command, args...))
 		if policy := cfg.commandPolicy; policy != nil {
 			runner := pluginCommandRunner(*policy)
 			var err error
-			cmd, _, err = runner.commandFor(context.Background(), command, cfg.Args)
+			cmd, _, err = runner.commandFor(context.Background(), command, args)
 			if err != nil {
 				return nil, err
 			}
 		}
 		cmd = procgroup.Isolate(cmd)
-		if cwd := strings.TrimSpace(cfg.CWD); cwd != "" {
-			if !filepath.IsAbs(cwd) {
-				cwd = filepath.Join(workDir, cwd)
-			}
-			cmd.Dir = filepath.Clean(cwd)
+		resolvedDir := resolveMCPStdioWorkDir(cfg.CWD, workDir, cfg.commandPolicy == nil)
+		if resolvedDir != "" {
+			cmd.Dir = resolvedDir
 		}
 		cmd.Env = mergedCommandEnvironment(cfg.Env, cfg.inheritEnvironment())
 		if cfg.literalSettings {
 			cmd.Env = literalCommandEnvironment(cfg.Env)
 		}
-		stderr = &lockedBuffer{}
+		stderr := &lockedBuffer{}
 		cmd.Stderr = stderr
-		process = &mcpProcessTransport{inner: &mcpsdk.CommandTransport{Command: cmd, TerminateDuration: 2 * time.Second}}
-		transport = process
-	} else {
-		endpoint := strings.TrimSpace(cfg.URL)
+		process := &mcpStdioTransport{
+			Command:           cmd,
+			Stderr:            stderr,
+			TerminateDuration: 2 * time.Second,
+		}
+		var roots []*mcpsdk.Root
+		if rootURI := mcpFileRootURI(resolvedDir); rootURI != "" {
+			roots = append(roots, &mcpsdk.Root{Name: "workspace", URI: rootURI})
+		}
+		client := newMCPSDKClient(roots, onToolsChanged, true)
+		session, err := client.Connect(ctx, process, nil)
+		if err != nil {
+			process.abandon()
+			return nil, withMCPStderr(fmt.Errorf("mcp server %q connect failed: %w", name, err), stderr)
+		}
+		return wrapConnectedMCPSession(session, stderr, process.Command, "stdio", nil), nil
+	}
+
+	endpoint := strings.TrimSpace(cfg.URL)
+	if cfg.commandPolicy != nil {
 		if err := netguard.ValidatePublicURL(ctx, endpoint); err != nil {
 			return nil, fmt.Errorf("mcp server %q URL rejected: %w", name, err)
 		}
-		origin, err := url.Parse(endpoint)
-		if err != nil {
-			return nil, fmt.Errorf("mcp server %q URL rejected: %w", name, err)
-		}
-		httpClient := netguard.NewPublicHTTPClient(toolTimeout)
-		headers := expandedMCPHeaders(cfg.Headers)
-		if cfg.literalSettings {
-			headers = cfg.Headers
-		}
-		httpClient.Transport = &mcpHeaderTransport{base: httpClient.Transport, headers: headers, origin: origin}
-		transport = &mcpsdk.StreamableClientTransport{
-			Endpoint:             endpoint,
-			HTTPClient:           httpClient,
-			MaxRetries:           -1,
-			DisableStandaloneSSE: true,
-		}
 	}
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "diana-agent", Version: mcpClientVersion()}, &mcpsdk.ClientOptions{
-		Capabilities: &mcpsdk.ClientCapabilities{},
-	})
-	session, err := client.Connect(ctx, transport, nil)
+	origin, err := validateMCPURL(endpoint)
 	if err != nil {
-		if process != nil {
-			process.abandon()
-		}
-		return nil, withMCPStderr(fmt.Errorf("mcp server %q connect failed: %w", name, err), stderr)
+		return nil, fmt.Errorf("mcp server %q URL rejected: %w", name, err)
 	}
-	state := &mcpSession{session: session, stderr: stderr, done: make(chan struct{})}
-	if process != nil {
-		state.process = process.inner.Command
+	headers := expandedMCPHeaders(cfg.Headers)
+	if cfg.literalSettings {
+		headers = cfg.Headers
+	}
+	candidates := remoteMCPTransportCandidates(cfg.Transport, preferredTransport, origin)
+	var firstErr error
+	for index, mode := range candidates {
+		httpClient, sessionCtx, closeHTTP := newMCPHTTPClient(origin, headers, toolTimeout, cfg.commandPolicy != nil)
+		var (
+			transport mcpsdk.Transport
+			hook      func()
+		)
+		switch mode {
+		case "sse":
+			// SSEClientTransport.Connect 会把传入的 ctx 直接绑定到持久 GET 流上；
+			// 这里在握手完成后脱钩启动超时 ctx，改由会话生命周期 sessionCtx 托管。
+			transport = &mcpDetachedSSETransport{
+				inner: &mcpsdk.SSEClientTransport{
+					Endpoint:   endpoint,
+					HTTPClient: httpClient,
+				},
+				sessionCtx: sessionCtx,
+			}
+			hook = onToolsChanged
+		default:
+			transport = &mcpsdk.StreamableClientTransport{
+				Endpoint:             endpoint,
+				HTTPClient:           httpClient,
+				MaxRetries:           -1,
+				DisableStandaloneSSE: true,
+			}
+		}
+		client := newMCPSDKClient(nil, hook, false)
+		session, connErr := client.Connect(ctx, transport, nil)
+		if connErr == nil {
+			return wrapConnectedMCPSession(session, nil, nil, mode, closeHTTP), nil
+		}
+		closeHTTP()
+		if firstErr == nil {
+			firstErr = connErr
+		}
+		// 鉴权被拒或上下文已超时/取消时直接返回，不浪费第二次握手回退。
+		if index+1 >= len(candidates) || ctx.Err() != nil || remoteMCPRejectedCredential(connErr) {
+			break
+		}
+	}
+	return nil, fmt.Errorf("mcp server %q connect failed: %w", name, firstErr)
+}
+
+type mcpDetachedSSETransport struct {
+	inner      *mcpsdk.SSEClientTransport
+	sessionCtx context.Context
+}
+
+func (t *mcpDetachedSSETransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
+	streamCtx, cancelStream := context.WithCancel(t.sessionCtx)
+	stop := context.AfterFunc(ctx, cancelStream)
+	conn, err := t.inner.Connect(streamCtx)
+	if !stop() || err != nil {
+		cancelStream()
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, ctx.Err()
+	}
+	return conn, nil
+}
+
+func wrapConnectedMCPSession(session *mcpsdk.ClientSession, stderr *lockedBuffer, process *exec.Cmd, transportName string, closeHTTP func()) *mcpSession {
+	state := &mcpSession{
+		session:       session,
+		stderr:        stderr,
+		done:          make(chan struct{}),
+		transportName: transportName,
+		process:       process,
+		closeHTTP:     closeHTTP,
 	}
 	go func() {
 		defer recoverGoroutinePanic("mcp_session_watcher")
 		_ = session.Wait()
 		close(state.done)
 	}()
-	return state, nil
+	return state
 }
 
-// mcpProcessTransport 记下 stdio 连接，握手失败时由这里收尾。SDK 在协议版本不支持
-// 等几条失败路径上直接返回错误、不关连接，子进程就没人 Wait，一直占着。
-type mcpProcessTransport struct {
-	inner *mcpsdk.CommandTransport
-	conn  mcpsdk.Connection
-}
-
-func (t *mcpProcessTransport) Connect(ctx context.Context) (mcpsdk.Connection, error) {
-	conn, err := t.inner.Connect(ctx)
-	t.conn = conn
-	return conn, err
-}
-
-// abandon 在握手失败后调用：先整组杀掉，再关连接回收父进程。连接的 Close 幂等，
-// SDK 已经关过也没关系；进程已经被杀，Close 里的 Wait 立即返回。
-func (t *mcpProcessTransport) abandon() {
-	_ = procgroup.Kill(t.inner.Command)
-	if t.conn != nil {
-		_ = t.conn.Close()
+func validateMCPURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL: %w", err)
 	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return nil, errors.New("only http and https URLs are allowed")
+	}
+	if parsed.Host == "" || parsed.Hostname() == "" {
+		return nil, errors.New("URL host is required")
+	}
+	return parsed, nil
+}
+
+func newMCPHTTPClient(origin *url.URL, headers map[string]string, toolTimeout time.Duration, publicOnly bool) (*http.Client, context.Context, func()) {
+	sessionCtx, sessionCancel := context.WithCancel(context.Background())
+	headerTimeout := toolTimeout
+	if headerTimeout < 30*time.Second {
+		headerTimeout = 30 * time.Second
+	}
+	if publicOnly {
+		// 第三方插件包内的远程 MCP 继续走公网校验，但不设整次连接硬超时以免掐断长连接流。
+		client := netguard.NewPublicHTTPClient(0)
+		base := client.Transport
+		client.Transport = &mcpHeaderTransport{base: base, headers: headers, origin: origin, sessionCtx: sessionCtx}
+		return client, sessionCtx, func() {
+			sessionCancel()
+			client.CloseIdleConnections()
+		}
+	}
+	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
+	baseTransport.Proxy = netproxy.For
+	baseTransport.DialContext = (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext
+	baseTransport.ResponseHeaderTimeout = headerTimeout
+	client := &http.Client{
+		// 单次请求时限由各自的 ctx（startupTimeout / toolTimeout）控制；
+		// Client.Timeout 留 0，避免 SSE 持久通知流被固定秒数强行切断。
+		Timeout:   0,
+		Transport: &mcpHeaderTransport{base: baseTransport, headers: headers, origin: origin, sessionCtx: sessionCtx},
+		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
+			if len(via) >= 10 {
+				return errors.New("too many redirects")
+			}
+			return nil
+		},
+	}
+	return client, sessionCtx, func() {
+		sessionCancel()
+		baseTransport.CloseIdleConnections()
+	}
+}
+
+func remoteMCPTransportCandidates(configured, preferred string, origin *url.URL) []string {
+	normalized, _ := normalizeMCPTransportChoice(configured)
+	switch normalized {
+	case "sse":
+		return []string{"sse"}
+	case "streamable_http":
+		return []string{"streamable_http"}
+	}
+	if preferred == "sse" {
+		return []string{"sse", "streamable_http"}
+	}
+	if preferred == "streamable_http" {
+		return []string{"streamable_http", "sse"}
+	}
+	if origin != nil {
+		trimmedPath := strings.ToLower(strings.TrimRight(origin.Path, "/"))
+		if strings.HasSuffix(trimmedPath, "/sse") {
+			return []string{"sse", "streamable_http"}
+		}
+	}
+	return []string{"streamable_http", "sse"}
 }
 
 // activeSession 返回可用会话；上一个会话已经断开时先重连。
 func (c *MCPClient) activeSession(ctx context.Context) (*mcpSession, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return nil, fmt.Errorf("mcp server %q client is closed", c.name)
 	}
 	if c.current != nil && c.current.alive() {
-		return c.current, nil
+		session := c.current
+		c.mu.Unlock()
+		return session, nil
 	}
+	reconnected := c.current != nil
 	if c.current != nil {
 		closeMCPSessionAsync(c.current)
 		c.current = nil
 	}
 	if c.reconnectErr != nil && time.Since(c.lastReconnect) < mcpReconnectBackoff {
-		return nil, c.reconnectErr
+		err := c.reconnectErr
+		c.mu.Unlock()
+		return nil, err
 	}
 	startupTimeout := c.startupTimeout
 	if startupTimeout <= 0 {
@@ -548,13 +875,21 @@ func (c *MCPClient) activeSession(ctx context.Context) (*mcpSession, error) {
 	connectCtx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
 	c.lastReconnect = time.Now()
-	session, err := connectMCPSession(connectCtx, c.name, c.config, c.workDir, c.toolTimeout)
+	preferred := c.resolvedTransport
+	session, err := connectMCPSessionWithHook(connectCtx, c.name, c.config, c.workDir, c.toolTimeout, preferred, c.notifyToolsChanged)
 	if err != nil {
 		c.reconnectErr = fmt.Errorf("mcp server %q reconnect failed: %w", c.name, err)
-		return nil, c.reconnectErr
+		retErr := c.reconnectErr
+		c.mu.Unlock()
+		return nil, retErr
 	}
 	c.reconnectErr = nil
 	c.current = session
+	c.resolvedTransport = session.transportName
+	c.mu.Unlock()
+	if reconnected {
+		c.notifyToolsChanged()
+	}
 	return session, nil
 }
 
@@ -600,7 +935,22 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]mcpToolInfo, error) {
 			if tool.OutputSchema != nil {
 				outSchema, _ = json.Marshal(tool.OutputSchema)
 			}
-			all = append(all, mcpToolInfo{Name: tool.Name, Description: tool.Description, InputSchema: schema, OutputSchema: outSchema})
+			title := strings.TrimSpace(tool.Title)
+			var readOnly bool
+			if tool.Annotations != nil {
+				if title == "" {
+					title = strings.TrimSpace(tool.Annotations.Title)
+				}
+				readOnly = tool.Annotations.ReadOnlyHint
+			}
+			all = append(all, mcpToolInfo{
+				Name:         tool.Name,
+				Title:        title,
+				ReadOnly:     readOnly,
+				Description:  tool.Description,
+				InputSchema:  schema,
+				OutputSchema: outSchema,
+			})
 		}
 		if strings.TrimSpace(result.NextCursor) == "" {
 			return all, nil
@@ -658,12 +1008,13 @@ func (c *MCPClient) mediaCollector(callStart time.Time) *mcpMediaCollector {
 		protected: agentProtectedFiles(Config{WorkDir: c.workDir}),
 		callStart: callStart,
 	}
-	if resolveLocalMCPCommand(c.config.Command) != "" {
-		if cwd := strings.TrimSpace(c.config.CWD); cwd != "" {
-			if !filepath.IsAbs(cwd) {
-				cwd = filepath.Join(c.workDir, cwd)
-			}
-			collector.localDir = filepath.Clean(cwd)
+	rawCommand := c.config.Command
+	if c.config.commandPolicy == nil {
+		rawCommand, _ = splitMCPCommandLine(rawCommand, c.config.Args)
+	}
+	if resolveLocalMCPCommand(rawCommand) != "" {
+		if resolvedDir := resolveMCPStdioWorkDir(c.config.CWD, c.workDir, c.config.commandPolicy == nil); resolvedDir != "" {
+			collector.localDir = resolvedDir
 		} else if wd, err := os.Getwd(); err == nil {
 			collector.localDir = wd
 		}
@@ -710,39 +1061,18 @@ func formatSDKMCPToolResult(result *mcpsdk.CallToolResult, media *mcpMediaCollec
 	}
 	var parts []string
 	for _, content := range result.Content {
-		switch typed := content.(type) {
-		case *mcpsdk.TextContent:
-			parts = append(parts, typed.Text)
-			parts = append(parts, media.textPaths(typed.Text)...)
-			continue
-		case *mcpsdk.ImageContent:
-			parts = append(parts, media.binary("图片", typed.MIMEType, "", typed.Data))
-			continue
-		case *mcpsdk.AudioContent:
-			parts = append(parts, media.binary("音频", typed.MIMEType, "", typed.Data))
-			continue
-		case *mcpsdk.EmbeddedResource:
-			if typed.Resource != nil && len(typed.Resource.Blob) > 0 {
-				parts = append(parts, media.binary("资源 "+typed.Resource.URI, typed.Resource.MIMEType, mcpResourceName(typed.Resource.URI), typed.Resource.Blob))
-				continue
-			}
-		case *mcpsdk.ResourceLink:
-			if body, err := content.MarshalJSON(); err == nil {
-				parts = append(parts, string(body))
-			}
-			if line := media.resourceLink(typed); line != "" {
-				parts = append(parts, line)
-			}
-			continue
-		}
-		body, err := content.MarshalJSON()
-		if err == nil {
-			parts = append(parts, string(body))
-		}
+		parts = append(parts, formatMCPContentPart(content, media)...)
 	}
-	if result.StructuredContent != nil && len(parts) == 0 {
+	if result.StructuredContent != nil {
 		if body, err := json.Marshal(result.StructuredContent); err == nil {
-			parts = append(parts, string(body))
+			structured := strings.TrimSpace(string(body))
+			if structured != "" && structured != "null" {
+				if len(parts) == 0 {
+					parts = append(parts, structured)
+				} else if existing := strings.TrimSpace(strings.Join(parts, "\n")); existing != structured {
+					parts = append(parts, "[结构化结果]\n"+structured)
+				}
+			}
 		}
 	}
 	output := strings.TrimSpace(strings.Join(parts, "\n"))
@@ -843,20 +1173,74 @@ func appendMCPStderr(err error, detail string) error {
 }
 
 type mcpHeaderTransport struct {
-	base    http.RoundTripper
-	headers map[string]string
-	origin  *url.URL
+	base       http.RoundTripper
+	headers    map[string]string
+	origin     *url.URL
+	sessionCtx context.Context
+}
+
+type mcpCancelOnCloseBody struct {
+	io.ReadCloser
+	once   sync.Once
+	stop   func() bool
+	cancel context.CancelFunc
+}
+
+func (b *mcpCancelOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.once.Do(func() {
+		if b.stop != nil {
+			b.stop()
+		}
+		if b.cancel != nil {
+			b.cancel()
+		}
+	})
+	return err
 }
 
 func (t *mcpHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	cloned := req.Clone(req.Context())
+	reqCtx := req.Context()
+	var (
+		cancel context.CancelFunc
+		stop   func() bool
+	)
+	if t.sessionCtx != nil {
+		reqCtx, cancel = context.WithCancel(reqCtx)
+		stop = context.AfterFunc(t.sessionCtx, cancel)
+	}
+	cloned := req.Clone(reqCtx)
 	cloned.Header = req.Header.Clone()
 	if sameHTTPOrigin(t.origin, cloned.URL) {
 		for key, value := range t.headers {
 			cloned.Header.Set(key, value)
 		}
+	} else {
+		if cloned.URL != nil && cloned.URL.User != nil {
+			u := *cloned.URL
+			u.User = nil
+			cloned.URL = &u
+		}
+		cloned.Header.Del("Authorization")
 	}
-	return t.base.RoundTrip(cloned)
+	resp, err := t.base.RoundTrip(cloned)
+	if err != nil {
+		if stop != nil {
+			stop()
+		}
+		if cancel != nil {
+			cancel()
+		}
+		return nil, err
+	}
+	if cancel != nil && resp != nil && resp.Body != nil {
+		resp.Body = &mcpCancelOnCloseBody{
+			ReadCloser: resp.Body,
+			stop:       stop,
+			cancel:     cancel,
+		}
+	}
+	return resp, nil
 }
 
 func sameHTTPOrigin(left, right *url.URL) bool {
@@ -899,13 +1283,32 @@ func mergedCommandEnvironment(overrides map[string]string, inheritAll bool) []st
 	values := map[string]string{}
 	for _, item := range os.Environ() {
 		key, value, found := strings.Cut(item, "=")
-		if found && (inheritAll || safeMCPEnvironmentKey(key)) {
+		if !found {
+			continue
+		}
+		if inheritAll || safeMCPEnvironmentEntry(key, value) {
 			values[key] = value
 		}
 	}
+	if proxyURL := strings.TrimSpace(netproxy.URL()); proxyURL != "" && !envValueHasCredentials(proxyURL) {
+		for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"} {
+			if _, exists := values[key]; !exists {
+				values[key] = proxyURL
+			}
+		}
+	}
+	var explicitPath bool
 	for key, value := range overrides {
 		if key = strings.TrimSpace(key); key != "" {
+			if strings.EqualFold(key, "PATH") {
+				explicitPath = true
+			}
 			values[key] = os.ExpandEnv(value)
+		}
+	}
+	if !explicitPath {
+		if augmented := augmentedMCPPath(values["PATH"]); augmented != "" {
+			values["PATH"] = augmented
 		}
 	}
 	keys := make([]string, 0, len(values))
@@ -920,12 +1323,34 @@ func mergedCommandEnvironment(overrides map[string]string, inheritAll bool) []st
 	return out
 }
 
+func safeMCPEnvironmentEntry(key, value string) bool {
+	if secretmask.SensitiveName(key) || envValueHasCredentials(value) {
+		return false
+	}
+	return safeMCPEnvironmentKey(key)
+}
+
+func envValueHasCredentials(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, "://") {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.User != nil
+}
+
 func safeMCPEnvironmentKey(key string) bool {
 	switch strings.ToUpper(strings.TrimSpace(key)) {
-	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP",
+	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "TZ",
 		"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
-		"LANG", "LANGUAGE", "LC_ALL", "TERM", "SSL_CERT_FILE", "SSL_CERT_DIR",
-		"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "NPM_CONFIG_CACHE":
+		"LANG", "LANGUAGE", "LC_ALL", "TERM",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+		"XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+		"NPM_CONFIG_CACHE", "NPM_CONFIG_REGISTRY", "PNPM_HOME", "BUN_INSTALL", "DENO_DIR", "NVM_DIR", "VOLTA_HOME",
+		"UV_CACHE_DIR", "UV_PYTHON", "UV_PYTHON_INSTALL_DIR", "UV_TOOL_DIR", "UV_TOOL_BIN_DIR", "UV_DEFAULT_INDEX", "UV_INDEX_URL",
+		"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_TRUSTED_HOST", "PYTHONUTF8", "PYTHONIOENCODING",
+		"GOPATH", "GOMODCACHE", "GOPROXY", "CARGO_HOME", "RUSTUP_HOME",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
 		return true
 	default:
 		return false

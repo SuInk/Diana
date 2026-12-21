@@ -239,11 +239,8 @@ func skillFolderHasResources(dir string) bool {
 // skillFilesMaxListed 限制「附带文件」列多少个；插件目录里偶尔有成百上千个文件。
 const skillFilesMaxListed = 30
 
-// skillFilesNote 列出 skill 目录里 SKILL.md 之外的文件（相对路径），给 read_skill 的 path 用。
-// 跳过隐藏文件和安装元数据，不跟符号链接；没有别的文件时返回空串。
-func skillFilesNote(dir string) string {
-	var files []string
-	total := 0
+// listSkillBundledFiles 列出 skill 目录里除 SKILL.md 和内部元数据以外的相对文件路径。
+func listSkillBundledFiles(dir string, maxCollect int) (files []string, total int) {
 	_ = filepath.WalkDir(dir, func(full string, entry fs.DirEntry, err error) error {
 		if err != nil || full == dir {
 			return nil
@@ -263,18 +260,26 @@ func skillFilesNote(dir string) string {
 			return nil
 		}
 		total++
-		if len(files) < skillFilesMaxListed {
+		if maxCollect <= 0 || len(files) < maxCollect {
 			files = append(files, filepath.ToSlash(rel))
 		}
-		if total > 500 {
+		if maxCollect > 0 && total > 500 {
 			return filepath.SkipAll
 		}
 		return nil
 	})
+	sort.Strings(files)
+	return files, total
+}
+
+// skillFilesNote 列出 skill 目录里 SKILL.md 之外的文件（相对路径），给 read_skill 的 path 和 run_skill_script 用。
+// 跳过隐藏文件和安装元数据，不跟符号链接；没有别的文件时返回空串。
+func skillFilesNote(dir string) string {
+	files, total := listSkillBundledFiles(dir, skillFilesMaxListed)
 	if total == 0 {
 		return ""
 	}
-	note := "这个 skill 附带的文件（用 path 读）：" + strings.Join(files, "、")
+	note := "这个 skill 附带的文件（文字资料用 read_skill 的 path 读，脚本用 run_skill_script 执行）：" + strings.Join(files, "、")
 	switch {
 	case total > 500:
 		note += " 等，共 500 个以上"
@@ -361,7 +366,13 @@ func renderSkillsCatalog(skills []SkillMetadata, budget int) (string, map[string
 		remaining -= len(body)
 		delivered[skill.Name] = true
 		builder.WriteString("\n### Resident skill: " + skill.Name + "\n")
-		builder.WriteString("Its full `SKILL.md` follows; do not call `read_skill` for it.\n\n")
+		builder.WriteString("Its full `SKILL.md` follows; do not call `read_skill` for it.\n")
+		if (skill.Content == "" || filepath.IsAbs(skill.Path)) && skill.Path != "" {
+			if note := skillFilesNote(filepath.Dir(skill.Path)); note != "" {
+				builder.WriteString(note + "\n")
+			}
+		}
+		builder.WriteString("\n")
 		builder.WriteString(body)
 		builder.WriteString("\n")
 	}
@@ -415,7 +426,13 @@ func renderTriggeredSkillBodies(skills []SkillMetadata, delivered map[string]boo
 		remaining -= len(body)
 		delivered[skill.Name] = true
 		builder.WriteString("### Skill matched this turn: " + skill.Name + "\n")
-		builder.WriteString("Its full `SKILL.md` follows; do not call `read_skill` for it.\n\n")
+		builder.WriteString("Its full `SKILL.md` follows; do not call `read_skill` for it.\n")
+		if (skill.Content == "" || filepath.IsAbs(skill.Path)) && skill.Path != "" {
+			if note := skillFilesNote(filepath.Dir(skill.Path)); note != "" {
+				builder.WriteString(note + "\n")
+			}
+		}
+		builder.WriteString("\n")
 		builder.WriteString(body)
 		builder.WriteString("\n\n")
 	}
@@ -540,6 +557,7 @@ func isSkillNameRune(r rune) bool {
 
 type SkillTools struct {
 	Read *SkillsReadTool
+	Run  *SkillsRunScriptTool
 }
 
 func NewSkillTools(skills []SkillMetadata) SkillTools {
@@ -550,9 +568,17 @@ func NewSkillTools(skills []SkillMetadata) SkillTools {
 }
 
 func newLiveSkillTools(provider func() []SkillMetadata) SkillTools {
-	return SkillTools{
+	return newLiveSkillToolsWithConfig(provider, Config{})
+}
+
+func newLiveSkillToolsWithConfig(provider func() []SkillMetadata, cfg Config) SkillTools {
+	tools := SkillTools{
 		Read: &SkillsReadTool{provider: provider},
 	}
+	if !cfg.SkillScriptsDisabled {
+		tools.Run = &SkillsRunScriptTool{provider: provider, cfg: cfg}
+	}
+	return tools
 }
 
 type SkillsReadTool struct {

@@ -161,7 +161,7 @@ const (
 // AgentSafeModeCategories 按界面展示顺序列出安全模式关掉的几类能力。
 var AgentSafeModeCategories = []AgentSafeModeCategory{
 	{ID: safeModeCategoryHostExec, Label: "本机代码执行", Impact: "主机访问（host_access）、工作区命令（bash）和编码代理停用，浏览器里也不能执行脚本"},
-	{ID: safeModeCategoryThirdParty, Label: "安装和运行第三方代码", Impact: "不能安装、卸载或启用 Skill 和 MCP；已启用的 MCP 工具不可用（Skill 说明文档仍可读取）"},
+	{ID: safeModeCategoryThirdParty, Label: "安装和运行第三方代码", Impact: "不能安装、卸载或启用 Skill 和 MCP；Skill 脚本与已启用的 MCP 工具不可用（Skill 说明文档仍可读取）"},
 	{ID: safeModeCategoryActAsOwner, Label: "以主人身份对外操作", Impact: "内置浏览器和浏览器控制扩展（带主人登录态）不能再操作；GitHub 写操作、跨会话/跨群发送停用；不能再建往别的会话发的事件触发、提醒和订阅，已有的这类任务暂停投递"},
 	{ID: safeModeCategoryFileWrite, Label: "改动本地文件", Impact: "不能再写入、编辑、保存或整理工作区文件（列目录、读取、检索、发送附件照常）"},
 	{ID: safeModeCategorySelfModify, Label: "改机器人设置和群管", Impact: "不能改机器人配置、回复屏蔽名单、机器人标记、模型设置和扩展权限，不能禁言、踢人或处理好友和加群请求"},
@@ -190,6 +190,7 @@ var AgentSafeModeRules = []AgentSafeModeRule{
 
 	// 安装和运行第三方代码：装进来的东西带着本进程的全部权限跑。
 	{Category: safeModeCategoryThirdParty, Tool: "install_skill", Reason: "从外部来源安装 Skill"},
+	{Category: safeModeCategoryThirdParty, Tool: agent.SkillRunScriptToolName, Reason: "执行 Skill 目录里的第三方脚本；读取 SKILL.md 说明文档照常"},
 	{Category: safeModeCategoryThirdParty, Tool: dianaInstallPackageToolName, Reason: "从 npm 拉第三方代码装进工作区"},
 	{Category: safeModeCategoryThirdParty, Tool: "uninstall_skill", Reason: "卸载 Skill 属于扩展管理，和安装同一档"},
 	{Category: safeModeCategoryThirdParty, Tool: "mcp_install", Reason: "安装 MCP 服务就是在本机装一个第三方程序"},
@@ -296,6 +297,7 @@ func restrictAgentConfigForMode(cfg BotConfig, agentCfg agent.Config) agent.Conf
 		return agentCfg
 	}
 	agentCfg.CommandEnabled = false
+	agentCfg.SkillScriptsDisabled = true
 	agentCfg.FileWriteEnabled = false
 	agentCfg.BrowserControl = nil
 	agentCfg.DesktopControl = nil

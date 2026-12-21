@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 )
@@ -34,6 +35,7 @@ func (t *MCPInstallTool) Description() string {
 func (t *MCPInstallTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"name"}, map[string]any{
 		"name":                toolStringParam("MCP 服务名"),
+		"transport":           toolStringParam("连接方式：stdio、streamable_http、sse，留空按 command/url 自动识别"),
 		"command":             toolStringParam("stdio 服务的启动命令，与 url 二选一"),
 		"args":                toolStringArrayParam("stdio 服务的启动参数"),
 		"env":                 toolStringMapParam("stdio 服务的环境变量，值可引用 ${ENV_VAR}"),
@@ -175,10 +177,13 @@ func (m *ExtensionManager) loadMCP(ctx context.Context) error {
 		if !server.enabled() && !optIns["mcp:"+name] {
 			continue
 		}
-		runtime, startErr := startMCPServerRuntime(ctx, name, server, m.cfg, usedNames)
+		runtime, startErr := m.startManagedMCPRuntime(ctx, name, server, usedNames)
 		if startErr != nil {
 			m.mu.Lock()
 			m.mcpErrors[name] = startErr.Error()
+			if m.mcpRetryAt != nil {
+				m.mcpRetryAt[name] = time.Now().Add(mcpReconnectBackoff)
+			}
 			m.mu.Unlock()
 			if server.Required {
 				closeMCPRuntimes(started)
@@ -190,6 +195,151 @@ func (m *ExtensionManager) loadMCP(ctx context.Context) error {
 		m.attachMCPRuntime(name, runtime)
 	}
 	return nil
+}
+
+func (m *ExtensionManager) startManagedMCPRuntime(ctx context.Context, name string, server mcpServerConfig, usedNames map[string]bool) (*mcpServerRuntime, error) {
+	return startMCPServerRuntimeWithHook(ctx, name, server, m.cfg, usedNames, func() {
+		m.scheduleMCPRefresh(name)
+	})
+}
+
+func (m *ExtensionManager) scheduleMCPRefresh(name string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.closed || m.bgCtx == nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.mcpRefreshing == nil {
+		m.mcpRefreshing = map[string]bool{}
+	}
+	if m.mcpRefreshing[name] {
+		m.mu.Unlock()
+		return
+	}
+	m.mcpRefreshing[name] = true
+	bgCtx := m.bgCtx
+	m.bgWG.Add(1)
+	m.mu.Unlock()
+
+	go func() {
+		defer recoverGoroutinePanic("mcp_tools_refresh")
+		defer m.bgWG.Done()
+		defer func() {
+			m.mu.Lock()
+			delete(m.mcpRefreshing, name)
+			m.mu.Unlock()
+		}()
+		m.refreshMCPServerTools(bgCtx, name)
+	}()
+}
+
+func (m *ExtensionManager) refreshMCPServerTools(ctx context.Context, name string) {
+	m.mu.RLock()
+	if m.closed {
+		m.mu.RUnlock()
+		return
+	}
+	runtime := m.mcpRuntimes[name]
+	oldNames := append([]string(nil), m.mcpToolNames[name]...)
+	m.mu.RUnlock()
+	if runtime == nil || runtime.client == nil {
+		return
+	}
+	startupTimeout := time.Duration(firstPositive(runtime.config.StartupTimeoutSec*1000, m.cfg.MCPStartupTimeoutMS)) * time.Millisecond
+	refreshCtx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+
+	usedNames := m.usedToolNames(oldNames)
+	tools, err := discoverMCPRuntimeTools(refreshCtx, name, runtime.config, runtime.client, usedNames)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	if m.closed || m.mcpRuntimes[name] != runtime {
+		m.mu.Unlock()
+		return
+	}
+	currentOld := append([]string(nil), m.mcpToolNames[name]...)
+	newNames := make([]string, 0, len(tools))
+	newSet := make(map[string]bool, len(tools))
+	for _, tool := range tools {
+		newNames = append(newNames, tool.Name())
+		newSet[tool.Name()] = true
+	}
+	runtime.tools = tools
+	m.mcpToolNames[name] = newNames
+	delete(m.mcpErrors, name)
+	m.mu.Unlock()
+
+	for _, oldName := range currentOld {
+		if !newSet[oldName] {
+			m.registry.Remove(oldName)
+		}
+	}
+	for _, tool := range tools {
+		m.registry.Register(tool)
+	}
+}
+
+func (m *ExtensionManager) scheduleFailedMCPRetry(name string, server mcpServerConfig) {
+	if m == nil || server.validate() != nil || checkLocalMCPCommand(server) != nil {
+		return
+	}
+	now := time.Now()
+	m.mu.Lock()
+	if m.closed || m.bgCtx == nil || m.mcpRuntimes[name] != nil {
+		m.mu.Unlock()
+		return
+	}
+	if m.mcpRefreshing == nil {
+		m.mcpRefreshing = map[string]bool{}
+	}
+	if m.mcpRetryAt == nil {
+		m.mcpRetryAt = map[string]time.Time{}
+	}
+	if m.mcpRefreshing[name] || now.Before(m.mcpRetryAt[name]) {
+		m.mu.Unlock()
+		return
+	}
+	m.mcpRefreshing[name] = true
+	m.mcpRetryAt[name] = now.Add(mcpReconnectBackoff)
+	bgCtx := m.bgCtx
+	m.bgWG.Add(1)
+	m.mu.Unlock()
+
+	go func() {
+		defer recoverGoroutinePanic("mcp_failed_retry")
+		defer m.bgWG.Done()
+		defer func() {
+			m.mu.Lock()
+			delete(m.mcpRefreshing, name)
+			m.mu.Unlock()
+		}()
+		usedNames := m.usedToolNames(m.currentMCPToolNames(name))
+		runtime, err := m.startManagedMCPRuntime(bgCtx, name, server, usedNames)
+		if err != nil {
+			m.mu.Lock()
+			if !m.closed && m.mcpRuntimes[name] == nil {
+				if _, stillConfigured := m.mcpConfigs[name]; stillConfigured {
+					m.mcpErrors[name] = err.Error()
+				}
+			}
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Lock()
+		_, stillConfigured := m.mcpConfigs[name]
+		if m.closed || !stillConfigured || m.mcpRuntimes[name] != nil {
+			m.mu.Unlock()
+			_ = runtime.Close()
+			return
+		}
+		m.mu.Unlock()
+		m.attachMCPRuntime(name, runtime)
+	}()
 }
 
 func (m *ExtensionManager) installMCP(ctx context.Context, name string, server mcpServerConfig, replace bool) (ExtensionState, error) {
@@ -227,15 +377,17 @@ func (m *ExtensionManager) installMCP(ctx context.Context, name string, server m
 	if err := rejectUnmatchedMasks(server, previous); err != nil {
 		return ExtensionState{}, err
 	}
-	// 身份透传只能主人在界面上开。这里是模型调的安装工具：它交来的值一律不认，
-	// 覆盖同一个去处时沿用原来的设置；换了地址或命令就关掉，身份不能跟着去新地方。
+	// 身份透传和宿主环境继承只能主人在界面上开。这里是模型调的安装工具：它交来的值一律不认，
+	// 覆盖同一个去处时沿用原来的身份透传设置；换了地址或命令就关掉，身份不能跟着去新地方。
+	inheritFalse := false
+	server.InheritEnv = &inheritFalse
 	server.ExposeCallerIdentity = exists && previous.ExposeCallerIdentity &&
 		server.URL == previous.URL && server.Command == previous.Command
 
 	var runtime *mcpServerRuntime
 	if server.enabled() {
 		usedNames := m.usedToolNames(m.currentMCPToolNames(name))
-		runtime, err = startMCPServerRuntime(ctx, name, server, m.cfg, usedNames)
+		runtime, err = m.startManagedMCPRuntime(ctx, name, server, usedNames)
 		if err != nil {
 			return ExtensionState{}, err
 		}
@@ -272,7 +424,7 @@ func (m *ExtensionManager) setMCPEnabled(ctx context.Context, name string, enabl
 	var runtime *mcpServerRuntime
 	if enabled {
 		usedNames := m.usedToolNames(m.currentMCPToolNames(name))
-		runtime, err = startMCPServerRuntime(ctx, name, server, m.cfg, usedNames)
+		runtime, err = m.startManagedMCPRuntime(ctx, name, server, usedNames)
 		if err != nil {
 			return ExtensionState{}, err
 		}
@@ -375,11 +527,23 @@ func (m *ExtensionManager) mcpExtensionStates() []ExtensionState {
 	configs := cloneMCPConfigs(m.mcpConfigs)
 	errorsByName := make(map[string]string, len(m.mcpErrors))
 	toolsByName := make(map[string][]string, len(m.mcpToolNames))
+	transportsByName := make(map[string]string, len(m.mcpRuntimes))
+	hasRuntime := make(map[string]bool, len(m.mcpRuntimes))
 	for name, message := range m.mcpErrors {
 		errorsByName[name] = message
 	}
 	for name, tools := range m.mcpToolNames {
 		toolsByName[name] = append([]string(nil), tools...)
+	}
+	for name, runtime := range m.mcpRuntimes {
+		if runtime != nil {
+			hasRuntime[name] = true
+			if runtime.client != nil {
+				if active := runtime.client.activeTransport(); active != "" {
+					transportsByName[name] = active
+				}
+			}
+		}
 	}
 	m.mu.RUnlock()
 	states := make([]ExtensionState, 0, len(configs))
@@ -387,9 +551,10 @@ func (m *ExtensionManager) mcpExtensionStates() []ExtensionState {
 		server := configs[name]
 		source := ""
 		if command := strings.TrimSpace(server.Command); command != "" {
-			source = filepath.Base(command)
+			rawCmd, _ := splitMCPCommandLine(command, server.Args)
+			source = filepath.Base(rawCmd)
 		}
-		if server.transport() == "streamable_http" {
+		if strings.TrimSpace(server.URL) != "" {
 			source = redactedSourceURL(server.URL)
 		}
 		tools := toolsByName[name]
@@ -402,6 +567,13 @@ func (m *ExtensionManager) mcpExtensionStates() []ExtensionState {
 			if err := checkLocalMCPCommand(server); err != nil {
 				message = localMCPCommandError(server, err).Error()
 			}
+		} else if !hasRuntime[name] {
+			// 启动时偶发连不上的服务（例如旁路容器比 Diana 晚起几秒），在后台按退避间隔尝试自愈。
+			m.scheduleFailedMCPRetry(name, server)
+		}
+		transport := transportsByName[name]
+		if transport == "" {
+			transport = server.transport()
 		}
 		states = append(states, ExtensionState{
 			Kind:        ExtensionKindMCP,
@@ -411,7 +583,7 @@ func (m *ExtensionManager) mcpExtensionStates() []ExtensionState {
 			Installed:   true,
 			Enabled:     server.enabled(),
 			Source:      source,
-			Transport:   server.transport(),
+			Transport:   transport,
 			Tools:       tools,
 			Credentials: mcpCredentialStates(server),
 			Error:       message,
@@ -431,12 +603,29 @@ func (m *ExtensionManager) mcpState(name string) (ExtensionState, bool) {
 
 func mcpServerConfigFromInput(input map[string]any) (mcpServerConfig, error) {
 	enabled := boolFromInput(input, "enabled", true)
+	if _, hasEnabled := input["enabled"]; !hasEnabled {
+		if disabled, ok := input["disabled"].(bool); ok {
+			enabled = !disabled
+		}
+	}
 	inheritEnv := false
+	transport := stringFromInput(input, "transport")
+	if transport == "" {
+		transport = stringFromInput(input, "type")
+	}
+	cwd := stringFromInput(input, "cwd")
+	if cwd == "" {
+		cwd = stringFromInput(input, "working_directory")
+	}
+	if cwd == "" {
+		cwd = stringFromInput(input, "workingDirectory")
+	}
 	server := mcpServerConfig{
+		Transport:         transport,
 		Command:           stringFromInput(input, "command"),
 		Args:              stringSliceFromInput(input, "args"),
 		Env:               stringMapFromInput(input, "env"),
-		CWD:               stringFromInput(input, "cwd"),
+		CWD:               cwd,
 		URL:               stringFromInput(input, "url"),
 		Headers:           stringMapFromInput(input, "headers"),
 		InheritEnv:        &inheritEnv,
@@ -454,10 +643,17 @@ func mcpServerConfigFromInput(input map[string]any) (mcpServerConfig, error) {
 }
 
 func normalizeMCPServerConfig(server mcpServerConfig) mcpServerConfig {
+	server.Transport = strings.TrimSpace(server.Transport)
+	if normalized, err := normalizeMCPTransportChoice(server.Transport); err == nil {
+		server.Transport = normalized
+	}
 	server.Command = strings.TrimSpace(server.Command)
 	server.CWD = strings.TrimSpace(server.CWD)
 	server.URL = strings.TrimSpace(server.URL)
 	server.Args = cleanStringListPreserveOrder(server.Args)
+	if server.commandPolicy == nil {
+		server.Command, server.Args = splitMCPCommandLine(server.Command, server.Args)
+	}
 	server.EnabledTools = cleanStringList(server.EnabledTools)
 	server.DisabledTools = cleanStringList(server.DisabledTools)
 	server.Env = cleanStringMap(server.Env)

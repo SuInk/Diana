@@ -70,13 +70,15 @@ type Config struct {
 	SkillsListBudget int
 	// SkillTriggerScanDepth 是关键词扫描回看的用户消息条数。
 	SkillTriggerScanDepth int
-	MCPConfigPath         string
-	MCPStartupTimeoutMS   int
-	MCPToolTimeoutMS      int
-	ExtensionManagement   bool
-	BuiltinExtensions     []BuiltinExtension
-	BuiltinSkills         []SkillMetadata
-	ReservedSkillNames    []string
+	// SkillScriptsDisabled 停用 run_skill_script（如安全模式），默认 false 允许执行已启用 Skill 的脚本。
+	SkillScriptsDisabled bool
+	MCPConfigPath        string
+	MCPStartupTimeoutMS  int
+	MCPToolTimeoutMS     int
+	ExtensionManagement  bool
+	BuiltinExtensions    []BuiltinExtension
+	BuiltinSkills        []SkillMetadata
+	ReservedSkillNames   []string
 	// FileWriteEnabled 打开 write_file / edit_file 和 manage_files 的写操作。默认关闭：读错文件浪费一次
 	// 调用，写错文件改的是磁盘，这一档该由部署方显式点头。
 	FileWriteEnabled bool

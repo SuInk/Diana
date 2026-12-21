@@ -7,18 +7,23 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/netguard"
 )
@@ -46,23 +51,31 @@ func (t *SkillsInstallTool) Description() string {
 
 func (t *SkillsInstallTool) InputSchema() map[string]any {
 	return toolObjectSchema(nil, map[string]any{
-		"content":    toolStringParam("完整 SKILL.md 内容，与 source_url 二选一"),
-		"source_url": toolStringParam("公开 SKILL.md 或 zip 地址，与 content 二选一"),
-		"name":       toolStringParam("期望的 skill 名"),
-		"subdir":     toolStringParam("zip 内的 skill 子目录"),
-		"replace":    toolBoolParam("同名 skill 已存在时是否覆盖"),
+		"content":      toolStringParam("完整 SKILL.md 内容，与 source_url 二选一"),
+		"source_url":   toolStringParam("公开 SKILL.md 或 zip 地址，与 content 二选一"),
+		"files":        map[string]any{"type": "object", "description": "可选附带文件映射（相对路径 -> UTF-8 文本内容），如 {\"scripts/run.py\": \"...\", \"references/guide.md\": \"...\"}"},
+		"delete_files": toolStringArrayParam("覆盖已有 skill 时要删除的附带文件相对路径，可选"),
+		"name":         toolStringParam("期望的 skill 名"),
+		"subdir":       toolStringParam("zip 内的 skill 子目录"),
+		"replace":      toolBoolParam("同名 skill 已存在时是否覆盖"),
 	})
 }
 
 func (t *SkillsInstallTool) ExplicitUserRequestKind() string { return "skill" }
 
 func (t *SkillsInstallTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	files, err := skillFilesMapFromInput(input["files"])
+	if err != nil {
+		return "", err
+	}
 	state, err := t.manager.installSkill(ctx, skillInstallRequest{
-		Name:      stringFromInput(input, "name"),
-		Content:   rawStringFromInput(input, "content"),
-		SourceURL: stringFromInput(input, "source_url"),
-		Subdir:    stringFromInput(input, "subdir"),
-		Replace:   boolFromInput(input, "replace", false),
+		Name:        stringFromInput(input, "name"),
+		Content:     rawStringFromInput(input, "content"),
+		SourceURL:   stringFromInput(input, "source_url"),
+		Subdir:      stringFromInput(input, "subdir"),
+		Replace:     boolFromInput(input, "replace", false),
+		Files:       files,
+		DeleteFiles: stringSliceFromInput(input, "delete_files"),
 	})
 	if err != nil {
 		return "", err
@@ -116,20 +129,38 @@ func (t *SkillsUninstallTool) Run(_ context.Context, input map[string]any) (stri
 }
 
 type skillInstallRequest struct {
-	Name      string
-	Content   string
-	SourceURL string
-	Subdir    string
-	Replace   bool
+	Name          string
+	Content       string
+	SourceURL     string
+	ArchiveBase64 string
+	Subdir        string
+	Replace       bool
+	Files         map[string]string
+	DeleteFiles   []string
 }
 
 func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallRequest) (SkillMetadata, error) {
 	req.Name = strings.TrimSpace(req.Name)
 	req.SourceURL = strings.TrimSpace(req.SourceURL)
+	req.ArchiveBase64 = strings.TrimSpace(req.ArchiveBase64)
 	req.Subdir = strings.TrimSpace(req.Subdir)
 	hasContent := strings.TrimSpace(req.Content) != ""
 	hasURL := req.SourceURL != ""
-	if hasContent == hasURL {
+	hasArchive := req.ArchiveBase64 != ""
+	sourcesCount := 0
+	if hasContent {
+		sourcesCount++
+	}
+	if hasURL {
+		sourcesCount++
+	}
+	if hasArchive {
+		sourcesCount++
+	}
+	if sourcesCount != 1 {
+		if hasArchive || (sourcesCount > 1 && req.ArchiveBase64 != "") {
+			return SkillMetadata{}, errors.New("provide exactly one of content, source_url, or archive_base64")
+		}
 		return SkillMetadata{}, errors.New("provide exactly one of content or source_url")
 	}
 	if req.Name != "" && !managedSkillNamePattern.MatchString(req.Name) {
@@ -140,14 +171,22 @@ func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallReq
 		packageBody []byte
 		source      = "inline"
 	)
-	if hasURL {
+	switch {
+	case hasArchive:
+		decoded, err := decodeSkillArchiveBase64(req.ArchiveBase64)
+		if err != nil {
+			return SkillMetadata{}, err
+		}
+		packageBody = decoded
+		source = "upload:zip"
+	case hasURL:
 		body, err := downloadSkillPackage(ctx, req.SourceURL)
 		if err != nil {
 			return SkillMetadata{}, err
 		}
 		packageBody = body
 		source = redactedSourceURL(req.SourceURL)
-	} else {
+	default:
 		packageBody = []byte(req.Content)
 		if len(packageBody) > maxSkillFileBytes {
 			return SkillMetadata{}, fmt.Errorf("SKILL.md exceeds %d bytes", maxSkillFileBytes)
@@ -171,7 +210,11 @@ func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallReq
 		return SkillMetadata{}, err
 	}
 
-	if isZipPackage(packageBody) {
+	isArchive := isZipPackage(packageBody)
+	if hasArchive && !isArchive {
+		return SkillMetadata{}, errors.New("uploaded archive is not a valid zip package")
+	}
+	if isArchive {
 		unpacked := filepath.Join(staging, "unpacked")
 		if err := extractSkillArchive(packageBody, unpacked); err != nil {
 			return SkillMetadata{}, err
@@ -217,6 +260,41 @@ func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallReq
 			return SkillMetadata{}, fmt.Errorf("skill %q is external/read-only and cannot be replaced", skill.Name)
 		}
 	}
+
+	target := filepath.Join(root, skill.Name)
+	targetExists := false
+	if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
+		targetExists = true
+		if !req.Replace {
+			return SkillMetadata{}, fmt.Errorf("skill %q already exists; set replace=true only when the user requested replacement", skill.Name)
+		}
+		if !managedSkillDirectory(target) {
+			return SkillMetadata{}, fmt.Errorf("skill %q is not Diana-managed and cannot be replaced", skill.Name)
+		}
+		if !isArchive {
+			if err := copyExistingSkillResources(target, payload); err != nil {
+				return SkillMetadata{}, err
+			}
+			if prevSource := readSkillInstallSource(target); prevSource != "" && source == "inline" {
+				source = prevSource
+			}
+		}
+	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return SkillMetadata{}, statErr
+	}
+
+	if err := applySkillBundledFileMutations(payload, req.Files, req.DeleteFiles); err != nil {
+		return SkillMetadata{}, err
+	}
+	if err := validateSkillPayloadLimits(payload); err != nil {
+		return SkillMetadata{}, err
+	}
+	// Re-parse so skill.Bundled reflects preserved/added/deleted files accurately.
+	skill, err = parseSkill(filepath.Join(payload, skillFileName))
+	if err != nil {
+		return SkillMetadata{}, fmt.Errorf("invalid SKILL.md: %w", err)
+	}
+
 	metadataBody, err := json.MarshalIndent(skillInstallMetadata{
 		Source:      source,
 		InstalledAt: time.Now().UTC().Format(time.RFC3339),
@@ -229,14 +307,7 @@ func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallReq
 		return SkillMetadata{}, err
 	}
 
-	target := filepath.Join(root, skill.Name)
-	if info, statErr := os.Stat(target); statErr == nil && info.IsDir() {
-		if !req.Replace {
-			return SkillMetadata{}, fmt.Errorf("skill %q already exists; set replace=true only when the user requested replacement", skill.Name)
-		}
-		if !managedSkillDirectory(target) {
-			return SkillMetadata{}, fmt.Errorf("skill %q is not Diana-managed and cannot be replaced", skill.Name)
-		}
+	if targetExists {
 		backup, err := moveSkillToTrash(root, target)
 		if err != nil {
 			return SkillMetadata{}, err
@@ -245,8 +316,6 @@ func (m *ExtensionManager) installSkill(ctx context.Context, req skillInstallReq
 			_ = os.Rename(backup, target)
 			return SkillMetadata{}, err
 		}
-	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return SkillMetadata{}, statErr
 	} else if err := os.Rename(payload, target); err != nil {
 		return SkillMetadata{}, err
 	}
@@ -520,4 +589,309 @@ func extensionPathLock(path string) *sync.Mutex {
 	key := filepath.Clean(path)
 	lock, _ := extensionPathLocks.LoadOrStore(key, &sync.Mutex{})
 	return lock.(*sync.Mutex)
+}
+
+func skillFilesMapFromInput(raw any) (map[string]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	switch typed := raw.(type) {
+	case map[string]string:
+		if len(typed) == 0 {
+			return nil, nil
+		}
+		out := make(map[string]string, len(typed))
+		for k, v := range typed {
+			out[k] = v
+		}
+		return out, nil
+	case map[string]any:
+		if len(typed) == 0 {
+			return nil, nil
+		}
+		out := make(map[string]string, len(typed))
+		for k, v := range typed {
+			str, ok := v.(string)
+			if !ok {
+				return nil, fmt.Errorf("files[%q] must be a string", k)
+			}
+			out[k] = str
+		}
+		return out, nil
+	default:
+		return nil, errors.New("files must be an object mapping relative file paths to text content")
+	}
+}
+
+func decodeSkillArchiveBase64(raw string) ([]byte, error) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "data:") {
+		if idx := strings.Index(trimmed, ";base64,"); idx >= 0 {
+			trimmed = trimmed[idx+len(";base64,"):]
+		}
+	}
+	decoded, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid base64 skill archive: %w", err)
+		}
+	}
+	if len(decoded) > maxSkillDownloadBytes {
+		return nil, fmt.Errorf("skill package exceeds %d bytes", maxSkillDownloadBytes)
+	}
+	return decoded, nil
+}
+
+func cleanSkillBundledRelPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	trimmed = strings.TrimPrefix(trimmed, "./")
+	if trimmed == "" || strings.HasPrefix(trimmed, "/") {
+		return "", fmt.Errorf("invalid bundled skill file path %q", raw)
+	}
+	cleaned := path.Clean(trimmed)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("unsafe bundled skill file path %q", raw)
+	}
+	if cleaned == skillFileName || cleaned == skillInstallMetadataName {
+		return "", fmt.Errorf("bundled file path %q is reserved", raw)
+	}
+	for _, seg := range strings.Split(cleaned, "/") {
+		if seg == "" || seg == "." || seg == ".." || seg == ".git" || strings.HasPrefix(seg, ".diana-") {
+			return "", fmt.Errorf("invalid bundled skill file path %q", raw)
+		}
+	}
+	return cleaned, nil
+}
+
+func copyExistingSkillResources(sourceDir, payloadDir string) error {
+	return filepath.WalkDir(sourceDir, func(full string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if full == sourceDir {
+			return nil
+		}
+		rel, err := filepath.Rel(sourceDir, full)
+		if err != nil {
+			return err
+		}
+		if rel == skillFileName || rel == skillInstallMetadataName {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		dst := filepath.Join(payloadDir, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(dst, 0o700)
+		}
+		if _, existsErr := os.Stat(dst); existsErr == nil {
+			return nil
+		}
+		body, err := os.ReadFile(full)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o600)
+		if info, infoErr := entry.Info(); infoErr == nil && info.Mode().Perm()&0o111 != 0 {
+			mode = 0o700
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, body, mode)
+	})
+}
+
+func readSkillInstallSource(directory string) string {
+	body, err := os.ReadFile(filepath.Join(directory, skillInstallMetadataName))
+	if err != nil {
+		return ""
+	}
+	var metadata skillInstallMetadata
+	if json.Unmarshal(body, &metadata) != nil {
+		return ""
+	}
+	return strings.TrimSpace(metadata.Source)
+}
+
+func applySkillBundledFileMutations(payloadDir string, files map[string]string, deleteFiles []string) error {
+	for _, rawDel := range deleteFiles {
+		cleaned, err := cleanSkillBundledRelPath(rawDel)
+		if err != nil {
+			return err
+		}
+		target, err := safePath(payloadDir, cleaned)
+		if err != nil {
+			return err
+		}
+		if info, statErr := os.Stat(target); statErr == nil && !info.IsDir() {
+			if err := os.Remove(target); err != nil {
+				return err
+			}
+			pruneEmptySkillDirs(payloadDir, filepath.Dir(target))
+		}
+	}
+
+	if len(files) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(files))
+	for k := range files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, rawPath := range keys {
+		cleaned, err := cleanSkillBundledRelPath(rawPath)
+		if err != nil {
+			return err
+		}
+		content := files[rawPath]
+		data := []byte(content)
+		if len(data) > maxSkillFileBytes {
+			return fmt.Errorf("skill file %q exceeds %d bytes", cleaned, maxSkillFileBytes)
+		}
+		target := filepath.Join(payloadDir, filepath.FromSlash(cleaned))
+		if !pathWithinRoot(payloadDir, target) {
+			return fmt.Errorf("unsafe bundled skill file path %q", rawPath)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		mode := os.FileMode(0o600)
+		if isLikelyExecutableSkillFile(cleaned, content) {
+			mode = 0o700
+		}
+		if err := os.WriteFile(target, data, mode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func isLikelyExecutableSkillFile(cleanRel, content string) bool {
+	if strings.HasPrefix(cleanRel, "scripts/") || strings.HasPrefix(strings.TrimPrefix(content, "\ufeff"), "#!") {
+		return true
+	}
+	switch strings.ToLower(path.Ext(cleanRel)) {
+	case ".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".cjs", ".ts", ".mts", ".ps1", ".rb", ".pl":
+		return true
+	}
+	return false
+}
+
+func pruneEmptySkillDirs(root, dir string) {
+	root = filepath.Clean(root)
+	for cur := filepath.Clean(dir); cur != root && pathWithinRoot(root, cur); cur = filepath.Dir(cur) {
+		entries, err := os.ReadDir(cur)
+		if err != nil || len(entries) > 0 {
+			return
+		}
+		_ = os.Remove(cur)
+	}
+}
+
+func validateSkillPayloadLimits(payloadDir string) error {
+	var fileCount int
+	var totalBytes int64
+	return filepath.WalkDir(payloadDir, func(full string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if full == payloadDir || entry.IsDir() {
+			return nil
+		}
+		fileCount++
+		if fileCount > maxSkillFiles {
+			return fmt.Errorf("skill package contains more than %d files", maxSkillFiles)
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.Size() > maxSkillFileBytes {
+			return fmt.Errorf("skill file %q exceeds %d bytes", entry.Name(), maxSkillFileBytes)
+		}
+		totalBytes += info.Size()
+		if totalBytes > maxSkillDownloadBytes {
+			return fmt.Errorf("expanded skill package exceeds %d bytes", maxSkillDownloadBytes)
+		}
+		return nil
+	})
+}
+
+type SkillBundledFileEntry struct {
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Editable bool   `json:"editable"`
+}
+
+func inspectSkillBundledFiles(skillDir string) []SkillBundledFileEntry {
+	relPaths, _ := listSkillBundledFiles(skillDir, 0)
+	if len(relPaths) == 0 {
+		return nil
+	}
+	entries := make([]SkillBundledFileEntry, 0, len(relPaths))
+	for _, rel := range relPaths {
+		full := filepath.Join(skillDir, filepath.FromSlash(rel))
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		editable := info.Size() <= maxSkillFileBytes
+		if editable && info.Size() > 0 {
+			if f, openErr := os.Open(full); openErr == nil {
+				head := make([]byte, 8<<10)
+				n, _ := f.Read(head)
+				_ = f.Close()
+				editable = !looksBinaryContent(head[:n])
+			}
+		}
+		entries = append(entries, SkillBundledFileEntry{
+			Path:     rel,
+			Size:     info.Size(),
+			Editable: editable,
+		})
+	}
+	return entries
+}
+
+func readSkillBundledFileForAdmin(skillDir, rawRel string) (map[string]any, error) {
+	cleaned, err := cleanSkillBundledRelPath(rawRel)
+	if err != nil {
+		return nil, err
+	}
+	full, err := safePath(skillDir, cleaned)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(full)
+	if err != nil || info.IsDir() {
+		return nil, fmt.Errorf("文件 %s 不存在", cleaned)
+	}
+	if info.Size() > maxSkillFileBytes {
+		return map[string]any{
+			"path":     cleaned,
+			"size":     info.Size(),
+			"editable": false,
+		}, nil
+	}
+	data, err := os.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	if looksBinaryContent(data) || !utf8.Valid(data) {
+		return map[string]any{
+			"path":     cleaned,
+			"size":     info.Size(),
+			"editable": false,
+		}, nil
+	}
+	return map[string]any{
+		"path":     cleaned,
+		"size":     info.Size(),
+		"editable": true,
+		"content":  string(data),
+	}, nil
 }
