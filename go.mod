@@ -5,7 +5,7 @@ module github.com/SuInk/diana
 
 go 1.26.0
 
-toolchain go1.26.12
+toolchain go1.28rc1
 
 require (
 	github.com/MoeForge/moejs v0.1.1
