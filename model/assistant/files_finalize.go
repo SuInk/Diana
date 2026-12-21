@@ -69,6 +69,8 @@ type preparedFinalizePhoto struct {
 type preparedFinalizeDoc struct {
 	name string
 	data []byte
+	// path 非空时是宿主机上的原文件：直接交给接入端，不读进内存也不复制，data 为空。
+	path string
 }
 
 type preparedFinalizeFiles struct {
@@ -96,28 +98,22 @@ func isFinalizeAutoPhotoExt(ext string) bool {
 }
 
 func (r *Runtime) finalizeFileDeliveryPolicy(event MessageEvent, owner bool) (ownerOnly bool, maxBytes int64) {
-	if owner {
-		platform := event.Platform
-		if r != nil {
-			if resolved, err := r.outboundPlatformForEvent(event); err == nil {
-				platform = resolved
-			}
+	// 主人和群友一样，只受平台自己的硬限制；机器人页显式设了「单个文件大小上限」时群友再按它收紧。
+	platform := event.Platform
+	if r != nil {
+		if resolved, err := r.outboundPlatformForEvent(event); err == nil {
+			platform = resolved
 		}
-		maxBytes = outboundFileMaxBytes(platform)
-	} else {
-		maxBytes = defaultFileDeliveryMaxSize
 	}
+	maxBytes = outboundFileMaxBytes(platform)
 	if r == nil {
 		return false, maxBytes
 	}
 	if _, settings, enabled := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event); enabled {
 		ownerOnly = settings.Bool(fileDeliverySettingOwnerOnly, false)
-		if !owner {
-			maxBytes = settings.Bytes(fileDeliverySettingMaxFileBytes, defaultFileDeliveryMaxSize)
+		if limit := settings.Bytes(fileDeliverySettingMaxFileBytes, 0); !owner && limit > 0 && int64(limit) < maxBytes {
+			maxBytes = int64(limit)
 		}
-	}
-	if maxBytes <= 0 {
-		maxBytes = defaultFileDeliveryMaxSize
 	}
 	return ownerOnly, maxBytes
 }
@@ -189,15 +185,24 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 			if err != nil {
 				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
 			}
+			mode := strings.ToLower(strings.TrimSpace(item.As))
+			ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
+			if mode == "document" || ((mode == "" || mode == "auto") && !isFinalizeAutoPhotoExt(ext)) {
+				hostPath, ok, err := localWorkspaceFilePath(r, event, owner, resolvedPath, maxBytes)
+				if err != nil {
+					return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+				}
+				if ok {
+					prepared.documents = append(prepared.documents, preparedFinalizeDoc{name: name, path: hostPath})
+					continue
+				}
+			}
 			data, err = toolFileSource(r, event, owner, map[string]any{"path": resolvedPath}, maxBytes)
 			if err != nil {
 				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
 			}
 		}
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
-		if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
-			return preparedFinalizeFiles{}, fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
-		}
 		mediaType := agent.SniffMediaType(data)
 		isSVG := mediaType == "image/svg+xml" || ext == "svg"
 		mode := strings.ToLower(strings.TrimSpace(item.As))
@@ -407,7 +412,11 @@ func (r *Runtime) deliverReplyWithFiles(ctx context.Context, event MessageEvent,
 		}
 	}
 	for _, doc := range prepared.documents {
-		if err := r.sendFileAttachment(ctx, event, doc.name, doc.data); err != nil {
+		send := func() error { return r.sendFileAttachment(ctx, event, doc.name, doc.data) }
+		if doc.path != "" {
+			send = func() error { return r.sendFileAttachmentPath(ctx, event, doc.path, doc.name) }
+		}
+		if err := send(); err != nil {
 			return fmt.Errorf("%w: %s: %w", errReplyAttachment, doc.name, err)
 		}
 	}

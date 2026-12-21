@@ -568,7 +568,7 @@ func newOneBotEcho() string {
 
 // CallAPI 发送 OneBot action 并等待 echo 响应。
 func (c *OneBotChannel) CallAPI(ctx context.Context, action string, params map[string]any) (map[string]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, oneBotCallTimeout(action, params, oneBotTextActionTimeout))
+	ctx, cancel := withOneBotCallTimeout(ctx, oneBotCallTimeout(action, params, oneBotTextActionTimeout))
 	defer cancel()
 	c.connMu.RLock()
 	conn := c.conn

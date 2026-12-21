@@ -14,7 +14,7 @@ import (
 	"github.com/SuInk/diana/model/assistant"
 )
 
-func writeMemoryContent(t *testing.T, store *SQLiteStore, key string, kind assistant.MemoryKind, topic, content string, importance float64, messageID string) {
+func writeMemoryContent(t *testing.T, store *SQLiteStore, key string, kind assistant.MemoryKind, topic, content string, importance float64, messageID string, at time.Time) {
 	t.Helper()
 	_, err := store.ApplyMemoryCandidates(context.Background(), assistant.MemoryWriteRequest{
 		SubjectUserID:   "alice",
@@ -23,7 +23,7 @@ func writeMemoryContent(t *testing.T, store *SQLiteStore, key string, kind assis
 		EventKind:       assistant.EventKindGroup,
 		GroupID:         "123",
 		SourceMessageID: messageID,
-		SourceEventTime: time.Now(),
+		SourceEventTime: at,
 		Candidates: []assistant.MemoryCandidate{{
 			Action:     assistant.MemoryActionUpsert,
 			Key:        key,
@@ -51,7 +51,9 @@ func TestMemoryCapacityDropsDuplicatesBeforeOtherMemories(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	writeMemoryContent(t, store, "fact.project", assistant.MemoryKindFact, "研究项目", "Alice 在训练一个 4B 的视频决策模型。", 0.6, "m00")
+	// 全部用同一时刻：写入跨秒时保留分会差一点，留下哪条说法随之变化。
+	at := time.Now()
+	writeMemoryContent(t, store, "fact.project", assistant.MemoryKindFact, "研究项目", "Alice 在训练一个 4B 的视频决策模型。", 0.6, "m00", at)
 	variants := []string{
 		"2026-10-26，Alice 称其拿到了学校教务系统的 root shell，并发现 SSH 服务对公网暴露。",
 		"2026-10-26，Alice 称其拿到学校教务系统的 root shell，发现 SSH 服务对公网暴露。",
@@ -61,16 +63,16 @@ func TestMemoryCapacityDropsDuplicatesBeforeOtherMemories(t *testing.T) {
 		"2026-10-26，Alice 称其获得学校教务系统的 root shell，并发现 SSH 服务对公网暴露。",
 	}
 	for index, content := range variants {
-		writeMemoryContent(t, store, fmt.Sprintf("episode.school.%d", index), assistant.MemoryKindEpisode, "教务系统访问事件", content, 0.75, fmt.Sprintf("d%02d", index))
+		writeMemoryContent(t, store, fmt.Sprintf("episode.school.%d", index), assistant.MemoryKindEpisode, "教务系统访问事件", content, 0.75, fmt.Sprintf("d%02d", index), at)
 	}
 	for index := 0; index < maxActiveMemoriesPerSubject-1-len(variants); index++ {
-		writeMemoryContent(t, store, fmt.Sprintf("fact.other.%02d", index), assistant.MemoryKindFact, fmt.Sprintf("话题%c", 'A'+index), fmt.Sprintf("Alice 的第 %d 件无关小事。", index), 0.75, fmt.Sprintf("o%02d", index))
+		writeMemoryContent(t, store, fmt.Sprintf("fact.other.%02d", index), assistant.MemoryKindFact, fmt.Sprintf("话题%c", 'A'+index), fmt.Sprintf("Alice 的第 %d 件无关小事。", index), 0.75, fmt.Sprintf("o%02d", index), at)
 	}
 	if keys := activeMemoryKeys(t, store); len(keys) != maxActiveMemoriesPerSubject {
 		t.Fatalf("上限之内不该淘汰，实际 %d 条", len(keys))
 	}
 
-	writeMemoryContent(t, store, "episode.wine", assistant.MemoryKindEpisode, "饮酒", "Alice 自述昨晚七点喝了一瓶葡萄酒然后睡大觉。", 0.5, "w00")
+	writeMemoryContent(t, store, "episode.wine", assistant.MemoryKindEpisode, "饮酒", "Alice 自述昨晚七点喝了一瓶葡萄酒然后睡大觉。", 0.5, "w00", at)
 	keys := activeMemoryKeys(t, store)
 	if !containsKey(keys, "fact.project") {
 		t.Fatalf("重复的那件事占着名额，主要项目却被淘汰了：%v", keys)
