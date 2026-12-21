@@ -34,7 +34,7 @@ var leakedChatBlockTags = map[string]bool{
 	"speaker_identity": true, "tool_status": true, "system-reminder": true, "system_note": true,
 	"same_turn_supplement": true, "session_state": true, "research_guidance": true,
 	"poke_notice": true, "plugin_facts": true, "memory_cues": true, "interjections": true,
-	"file_content": true, "earlier_summary": true, "earlier_messages": true,
+	"file_content": true, "earlier_summary": true, "earlier_messages": true, "recalled_context": true,
 	"long_term_memory": true, "self_facts": true, "sender_earlier_images": true,
 	"recent_context_images": true, "image_descriptions": true, "resolved_reference": true,
 	"claim_sources": true, "burst_carry": true, "history_and_identity": true,

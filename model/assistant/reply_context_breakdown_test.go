@@ -216,14 +216,14 @@ func TestReplyContextTranscriptCountsMaskedSectionsAndMediaOnce(t *testing.T) {
 		t.Fatalf("segments = %+v", got.Segments)
 	}
 	for i, segment := range got.Segments {
-		if segment.Name != want[i] || segment.Tokens <= 0 || (i < 2 && segment.NewTokens != 0) || (i >= 2 && segment.NewTokens != segment.Tokens) {
+		if segment.Name != want[i] || segment.Tokens <= 0 || (i < 4 && segment.NewTokens != 0) || (i >= 4 && segment.NewTokens != segment.Tokens) {
 			t.Fatalf("segment %d = %+v", i, segment)
 		}
 	}
 	if got.Segments[1].Kind != "prefix" || got.Segments[2].Kind != "history" || got.Segments[4].Tokens != llm.EstimateTextTokens("# 提示\n提醒甲\n\n") || got.Segments[6].Tokens < 1024 {
 		t.Fatalf("wrong template boundaries: %+v", got.Segments)
 	}
-	if got.TotalTokens != replyContextTestMessagesTokens(next.Messages) || got.NewTokens != replyContextTestMessagesTokens(next.Messages[2:]) {
+	if got.TotalTokens != replyContextTestMessagesTokens(next.Messages) || got.NewTokens != replyContextTestMessagesTokens(next.Messages[4:]) {
 		t.Fatalf("split changed totals: %+v", got)
 	}
 	store.note("bot\x00group:1", next, llm.Usage{}, 128000, now)

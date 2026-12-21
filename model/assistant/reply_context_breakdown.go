@@ -142,7 +142,7 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 // 不从用户原话里猜边界。图片等附加分段单列，消息本身的固定开销和取整差额留在最后一段。
 func replyContextTurn(message llm.Message, tokens int64, fresh bool, add func(string, string, int64, bool)) bool {
 	sections := message.TextSections
-	if len(sections) == 0 || sections[0].Title != replyRecentTitle {
+	if len(sections) == 0 {
 		return false
 	}
 	text := message.Content

@@ -123,22 +123,36 @@ func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message
 	// 后追加，是整条请求里最长的可复用前缀，所以先单独发一条，本轮块接在它后面，当前消息
 	// 仍是最后一条 user。12-19 生产上本轮块夹在常驻资料和聊天记录之间，主回复每轮只
 	// 命中人设和工具那 12K，聊天记录全按未缓存计费。
-	if len(transient) > 0 {
-		if recent, rest, ok := splitReplyRecent(human); ok {
+	//
+	// 召回和补录的旧消息也单独一条。12-21 生产上它们和当前消息挤在同一条 user 里，别人
+	// 几小时前的一句「怎么办」紧挨着当前消息，像是这次要答的问题。
+	background := slices.ContainsFunc(human.TextSections, func(section llm.TextSection) bool {
+		return section.Title == replyBackgroundTitle
+	})
+	if len(transient) > 0 || background {
+		recent, rest, ok := cutReplySection(human, replyRecentTitle)
+		if ok && recent.Content != "# "+replyRecentTitle {
+			recent.Priority = llm.MessagePriorityRecentHistory
 			out = append(out, recent)
 			human = rest
+		} else if ok && background {
+			human = rest // 还没有聊天记录，空标题不用发
 		}
 	}
 	out = append(out, transient...)
+	if recalled, rest, ok := cutReplySection(human, replyBackgroundTitle); ok {
+		out = append(out, recalled)
+		human = rest
+	}
 	out = append(out, human)
 	return append(out, tail...)
 }
 
-// splitReplyRecent 把 renderReplyTurn 排好的正文拆成「# 最近消息」和其余部分。图片留在
-// 后一条，和拆之前一样排在全部文字后面。
-func splitReplyRecent(human llm.Message) (llm.Message, llm.Message, bool) {
+// cutReplySection 从 renderReplyTurn 排好的正文里拆出开头那一节，标题不符或后面没有
+// 别的内容时不拆。图片留在后一条，和拆之前一样排在全部文字后面。
+func cutReplySection(human llm.Message, title string) (llm.Message, llm.Message, bool) {
 	sections := human.TextSections
-	if len(sections) < 2 || sections[0].Title != replyRecentTitle || sections[0].Line != 0 {
+	if len(sections) < 2 || sections[0].Title != title || sections[0].Line != 0 {
 		return llm.Message{}, human, false
 	}
 	cut := sections[1].Line
@@ -146,13 +160,10 @@ func splitReplyRecent(human llm.Message) (llm.Message, llm.Message, bool) {
 	if cut <= 0 || cut >= len(lines) {
 		return llm.Message{}, human, false
 	}
-	recent := llm.Message{
-		Role: llm.RoleUser, Priority: llm.MessagePriorityRecentHistory, AtomicText: true,
+	section := llm.Message{
+		Role: llm.RoleUser, Priority: human.Priority, AtomicText: true,
 		Content:      strings.TrimRight(strings.Join(lines[:cut], ""), "\n"),
 		TextSections: []llm.TextSection{sections[0]},
-	}
-	if recent.Content == "# "+replyRecentTitle {
-		return llm.Message{}, human, false // 还没有聊天记录，拆出来也没有可复用的前缀
 	}
 	rest := human
 	rest.Content = strings.Join(lines[cut:], "")
@@ -167,7 +178,7 @@ func splitReplyRecent(human llm.Message) (llm.Message, llm.Message, bool) {
 			rest.Parts[0].Text = rest.Content
 		}
 	}
-	return recent, rest, true
+	return section, rest, true
 }
 
 const (
@@ -195,7 +206,7 @@ func renderReplyTurn(lastText string, lines, background, hints []string) llm.Mes
 	}
 	write(replyRecentTitle, strings.Join(lines, "\n\n"))
 	if len(background) > 0 {
-		write(replyBackgroundTitle, strings.Join(background, "\n\n"))
+		write(replyBackgroundTitle, "<recalled_context>\n"+strings.Join(background, "\n\n")+"\n</recalled_context>")
 	}
 	if len(hints) > 0 {
 		write(replyHintsTitle, strings.Join(hints, "\n\n"))
@@ -449,6 +460,7 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		turnMessage.Priority = llm.MessagePriorityCurrent
 		turnMessage.ContextGroup = transcriptTurnGroup
 		turnMessage.HistoryTime = candidateEvent.Time
+		turnMessage.SourceKey = messageHistoryDedupeKey(candidateEvent)
 		if runtimeLLMMessageEmpty(turnMessage) {
 			continue
 		}
