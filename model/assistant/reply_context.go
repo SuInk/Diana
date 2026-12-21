@@ -235,8 +235,10 @@ type replyContextInput struct {
 	preload              *promptContextPreload
 	previous             *replyTurnRecord
 	grounding            string
-	groundingCh          <-chan asyncImageGrounding
-	groundingDeadline    time.Time
+	// describeImages 当场要一份描述，最多等 replyImageGroundingWaitBudget。对话模型确认
+	// 能收图（imagesConfirmed）且原图附全时不调用。
+	describeImages  func(context.Context) asyncImageGrounding
+	imagesConfirmed bool
 }
 
 type asyncImageGrounding struct {
@@ -616,36 +618,30 @@ func annotateReplyMessage(text string, event MessageEvent, sourceContext semanti
 	return segmentAtTags(text, event.Segments)
 }
 
+// replyImagesAttached 报告这条消息和它引用的图是不是都作为原图附上了，动图、表情也算。
+func replyImagesAttached(event MessageEvent, message llm.Message) bool {
+	segments := event.Segments
+	if event.Quoted != nil {
+		segments = append(append([]MessageSegment(nil), segments...), event.Quoted.Segments...)
+	}
+	count := imageSegmentCount(segments)
+	return count > 0 && len(availableImageURLs(segments)) == count && llmMessageImagePartCount(message) >= count
+}
+
 func (in *replyContextInput) appendImageGrounding(ctx context.Context, event *MessageEvent, currentMessage llm.Message) llm.Message {
 	// 仅摘要模式下描述已经替换原图写进消息里了。
 	if imageTextModeFromContext(ctx) != nil {
 		return currentMessage
 	}
-	currentImageGrounding, groundingCh, groundingDeadline := in.grounding, in.groundingCh, in.groundingDeadline
-	if currentImageGrounding == "" && groundingCh != nil {
-		if wait := time.Until(groundingDeadline); wait <= 0 {
-			select {
-			case res := <-groundingCh:
-				event.Segments = res.segments
-				currentImageGrounding = strings.TrimSpace(res.description)
-				if currentImageGrounding != "" {
-					event.replyAuditImageContext = currentImageGrounding
-				}
-			default:
-			}
-		} else {
-			timer := time.NewTimer(wait)
-			select {
-			case res := <-groundingCh:
-				event.Segments = res.segments
-				currentImageGrounding = strings.TrimSpace(res.description)
-				if currentImageGrounding != "" {
-					event.replyAuditImageContext = currentImageGrounding
-				}
-			case <-timer.C:
-			case <-ctx.Done():
-			}
-			timer.Stop()
+	currentImageGrounding := in.grounding
+	if currentImageGrounding == "" && in.describeImages != nil && !(in.imagesConfirmed && replyImagesAttached(*event, currentMessage)) {
+		res := in.describeImages(ctx)
+		if len(res.segments) > 0 {
+			event.Segments = res.segments
+		}
+		currentImageGrounding = strings.TrimSpace(res.description)
+		if currentImageGrounding != "" {
+			event.replyAuditImageContext = currentImageGrounding
 		}
 	}
 	if currentImageGrounding != "" {

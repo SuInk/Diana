@@ -3896,28 +3896,15 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event = r.prepareCurrentEventImages(ctx, event)
 	}
 	currentImageGrounding := strings.TrimSpace(event.replyAuditImageContext)
-	var (
-		groundingCh       chan asyncImageGrounding
-		groundingDeadline time.Time
-	)
-	// 对话模型直收原图时，先读缓存，未命中则转后台识图与插件/预取/工具构建并行，
-	// 拼消息前只做有限时间等待（超时直接带原图先回，后台继续把描述落入缓存）。
+	var describeImages func(context.Context) asyncImageGrounding
+	// 只读现成的描述，不为这条消息预先识图：对话模型确认能收图、原图又附全时用不上描述，
+	// 否则由 appendImageGrounding 当场要一份；换成描述的模式由 imageTextMode 自己取。
 	if hasImageSegment(event.Segments) && currentImageGrounding == "" {
 		if cached := r.messageImageDescriptionText(ctx, event); cached != "" {
 			currentImageGrounding = cached
 			event.replyAuditImageContext = cached
 		} else if r.recallImageDescriptionStore() != nil {
-			groundingCh = make(chan asyncImageGrounding, 1)
-			groundingDeadline = time.Now().Add(replyImageGroundingWaitBudget)
-			bgEvent := cloneRecallEvents([]MessageEvent{event})[0]
-			parentNoCancel := context.WithoutCancel(ctx)
-			go func() {
-				defer recoverGoroutinePanic("runtime.asyncReplyImageDescription")
-				bgCtx, bgCancel := context.WithTimeout(parentNoCancel, time.Minute)
-				defer bgCancel()
-				enriched, desc := r.ensureReplyImageDescription(bgCtx, bgEvent)
-				groundingCh <- asyncImageGrounding{segments: enriched.Segments, description: desc}
-			}()
+			describeImages = r.describeReplyImages(event)
 		}
 	}
 	replyHistory := r.promptContextHistory(event, cfg)
@@ -4116,7 +4103,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	in := replyContextInput{
 		cfg: cfg, text: cleanText, relationship: relationship, proactive: proactiveTriggered,
 		history: replyHistory, chatHistory: replyHistory, plugins: pluginResponses,
-		grounding: currentImageGrounding, groundingCh: groundingCh, groundingDeadline: groundingDeadline,
+		grounding: currentImageGrounding, describeImages: describeImages, imagesConfirmed: r.replyImagesConfirmed(ctx),
 	}
 	if hasPreviousTurn {
 		in.previous = &previousTurn

@@ -376,10 +376,9 @@ func (r *Runtime) runReplyAudit(ctx context.Context, event MessageEvent, input, 
 	auditCtx := ctx
 	auditText := "请审核以下回复：\n" + string(payload) + replyAuditAppendix(need)
 	auditMessage := llm.Message{Role: llm.RoleUser, Content: auditText}
-	if imageContext == "" && replyAuditHasImage(event) {
-		// The durable description can still be unavailable after its bounded
-		// foreground wait. Let the audit model inspect the original image rather
-		// than approving a generic "这个说法" request with no visual evidence.
+	if imageContext == "" && replyAuditHasImage(event) && r.auditModelsAcceptImages(ctx) {
+		// 对话模型直接看原图时通常没有描述，审核也直接看原图。审核模型里有收不了图的
+		// 就只给文字，别让请求因为带图失败。
 		if withImage, failures := llmMessageFromEventWithImagesForContextDiagnostics(auditCtx, event, auditText, nil); len(withImage.Parts) > 0 && len(failures) == 0 {
 			auditMessage = withImage
 		}

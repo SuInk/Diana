@@ -291,7 +291,7 @@ test("timeout refresh preserves edits and reads the currently edited bot only", 
 });
 
 test("timeout stays in the bot draft across purpose changes and resets on cancel or bot switch", () => {
-  assert.match(source, /v-if="role.key === 'chat'"[\s\S]*?id="bot-model-request-timeout" v-model.number="modelRequestTimeoutDraft"/);
+  assert.match(source, /<h2>模型调用<\/h2>[\s\S]*?id="bot-model-request-timeout" v-model.number="modelRequestTimeoutDraft"/);
   assert.match(source, /function setForm\(config[\s\S]*?modelRequestTimeoutDraft.value = modelRequestTimeoutSeconds\(config.model_request_timeout_ms\)/);
   assert.match(source, /function leaveEditor\([\s\S]*?setForm\(current\)/);
   assert.match(source, /function editProfile\([\s\S]*?setForm\(profile\)/);

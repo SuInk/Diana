@@ -49,9 +49,34 @@ const (
 	historyImageDescriptionMaxAge = 24 * time.Hour
 )
 
-// replyImageGroundingWaitBudget 是对话模型本身已直收原图时，前台最多顺带等识图描述多久：
+// replyImageGroundingWaitBudget 是对话模型能直收图、但原图没附全时，前台最多等识图描述多久：
 // 视觉槽卡在慢模型或重试时不再拖住主回复几十秒，后台仍把描述写进缓存供后续消息复用。
 var replyImageGroundingWaitBudget = 6 * time.Second
+
+// describeReplyImages 返回一次限时识图：等不到就先回，识图留在后台做完并写进缓存。
+func (r *Runtime) describeReplyImages(event MessageEvent) func(context.Context) asyncImageGrounding {
+	source := cloneRecallEvents([]MessageEvent{event})[0]
+	return func(ctx context.Context) asyncImageGrounding {
+		done := make(chan asyncImageGrounding, 1)
+		parent := context.WithoutCancel(ctx)
+		go func() {
+			defer recoverGoroutinePanic("runtime.asyncReplyImageDescription")
+			bgCtx, cancel := context.WithTimeout(parent, time.Minute)
+			defer cancel()
+			enriched, description := r.ensureReplyImageDescription(bgCtx, source)
+			done <- asyncImageGrounding{segments: enriched.Segments, description: description}
+		}()
+		timer := time.NewTimer(replyImageGroundingWaitBudget)
+		defer timer.Stop()
+		select {
+		case res := <-done:
+			return res
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+		return asyncImageGrounding{}
+	}
+}
 
 // ensureReplyImageDescription makes the durable description a foreground
 // dependency of an image reply. Background indexing deliberately yields while
