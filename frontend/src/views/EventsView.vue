@@ -21,7 +21,7 @@
           <strong>{{ senderDisplayName(observedEvent) }}</strong>
           <span v-if="observedEvent.duration_ms" class="muted">总耗时 {{ formatDuration(observedEvent.duration_ms) }}</span>
           <span v-else class="muted">{{ pendingElapsedText(observedEvent) }}</span>
-          <span v-if="observedEvent.total_tokens" class="muted">{{ formatNumber(observedEvent.total_tokens) }} tokens</span>
+          <span v-if="observedEvent.total_tokens" class="muted"><BigNumber :value="observedEvent.total_tokens" /> tokens</span>
         </div>
         <p>{{ displayMessageText(observedEvent.text) || "无文字内容" }}</p>
         <p class="muted">{{ observedEvent.reason || fallbackDecisionReason(observedEvent) }}</p>
@@ -117,7 +117,7 @@
               @click="selectResult(option.value)"
             >
               <span>{{ option.label }}</span>
-            <span class="event-filter-count"><SkeletonBlock v-if="summaryLoading" width="2ch" inline /><template v-else>{{ summaryResponse ? formatNumber(resultOptionCount(option.value)) : "—" }}</template></span>
+            <span class="event-filter-count"><SkeletonBlock v-if="summaryLoading" width="2ch" inline /><template v-else>{{ summaryResponse ? formatCompactNumber(resultOptionCount(option.value)) : "—" }}</template></span>
           </button>
         </div>
         <div class="event-search">
@@ -157,12 +157,12 @@
       <p v-else-if="summaryResponse" class="event-stats-line">
         <span>
           <MessageCircle :size="13" aria-hidden="true" />
-          <strong>{{ formatNumber(summary.total) }}</strong> 条事件
+          <strong><BigNumber :value="summary.total" /></strong> 条事件
           <span class="muted">{{ eventBreakdown }}</span>
         </span>
         <span>
           <Sigma :size="13" aria-hidden="true" />
-          Token <strong>{{ formatNumber(summary.total_tokens) }}</strong>
+          Token <strong><BigNumber :value="summary.total_tokens" /></strong>
           <span class="muted">{{ tokenBreakdown }}</span>
         </span>
         <span>
@@ -408,9 +408,9 @@
                 <span v-if="event.outbound_message_id" :title="event.outbound_message_id">出站 {{ compactID(event.outbound_message_id) }}</span>
                 <span v-if="event.reply_models?.length">主对话模型 {{ event.reply_models.join(" → ") }}</span>
                 <span v-if="eventOtherModelsText(event)">调用模型 {{ eventOtherModelsText(event) }}</span>
-                <span v-if="event.tool_calls">工具调用 {{ formatNumber(event.tool_calls) }} 次</span>
+                <span v-if="event.tool_calls">工具调用 <BigNumber :value="event.tool_calls" /> 次</span>
                 <span v-if="event.total_tokens">
-                  Token {{ formatNumber(event.total_tokens) }}（输入 {{ formatNumber(event.input_tokens || 0) }} / 输出 {{ formatNumber(event.output_tokens || 0) }}<template v-if="eventCacheHitText(event)"> / {{ eventCacheHitText(event) }}</template>）
+                  Token <BigNumber :value="event.total_tokens" />（输入 <BigNumber :value="event.input_tokens || 0" /> / 输出 <BigNumber :value="event.output_tokens || 0" /><template v-if="eventCacheHitText(event)"> / {{ eventCacheHitText(event) }}</template>）
                 </span>
                 <span v-if="eventPurposeTokensText(event)">用途 {{ eventPurposeTokensText(event) }}</span>
                 <span v-if="eventPurposeCacheText(event)">缓存命中率 {{ eventPurposeCacheText(event) }}</span>
@@ -514,11 +514,11 @@
     >
       <p class="card-sub context-budget-intro">
         <template v-if="contextBudget">
-          窗口 {{ formatNumber(contextBudget.context_window) }} token<template v-if="contextBudget.context_window_fallback">（模型配置里没填窗口，这是默认值，不是模型的真实上限）</template>，各层合计
-          {{ formatNumber(contextBudget.allocated) }}，其余留给系统提示、当前消息、工具结果与输出。
+          窗口 <BigNumber :value="contextBudget.context_window" /> token<template v-if="contextBudget.context_window_fallback">（模型配置里没填窗口，这是默认值，不是模型的真实上限）</template>，各层合计
+          <BigNumber :value="contextBudget.allocated" />，其余留给系统提示、当前消息、工具结果与输出。
         </template>
         <template v-if="residentContext">
-          常驻内容合计约 {{ formatNumber(residentContext.total_tokens) }} token，工具开销会随权限和插件开关变化。
+          常驻内容合计约 <BigNumber :value="residentContext.total_tokens" /> token，工具开销会随权限和插件开关变化。
         </template>
       </p>
       <!-- 这里只说「这一轮长什么样」，改在机器人配置里：看见代价的地方给入口，
@@ -543,13 +543,13 @@
           <li v-for="layer in contextBudget.layers" :key="layer.key">
             <span class="budget-dot" :class="`budget-slice-${layer.key}`" aria-hidden="true"></span>
             <span class="budget-legend-label">{{ layer.label }}</span>
-            <span class="budget-legend-value mono">{{ formatNumber(layer.tokens) }}</span>
+            <span class="budget-legend-value mono"><BigNumber :value="layer.tokens" /></span>
             <span class="budget-legend-foot">{{ contextBudgetLayerFoot(layer) }}</span>
           </li>
           <li>
             <span class="budget-dot budget-slice-headroom" aria-hidden="true"></span>
             <span class="budget-legend-label">留白</span>
-            <span class="budget-legend-value mono">{{ formatNumber(contextBudget.headroom) }}</span>
+            <span class="budget-legend-value mono"><BigNumber :value="contextBudget.headroom" /></span>
             <span class="budget-legend-foot">系统提示 / 当前消息 / 工具结果 / 输出</span>
           </li>
         </ul>
@@ -565,8 +565,8 @@
         <ul class="budget-legend request-stats">
           <li>
             <span class="budget-legend-label">每轮首次请求（中位）</span>
-            <span class="budget-legend-value mono">{{ formatNumber(recentRequests.first_input_median) }}</span>
-            <span class="budget-legend-foot">最大 {{ formatNumber(recentRequests.first_input_max) }} token</span>
+            <span class="budget-legend-value mono"><BigNumber :value="recentRequests.first_input_median" /></span>
+            <span class="budget-legend-foot">最大 <BigNumber :value="recentRequests.first_input_max" /> token</span>
           </li>
           <li>
             <span class="budget-legend-label">缓存占比</span>
@@ -598,8 +598,8 @@
               <!-- 和上面比例条同层的块用同一个色点，看的人一眼对得上是哪一段。 -->
               <span class="budget-dot" :class="`budget-slice-${block.key}`" aria-hidden="true"></span>
               <span class="resident-label">{{ block.label }}</span>
-              <span class="resident-tokens mono">{{ block.content ? `${formatNumber(block.tokens)} token` : "空" }}</span>
-              <span v-if="block.budget" class="resident-budget muted">配额 {{ formatNumber(block.budget) }}</span>
+              <span class="resident-tokens mono">{{ block.content ? `${formatCompactNumber(block.tokens)} token` : "空" }}</span>
+              <span v-if="block.budget" class="resident-budget muted">配额 <BigNumber :value="block.budget" /></span>
             </button>
             <p v-if="block.note" class="resident-note muted">{{ block.note }}</p>
             <pre v-if="expandedResidentBlocks.has(block.key) && block.content" class="resident-body">{{ block.content }}</pre>
@@ -613,6 +613,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import { simulationPlatform, simulationPlatforms } from "../lib/observation";
 import EventDebugTrace from "../components/EventDebugTrace.vue";
 import ObservationLab from "../components/ObservationLab.vue";
@@ -660,7 +661,7 @@ import {
   type AssistantEventsResponse,
   type AssistantContextBudgetLayer
 } from "../api";
-import { formatClock, formatNumber, formatTime } from "../lib/format";
+import { formatClock, formatCompactNumber, formatTime } from "../lib/format";
 import { cacheUtilization, eventPurposeTokens, groupCacheByPurpose } from "../lib/llm-usage";
 import { askConfirm } from "../lib/confirm";
 import { compactID, displayMessageText, displayChatIdentity } from "../lib/message-display";
@@ -890,7 +891,7 @@ const rangeDescription = computed(() => {
 const selectedResultLabel = computed(() => resultOptions.find((item) => item.value === selectedResult.value)?.label ?? "全部");
 const resultCountText = computed(() => {
   const prefix = selectedResult.value === "all" ? "已显示" : selectedResultLabel.value;
-  return summaryResponse.value ? `${prefix} ${formatNumber(events.value.length)} / ${formatNumber(filteredTotal.value)}` : `${prefix} ${formatNumber(events.value.length)}`;
+  return summaryResponse.value ? `${prefix} ${formatCompactNumber(events.value.length)} / ${formatCompactNumber(filteredTotal.value)}` : `${prefix} ${formatCompactNumber(events.value.length)}`;
 });
 const emptyStateTitle = computed(() => selectedResult.value === "all" ? "当前范围没有事件" : `当前范围没有${selectedResultLabel.value}事件`);
 // 按状态拆开的计数（已回复 / 未回复 / 等待处理 / 异常 / 通知）在上面的筛选标签里
@@ -900,8 +901,8 @@ const eventBreakdown = computed(() => {
   if (messageTotal <= 0) return `${rangeDescription.value} · 暂无处理记录`;
   const rate = Math.round((summary.value.replied / messageTotal) * 100);
   const parts = [rangeDescription.value, `回复率 ${rate}%`];
-  if (summary.value.processing > 0) parts.push(`${formatNumber(summary.value.processing)} 条处理中`);
-  if (summary.value.pending > 0) parts.push(`${formatNumber(summary.value.pending)} 条等待处理`);
+  if (summary.value.processing > 0) parts.push(`${formatCompactNumber(summary.value.processing)} 条处理中`);
+  if (summary.value.pending > 0) parts.push(`${formatCompactNumber(summary.value.pending)} 条等待处理`);
   return parts.join(" · ");
 });
 const tokenBreakdown = computed(() => {
@@ -911,10 +912,10 @@ const tokenBreakdown = computed(() => {
   // 缓存命中率原本独占一张卡，但它的分母就是这里的「输入」，拆成两张只是把同一个
   // 数字写两遍。挂在输入后面，命中多少一眼就能对上。
   const input = cached === null
-    ? `输入 ${formatNumber(summary.value.input_tokens)}`
-    : `输入 ${formatNumber(summary.value.input_tokens)}（缓存命中 ${Math.round(cached * 100)}%${cacheRateNote(summary.value.cache_rate_input_tokens, summary.value.input_tokens)}）`;
-  const missing = summary.value.usage_missing_calls > 0 ? `，其中 ${formatNumber(summary.value.usage_missing_calls)} 次上游未报用量` : "";
-  return `${input} / 输出 ${formatNumber(summary.value.output_tokens)} · ${formatNumber(summary.value.llm_calls)} 次调用${missing}`;
+    ? `输入 ${formatCompactNumber(summary.value.input_tokens)}`
+    : `输入 ${formatCompactNumber(summary.value.input_tokens)}（缓存命中 ${Math.round(cached * 100)}%${cacheRateNote(summary.value.cache_rate_input_tokens, summary.value.input_tokens)}）`;
+  const missing = summary.value.usage_missing_calls > 0 ? `，其中 ${formatCompactNumber(summary.value.usage_missing_calls)} 次上游未报用量` : "";
+  return `${input} / 输出 ${formatCompactNumber(summary.value.output_tokens)} · ${formatCompactNumber(summary.value.llm_calls)} 次调用${missing}`;
 });
 
 // 速率算的是输出 token / 模型墙钟耗时。这里不叫 TTFT——回复链路走的是非流式
@@ -976,7 +977,7 @@ function eventPurposeCacheText(event: AssistantEventDetail): string {
 // 老数据没有分用途的 total_tokens，只列名字和次数。
 function eventPurposeTokensText(event: AssistantEventDetail): string {
   return eventPurposeTokens(event.purposes ?? [])
-    .map((item) => `${item.label}${item.total_tokens ? ` ${formatNumber(item.total_tokens)}` : ""}${item.calls > 1 ? `（${item.calls} 次）` : ""}`)
+    .map((item) => `${item.label}${item.total_tokens ? ` ${formatCompactNumber(item.total_tokens)}` : ""}${item.calls > 1 ? `（${item.calls} 次）` : ""}`)
     .join(" · ");
 }
 
@@ -984,8 +985,8 @@ function eventCacheHitText(event: AssistantEventDetail): string {
   if (!event.cached_input_tokens) return "";
   const rateInput = event.cache_rate_input_tokens ?? event.input_tokens ?? 0;
   const rate = cacheHitRate(event.cache_rate_cached_input_tokens ?? event.cached_input_tokens, rateInput);
-  if (rate === null) return `缓存命中 ${formatNumber(event.cached_input_tokens)}`;
-  return `缓存命中 ${formatNumber(event.cached_input_tokens)}（${Math.round(rate * 100)}%${cacheRateNote(rateInput, event.input_tokens || 0)}）`;
+  if (rate === null) return `缓存命中 ${formatCompactNumber(event.cached_input_tokens)}`;
+  return `缓存命中 ${formatCompactNumber(event.cached_input_tokens)}（${Math.round(rate * 100)}%${cacheRateNote(rateInput, event.input_tokens || 0)}）`;
 }
 
 function platformLabel(platform: string): string {
@@ -1478,7 +1479,7 @@ function groupOption(groupID: string, events: number, name?: string, avatar?: st
   return {
     value: GROUP_PREFIX + groupID,
     label: label || `群 ${compactID(groupID)}`,
-    hint: label ? `${compactID(groupID)} · ${formatNumber(events)} 条` : `${formatNumber(events)} 条`,
+    hint: label ? `${compactID(groupID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
     avatar
   };
 }
@@ -1488,7 +1489,7 @@ function privateChatOption(userID: string, events: number, name?: string, avatar
   return {
     value: USER_PREFIX + userID,
     label: label || `私聊 ${compactID(userID)}`,
-    hint: label ? `${compactID(userID)} · ${formatNumber(events)} 条` : `${formatNumber(events)} 条`,
+    hint: label ? `${compactID(userID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
     avatar
   };
 }
@@ -1600,8 +1601,8 @@ const residentContext = computed(() => summaryResponse.value?.resident_context ?
 const contextOpen = ref(false);
 // 入口那一行只报一个数，报「每轮底价」——它才是看的人真正想盯的那个。
 const contextTriggerSummary = computed(() => {
-  if (residentContext.value) return `每轮底价 ${formatNumber(residentContext.value.total_tokens)} token`;
-  if (contextBudget.value) return `各层合计 ${formatNumber(contextBudget.value.allocated)} token`;
+  if (residentContext.value) return `每轮底价 ${formatCompactNumber(residentContext.value.total_tokens)} token`;
+  if (contextBudget.value) return `各层合计 ${formatCompactNumber(contextBudget.value.allocated)} token`;
   return "";
 });
 
@@ -1636,7 +1637,7 @@ const contextBudgetHeadroomPercent = computed(() => {
 });
 
 function contextBudgetLayerFoot(layer: AssistantContextBudgetLayer): string {
-  return layer.capped_by_ceiling ? `上限 ${formatNumber(layer.ceiling)}` : `窗口 ${layer.share_percent}%`;
+  return layer.capped_by_ceiling ? `上限 ${formatCompactNumber(layer.ceiling)}` : `窗口 ${layer.share_percent}%`;
 }
 
 function eventKindLabel(kind: string): string {
@@ -1769,7 +1770,7 @@ function isBackgroundSubtask(task: AssistantEventSubtask): boolean {
 function subtaskUsageText(task: AssistantEventSubtask): string {
   if (task.kind === "background_job") return "不调模型";
   if (task.kind !== "background_agent" || !task.tokens) return "";
-  return `Token ${formatNumber(task.tokens)}`;
+  return `Token ${formatCompactNumber(task.tokens)}`;
 }
 
 function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask): string {

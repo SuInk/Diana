@@ -73,7 +73,7 @@
         <span v-if="pending" class="muted"><span class="skeleton skeleton-text">指向或点按格子查看具体数字（0000-00-00 ~ 0000-00-00，共 0 条）</span></span>
         <span v-else-if="pointedText">{{ pointedText }}</span>
         <span v-else-if="totalMessages === 0" class="muted">{{ scopeLabel }}{{ dateSpanText || windowLabel }}内暂无收到消息</span>
-        <span v-else class="muted">指向或点按格子查看具体数字（{{ dateSpanText }}，共 {{ formatNumber(totalMessages) }} 条）</span>
+        <span v-else class="muted">指向或点按格子查看具体数字（{{ dateSpanText }}，共 <BigNumber :value="totalMessages" /> 条）</span>
         <span class="activity-legend muted" aria-hidden="true">
           少
           <i v-for="level in legendLevels" :key="level" :style="{ background: activityLevelColor(level) }" />
@@ -91,9 +91,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { getStatsActivity, type ActivityWindowID, type StatsActivity } from "../api";
 import { activityLevel, activityLevelColor, activityTimezoneNote } from "../lib/activity";
-import { formatNumber, formatTime } from "../lib/format";
+import { formatCompactNumber, formatTime } from "../lib/format";
 import AppSelect from "./AppSelect.vue";
 
 const props = defineProps<{
@@ -202,9 +203,9 @@ function cellColor(count: number): string {
 
 function perWeek(count: number): string {
   if (count <= 0) return "没有消息";
-  if (weeks.value <= 1) return `${formatNumber(count)} 条`;
+  if (weeks.value <= 1) return `${formatCompactNumber(count)} 条`;
   const average = count / weeks.value;
-  return `平均每周 ${average >= 10 ? formatNumber(Math.round(average)) : average.toFixed(1)} 条`;
+  return `平均每周 ${average >= 10 ? formatCompactNumber(Math.round(average)) : average.toFixed(1)} 条`;
 }
 
 function hourRange(hour: number): string {
@@ -213,7 +214,7 @@ function hourRange(hour: number): string {
 
 function cellText(day: number, hour: number, count: number): string {
   const datePart = weekdayDates.value[day] ? `（${weekdayDates.value[day]}）` : dateSpanText.value ? `（${dateSpanText.value}）` : "";
-  const total = weeks.value > 1 && count > 0 ? `，共 ${formatNumber(count)} 条` : "";
+  const total = weeks.value > 1 && count > 0 ? `，共 ${formatCompactNumber(count)} 条` : "";
   return `${weekdayLong[day]}${datePart} ${hourRange(hour)}：${perWeek(count)}${total}`;
 }
 
@@ -249,7 +250,7 @@ const tiles = computed(() => {
   const perDay = (count: number) => {
     if (count <= 0) return "没有消息";
     const average = count / (weeks.value * 7);
-    return `平均每天 ${average >= 10 ? formatNumber(Math.round(average)) : average.toFixed(1)} 条`;
+    return `平均每天 ${average >= 10 ? formatCompactNumber(Math.round(average)) : average.toFixed(1)} 条`;
   };
   const peakDateSuffix = weekdayDates.value[peakDay] ? ` (${weekdayDates.value[peakDay]})` : "";
   return [

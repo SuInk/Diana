@@ -39,7 +39,7 @@
         <template v-if="result">
           <div class="row">
             <strong>上次结果</strong>
-            <span class="muted">{{ result.model }} · {{ result.duration_ms }} ms · {{ result.usage?.total_tokens ?? '—' }} tokens</span>
+            <span class="muted">{{ result.model }} · {{ result.duration_ms }} ms · <BigNumber v-if="result.usage?.total_tokens != null" :value="result.usage.total_tokens" /><template v-else>—</template> tokens</span>
           </div>
           <pre>{{ result.text || "模型没有返回文字" }}</pre>
         </template>
@@ -64,6 +64,7 @@
 
 <script setup lang="ts">
 import { nextTick, ref, useId } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { getConfig, replayModel, type ReplayRequest, type ReplayResult } from "../api";
 import { replayOptions, textMessages } from "../lib/observation";
 import AppSelect from "./AppSelect.vue";

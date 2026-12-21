@@ -123,7 +123,7 @@ function dayText(date: string, count: number): string {
   if (isTokenMetric.value) {
     return `${month}月${day}日 ${weekday} · ${count > 0 ? `${formatCompactNumber(count)} Token（${formatNumber(count)}）` : "没有 Token 消耗"}`;
   }
-  return `${month}月${day}日 ${weekday} · ${count > 0 ? `${formatNumber(count)} 条消息` : "没有消息"}`;
+  return `${month}月${day}日 ${weekday} · ${count > 0 ? `${formatCompactNumber(count)} 条消息` : "没有消息"}`;
 }
 
 // 提示挂到 body 上按视口定位：卡片和滚动容器都会裁掉溢出的内容，放在里面会被切。
@@ -139,7 +139,7 @@ const caption = computed(() => {
   if (isTokenMetric.value) {
     return `近一年 ${formatCompactNumber(total)} Token`;
   }
-  return `近一年 ${formatNumber(total)} 条消息`;
+  return `近一年 ${formatCompactNumber(total)} 条消息`;
 });
 watch(caption, (text) => emit("caption", text), { immediate: true });
 

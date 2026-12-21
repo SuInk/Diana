@@ -15,16 +15,16 @@
     <p v-else-if="!breakdown" class="hint">最近 24 小时还没有主回复请求。机器人在群里或私聊回复过一次之后，这里就能看到请求构成。</p>
     <template v-else>
       <dl class="rc-stats">
-        <div><dt>平均一次</dt><dd class="mono">{{ formatNumber(breakdown.total_tokens) }}<span> / 上限 {{ formatNumber(breakdown.context_window) }}（{{ percentOf(breakdown.total_tokens, breakdown.context_window) }}）</span></dd></div>
-        <div><dt>本轮新发</dt><dd class="mono">{{ formatNumber(breakdown.new_tokens) }}<span><template v-if="rebuilt && continued">（仅统计 {{ continued }} 个续接会话）</template><template v-else>（{{ percentOf(breakdown.new_tokens, breakdown.total_tokens) }}）</template></span></dd></div>
-        <div v-if="breakdown.input_tokens"><dt>供应商实计</dt><dd class="mono">{{ formatNumber(breakdown.input_tokens) }}<span>，命中缓存 {{ formatNumber(breakdown.cached_tokens ?? 0) }}（{{ percentOf(breakdown.cached_tokens ?? 0, breakdown.input_tokens) }}）</span></dd></div>
+        <div><dt>平均一次</dt><dd class="mono"><BigNumber :value="breakdown.total_tokens" /><span> / 上限 <BigNumber :value="breakdown.context_window" />（{{ percentOf(breakdown.total_tokens, breakdown.context_window) }}）</span></dd></div>
+        <div><dt>本轮新发</dt><dd class="mono"><BigNumber :value="breakdown.new_tokens" /><span><template v-if="rebuilt && continued">（仅统计 {{ continued }} 个续接会话）</template><template v-else>（{{ percentOf(breakdown.new_tokens, breakdown.total_tokens) }}）</template></span></dd></div>
+        <div v-if="breakdown.input_tokens"><dt>供应商实计</dt><dd class="mono"><BigNumber :value="breakdown.input_tokens" /><span>，命中缓存 <BigNumber :value="breakdown.cached_tokens ?? 0" />（{{ percentOf(breakdown.cached_tokens ?? 0, breakdown.input_tokens) }}）</span></dd></div>
       </dl>
       <p v-if="rebuilt && !continued" class="hint">所有会话都是首次请求或从头重发，本轮全部算作新发。</p>
       <div class="rc-stack" role="list">
         <div v-for="segment in breakdown.segments" :key="segment.kind + segment.name" role="listitem" class="rc-block" :class="segment.kind"
           :style="{minHeight: `${blockHeight(segment)}px`}">
           <strong>{{ segment.name }}</strong>
-          <span>{{ formatNumber(segment.tokens) }} token · {{ percentOf(segment.tokens, breakdown.total_tokens) }} · 本轮新发 {{ formatNumber(segment.new_tokens) }}</span>
+          <span><BigNumber :value="segment.tokens" /> token · {{ percentOf(segment.tokens, breakdown.total_tokens) }} · 本轮新发 <BigNumber :value="segment.new_tokens" /></span>
         </div>
       </div>
       <ul class="rc-legend">
@@ -44,8 +44,8 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { getReplyContext, type ReplyContextBreakdown, type ReplyContextSegment } from "../api";
-import { formatNumber } from "../lib/format";
 
 const props = defineProps<{ profile: string }>();
 

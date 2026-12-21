@@ -82,7 +82,7 @@
         </div>
       </div>
       <p class="hint" style="margin: 0">
-        样本 {{ formatNumber(current.total.samples) }} 次回复<template v-if="previous && previous.total.samples > 0">，前一段 {{ formatNumber(previous.total.samples) }} 次</template>。
+        样本 <BigNumber :value="current.total.samples" /> 次回复<template v-if="previous && previous.total.samples > 0">，前一段 <BigNumber :value="previous.total.samples" /> 次</template>。
         趋势和紧挨着的前一段等长时间比，变慢标红、变快标绿。
       </p>
 
@@ -100,9 +100,9 @@
           </thead>
           <tbody>
             <tr v-for="phase in phases" :key="phase.key">
-              <th scope="row" :title="`${phase.hint}；样本 ${formatNumber(phase.dist.samples)}`">{{ phase.label }}</th>
+              <th scope="row" :title="`${phase.hint}；样本 ${formatCompactNumber(phase.dist.samples)}`">{{ phase.label }}</th>
               <template v-if="phase.dist.samples > 0">
-                <td class="num muted col-samples">{{ formatNumber(phase.dist.samples) }}</td>
+                <td class="num muted col-samples"><BigNumber :value="phase.dist.samples" /></td>
                 <td class="num">{{ formatDurationMS(phase.dist.avg_ms) }}</td>
                 <td class="num">{{ formatDurationMS(phase.dist.p50_ms) }}</td>
                 <td class="num">{{ formatDurationMS(phase.dist.p90_ms) }}</td>
@@ -152,8 +152,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { getStatsLatency, type LatencyDistribution, type LatencyWindowID, type ReplyLatencySample, type StatsLatency } from "../api";
-import { formatDurationMS, formatNumber, formatRelative, formatTime } from "../lib/format";
+import { formatCompactNumber, formatDurationMS, formatRelative, formatTime } from "../lib/format";
 
 const props = defineProps<{
   profileId: string;

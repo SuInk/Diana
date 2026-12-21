@@ -34,7 +34,7 @@
               <span v-if="row.failed && !row.title.includes('失败')" class="failed">失败</span>
               <small v-if="row.model && row.kind === '模型'">{{ row.model }}</small>
               <small v-if="row.tools.length">可用工具 {{ row.tools.length }} 个</small>
-              <small v-if="row.tokens">{{ row.tokens.toLocaleString() }} tokens</small>
+              <small v-if="row.tokens"><BigNumber :value="row.tokens" /> tokens</small>
             </span>
             <span class="track" aria-hidden="true"><i v-if="row.width" :style="{width: row.width + '%'}" /></span>
             <span class="time">{{ row.duration ? duration(row.duration) : formatClock(row.step.created_at) }}</span>
@@ -100,6 +100,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { ChevronDown } from "@lucide/vue";
 import { formatClock, formatTime } from "../lib/format";
 import EventMemoryList from "./EventMemoryList.vue";

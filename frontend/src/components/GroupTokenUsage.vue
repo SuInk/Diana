@@ -10,17 +10,17 @@
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <p v-else-if="loading" role="status">正在读取用量…</p>
       <template v-else-if="report">
-        <p>所选范围合计 {{ number(report.usage.total_tokens) }} Token · {{ number(report.usage.recorded_calls) }} 次调用<span v-if="report.usage.usage_missing_calls"> · {{ number(report.usage.usage_missing_calls) }} 次未报告用量</span></p>
-        <p class="cache-summary">整体缓存利用率 <strong>{{ cacheUtilization(report.usage.cached_input_tokens, report.usage.input_tokens) }}</strong> · 命中 {{ number(report.usage.cached_input_tokens) }} / 输入 {{ number(report.usage.input_tokens) }} Token</p>
+        <p>所选范围合计 <BigNumber :value="report.usage.total_tokens" /> Token · <BigNumber :value="report.usage.recorded_calls" /> 次调用<span v-if="report.usage.usage_missing_calls"> · <BigNumber :value="report.usage.usage_missing_calls" /> 次未报告用量</span></p>
+        <p class="cache-summary">整体缓存利用率 <strong>{{ cacheUtilization(report.usage.cached_input_tokens, report.usage.input_tokens) }}</strong> · 命中 <BigNumber :value="report.usage.cached_input_tokens" /> / 输入 <BigNumber :value="report.usage.input_tokens" /> Token</p>
         <div class="token-table-wrap">
           <table class="token-table">
             <thead><tr><th>群聊</th><th>输入</th><th>输出</th><th>总量</th><th>缓存命中</th><th>缓存利用率</th><th>调用</th></tr></thead>
             <tbody>
               <tr v-for="row in report.groups" :key="`${row.profile_id}/${row.platform}/${row.group_id}`">
                 <td><strong>{{ groupName(row.group_id,row.profile_id) }}</strong><small>{{ row.group_id }} · {{ row.platform || '历史记录未标记平台' }}<template v-if="!profile"> · {{ row.profile_id || '未标记机器人' }}</template></small></td>
-                <td>{{ number(row.usage.input_tokens) }}</td><td>{{ number(row.usage.output_tokens) }}</td><td><strong>{{ number(row.usage.total_tokens) }}</strong></td><td>{{ number(row.usage.cached_input_tokens) }}</td>
+                <td><BigNumber :value="row.usage.input_tokens" /></td><td><BigNumber :value="row.usage.output_tokens" /></td><td><strong><BigNumber :value="row.usage.total_tokens" /></strong></td><td><BigNumber :value="row.usage.cached_input_tokens" /></td>
                 <td>{{ cacheUtilization(row.usage.cached_input_tokens, row.usage.input_tokens) }}</td>
-                <td>{{ number(row.usage.recorded_calls) }}<small v-if="row.usage.usage_missing_calls">{{ row.usage.usage_missing_calls }} 次未报告用量</small></td>
+                <td><BigNumber :value="row.usage.recorded_calls" /><small v-if="row.usage.usage_missing_calls">{{ row.usage.usage_missing_calls }} 次未报告用量</small></td>
               </tr>
               <tr v-if="!report.groups.length"><td colspan="7">此范围没有已归属群聊的用量记录。</td></tr>
             </tbody>
@@ -33,6 +33,7 @@
 </template>
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import AppSelect from "./AppSelect.vue";
 import { cacheUtilization } from "../lib/llm-usage";
 import { getGroupTokenUsage, type GroupUsageReport, type BotGroupSummary } from "../api";
@@ -52,7 +53,6 @@ const ranges = [
   { value: "8760", label: "最近1年" },
 ];
 let generation = 0;
-const number = (value: number) => value.toLocaleString("zh-CN");
 
 function groupName(id: string, profile?: string): string {
   return props.groups.find((group) => group.group_id === id &&

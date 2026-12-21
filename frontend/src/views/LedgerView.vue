@@ -28,30 +28,31 @@
     <div class="stat-grid ledger-stats">
       <StatCard
         label="做梦深整"
-        :value="`${formatNumber(summary.dream_runs)} 次`"
-        :foot="`短窗合批 ${formatNumber(summary.window_runs)} 次 · 共 ${formatNumber(summary.total_runs)} 次`"
+        :value="`${formatCompactNumber(summary.dream_runs)} 次`"
+        :foot="`短窗合批 ${formatCompactNumber(summary.window_runs)} 次 · 共 ${formatCompactNumber(summary.total_runs)} 次`"
         :loading="loading && records.length === 0"
         clickable
         @activate="stageTab = stageTab === 'dream' ? 'all' : 'dream'"
       />
       <StatCard
         label="记忆与词条变更"
-        :value="`${formatNumber(summary.memory_changes)} 条`"
-        :foot="`群风格刷新 ${formatNumber(summary.style_updates)} 次 · 有效变更 ${formatNumber(summary.applied_runs)} 轮`"
+        :value="`${formatCompactNumber(summary.memory_changes)} 条`"
+        :foot="`群风格刷新 ${formatCompactNumber(summary.style_updates)} 次 · 有效变更 ${formatCompactNumber(summary.applied_runs)} 轮`"
         :loading="loading && records.length === 0"
         clickable
         @activate="stageTab = stageTab === 'changes' ? 'all' : 'changes'"
       />
       <StatCard
         label="人员画像更新"
-        :value="`${formatNumber(summary.portrait_changes)} 项`"
+        :value="`${formatCompactNumber(summary.portrait_changes)} 项`"
         foot="包含用户自述和模型推断"
         :loading="loading && records.length === 0"
       />
       <StatCard
         label="累计 Token 开销"
-        :value="formatNumber(summary.total_tokens)"
-        :foot="`输入 ${formatNumber(summary.input_tokens)}（缓存 ${cacheRateLabel}）· 输出 ${formatNumber(summary.output_tokens)}`"
+        :value="formatCompactNumber(summary.total_tokens)"
+        :hint="`${formatNumber(summary.total_tokens)} Token`"
+        :foot="`输入 ${formatCompactNumber(summary.input_tokens)}（缓存 ${cacheRateLabel}）· 输出 ${formatCompactNumber(summary.output_tokens)}`"
         :loading="loading && records.length === 0"
       />
     </div>
@@ -107,7 +108,7 @@
                 <span v-if="!botScope && item.bot_profile_id" class="badge">{{ formatBotProfileLabel(item.bot_profile_id) }}</span>
                 <span class="ledger-scope">{{ sessionLabel(item) }}</span>
                 <span v-if="item.message_count > 0" class="muted" style="font-size: 11.5px">
-                  审阅 {{ item.message_count }} 条对话
+                  审阅 <BigNumber :value="item.message_count" /> 条对话
                 </span>
               </div>
 
@@ -302,6 +303,7 @@
 
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import { RefreshCw, Search, SlidersHorizontal, Sparkles } from "@lucide/vue";
 import {
   listDreamTargets,
@@ -315,7 +317,7 @@ import {
   type MemoryLedgerSummary
 } from "../api";
 import { ALL_PROFILES, botScope, formatBotProfileLabel } from "../lib/bot-scope";
-import { formatNumber, formatRelative, formatTime } from "../lib/format";
+import { formatCompactNumber, formatNumber, formatRelative, formatTime } from "../lib/format";
 import { recordsActionsHost } from "../lib/records-actions";
 import { toastError, toastSuccess } from "../lib/toast";
 import { navigate } from "../router";
@@ -586,12 +588,12 @@ function metaLine(item: MemoryLedgerRecord): string {
   const parts: string[] = [];
   if (item.model) parts.push(`模型 ${item.model}`);
   if (item.total_tokens > 0 || item.input_tokens > 0) {
-    let tokenText = `输入 ${formatNumber(item.input_tokens)}`;
+    let tokenText = `输入 ${formatCompactNumber(item.input_tokens)}`;
     if (item.cached_input_tokens > 0 && item.input_tokens > 0) {
       const pct = Math.round((item.cached_input_tokens / item.input_tokens) * 100);
-      tokenText += `（缓存 ${formatNumber(item.cached_input_tokens)}，${pct}%）`;
+      tokenText += `（缓存 ${formatCompactNumber(item.cached_input_tokens)}，${pct}%）`;
     }
-    tokenText += ` · 输出 ${formatNumber(item.output_tokens)}`;
+    tokenText += ` · 输出 ${formatCompactNumber(item.output_tokens)}`;
     parts.push(tokenText);
   }
   if (item.duration_ms > 0) {

@@ -42,7 +42,7 @@
                 <span v-if="area.key === 'keep'" class="workspace-area-bot" :title="area.bot_id">{{ area.bot_name || area.bot_id || "未知机器人" }}</span>
               </span>
               <span class="workspace-area-size">{{ formatBytes(area.bytes) }}</span>
-              <span class="workspace-area-meta">{{ formatNumber(area.files) }} 个文件 · {{ area.retention }}</span>
+              <span class="workspace-area-meta"><BigNumber :value="area.files" /> 个文件 · {{ area.retention }}</span>
               <!-- 长期保存区有配额：写满之后 Agent 再存会被拒，提前看得到快满了。 -->
               <span v-if="quotaPercent(area) !== null" class="workspace-quota">
                 <span
@@ -61,7 +61,7 @@
         <!-- 散落文件和闲置的编码工作区只报告：是谁放的、还要不要，程序判断不了。 -->
         <div v-if="overview && overview.loose.length > 0" class="workspace-notice">
           <p>
-            <strong>根目录下有 {{ formatNumber(overview.loose.length) }} 个散落文件</strong>，不属于任何分区、不会自动清理。
+            <strong>根目录下有 <BigNumber :value="overview.loose.length" /> 个散落文件</strong>，不属于任何分区、不会自动清理。
             用不上可以删掉，要留着的建议让 Agent 挪进 outputs/ 或 keep/。
             <button type="button" class="workspace-link" @click="open('', '')">去根目录看看</button>
           </p>
@@ -69,7 +69,7 @@
         </div>
         <div v-if="overview && overview.orphan_coding.length > 0" class="workspace-notice">
           <p>
-            <strong>{{ formatNumber(overview.orphan_coding.length) }} 个编码工作区闲置</strong>：长期没动，也没有机器人配置引用。
+            <strong><BigNumber :value="overview.orphan_coding.length" /> 个编码工作区闲置</strong>：长期没动，也没有机器人配置引用。
             里面可能有没推上去的改动，只提示不自动删除，确认没用了再手动删。
           </p>
           <ul class="workspace-notice-list">
@@ -285,6 +285,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref } from "vue";
+import BigNumber from "../components/BigNumber.vue";
 import type { Component } from "vue";
 import {
   ChevronRight,
@@ -322,7 +323,7 @@ import {
 } from "../api";
 import { botScope } from "../lib/bot-scope";
 import { askConfirm } from "../lib/confirm";
-import { formatBytes, formatNumber, formatRelative, formatTime } from "../lib/format";
+import { formatBytes, formatCompactNumber, formatRelative, formatTime } from "../lib/format";
 import { toastError, toastSuccess } from "../lib/toast";
 import {
   sortWorkspaceAreas,
@@ -564,7 +565,7 @@ async function removeEntry(entry: WorkspaceEntry): Promise<void> {
 async function emptyTrash(): Promise<void> {
   if (busy.value) return;
   const trash = overview.value?.areas.find((area) => area.key === "trash");
-  const size = trash ? `里的 ${formatNumber(trash.files)} 个文件（${formatBytes(trash.bytes)}）` : "里的全部文件";
+  const size = trash ? `里的 ${formatCompactNumber(trash.files)} 个文件（${formatBytes(trash.bytes)}）` : "里的全部文件";
   const ok = await askConfirm({
     title: "清空回收站",
     message: `回收站${size}会被永久删除，无法恢复。`,

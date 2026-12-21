@@ -34,7 +34,7 @@
         </button>
       </div>
       <div class="sticker-bar-end">
-        <span class="sticker-count">{{ total }} 张</span>
+        <span class="sticker-count"><BigNumber :value="total" /> 张</span>
         <button v-if="filtering" class="btn small ghost" type="button" @click="resetFilters">清空筛选</button>
         <input ref="importInput" type="file" accept=".zip,application/zip" hidden @change="importPack" />
         <button
@@ -172,6 +172,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import BigNumber from "./BigNumber.vue";
 import { ChevronLeft, ChevronRight, Download, ImageOff, Trash2, Upload, X } from "@lucide/vue";
 import AppSelect, { type AppSelectOption } from "./AppSelect.vue";
 import EmptyState from "./EmptyState.vue";
