@@ -38,7 +38,8 @@ func telegramRichUnsupported(err error) bool {
 }
 
 // telegramRichParams 把 Markdown 原样交给 Telegram 服务端排版，本地不解析语法。
-// send(rich) 的回复一律走富消息；普通回复只在有表格、公式或分了几节时才走。
+// send(rich) 的回复走富消息，只有普通消息也排得好又带链接的除外（见
+// telegramRichPrefersPreview）；普通回复只在有表格、公式或分了几节时才走。
 func telegramRichParams(enabled bool, msg OutgoingMessage, chatID string) map[string]any {
 	if !enabled || msg.LiteralText {
 		return nil
@@ -46,11 +47,18 @@ func telegramRichParams(enabled bool, msg OutgoingMessage, chatID string) map[st
 	if !msg.telegramRichReply && !telegramRichNeeded(msg.Text) {
 		return nil
 	}
+	if msg.telegramRichReply && telegramRichPrefersPreview(msg) {
+		return nil
+	}
 	markdown := strings.TrimSpace(telegramRichMarkdown(msg))
 	if markdown == "" || utf8.RuneCountInString(markdown) > telegramRichMarkdownLimit {
 		return nil
 	}
+	if linked := telegramRichLinkBareURLs(markdown); utf8.RuneCountInString(linked) <= telegramRichMarkdownLimit {
+		markdown = linked
+	}
 	// 关掉自动识别：开着时紧贴中文的网址会把后面的汉字一起吞进链接（12-17 miku 实测）。
+	// 裸网址由上面自己换成链接。
 	params := map[string]any{
 		"chat_id":      chatID,
 		"rich_message": map[string]any{"markdown": markdown, "skip_entity_detection": true},
@@ -67,7 +75,7 @@ func telegramRichParams(enabled bool, msg OutgoingMessage, chatID string) map[st
 // telegramRichMarkdown 只换掉 Diana 自己的标记：提及换成 tg://user 链接，
 // 显式换行标记换回换行。其余 Markdown 一字不动。
 func telegramRichMarkdown(msg OutgoingMessage) string {
-	text := restoreExplicitReplyLines(strings.ReplaceAll(msg.Text, notificationSplitMarker, "\n"))
+	text := telegramRichPlainBody(msg)
 	text = telegramPrependMention(text, msg.MentionUserID)
 	usable := func(id string) string {
 		if username := msg.MentionUsernames[id]; username != "" && normalizeTelegramMentionUsername(username) == username {
