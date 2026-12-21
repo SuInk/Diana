@@ -1276,8 +1276,16 @@ func applyRepositoryStarNotifyThreshold(item Reminder, change repositoryWatchCha
 	if change.Stars == nil {
 		return change
 	}
+	// 逐个通知时以这一轮的 star 事件为准，不和上次通知的数字相减：取消 star 不播报，
+	// lastNotified 会停在高位，之后有人新点 star 就会算出「+0（56 → 56）」并丢掉名单。
+	if threshold == 1 {
+		change.Stars.Previous = change.Stars.Current - change.Stars.Delta
+		change.Snapshot.StarNotifiedCount = change.Stars.Current
+		return change
+	}
+	// 按累计增长通知时，净增长没到阈值（包括取消 star 抵消成零或负数）就继续攒着。
 	delta := change.Stars.Current - lastNotified
-	if delta > 0 && delta < threshold {
+	if delta < threshold {
 		change.Stars = nil
 		return change
 	}
