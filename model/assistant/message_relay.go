@@ -227,7 +227,14 @@ func (r *Runtime) relayInboundEvent(ctx context.Context, event MessageEvent) {
 	if channel == nil {
 		return
 	}
+	type relayedMessage struct {
+		event  MessageEvent
+		msg    OutgoingMessage
+		result map[string]any
+	}
+	var relayed []relayedMessage
 	for _, target := range targets {
+		targetEvent := r.relayTargetEvent(target)
 		text, media := messageRelayText(event, target.Platform != NormalizePlatformID(event.Platform))
 		if text == "" {
 			continue
@@ -243,12 +250,41 @@ func (r *Runtime) relayInboundEvent(ctx context.Context, event MessageEvent) {
 			} else {
 				msg.UserID = target.TargetID
 			}
-			if err := channel.Send(ctx, msg); err != nil {
+			var result map[string]any
+			var err error
+			if resultChannel, ok := channel.(ResultChannel); ok {
+				result, err = resultChannel.SendWithResult(ctx, msg)
+			} else {
+				err = channel.Send(ctx, msg)
+			}
+			if err != nil {
 				r.recordMessageRelayFailure(event, target, err)
 				break
 			}
+			r.outboundEchoes.claim(targetEvent, apiMessageID(result))
+			relayed = append(relayed, relayedMessage{event: targetEvent, msg: msg, result: result})
 		}
 	}
+	// 全部发完再记历史：记的时候要缓存图片，不能占用后面几端的发送时间。
+	rememberCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), messageRelayTimeout)
+	defer cancel()
+	for _, item := range relayed {
+		r.rememberOutgoingWithMessageIDAndTime(rememberCtx, item.event, item.msg, apiMessageID(item.result), apiMessageTime(item.result))
+	}
+}
+
+// relayTargetEvent 把互通的一端落成投递事件，搬过去的消息按它记进那边会话的历史。
+func (r *Runtime) relayTargetEvent(target MessageRelayEndpoint) MessageEvent {
+	event := MessageEvent{Kind: EventKind(target.Kind), Platform: target.Platform, ProfileID: target.ProfileID}
+	if base, err := r.crossBotBaseEvent(target.ProfileID); err == nil {
+		event.SelfID, event.ContextNamespace = base.event.SelfID, base.event.ContextNamespace
+	}
+	if event.Kind == EventKindGroup {
+		event.GroupID = target.TargetID
+	} else {
+		event.UserID = target.TargetID
+	}
+	return event
 }
 
 // recordMessageRelayFailure 把转发失败记进审计日志。转发是旁路，失败不该打断

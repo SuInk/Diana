@@ -970,7 +970,12 @@ func (f crossSessionForward) historyMessage() OutgoingMessage {
 	if len(segments) == 0 {
 		return OutgoingMessage{Text: strings.TrimSpace(f.raw), LiteralText: true}
 	}
-	return OutgoingMessage{Segments: segments}
+	msg := OutgoingMessage{Segments: segments}
+	if PlainText(segments) == "" {
+		// 段落渲染不出文字时用原文兜底，否则整条会因为没有内容而不入库。
+		msg.Text = rawMessagePlainText(f.raw)
+	}
+	return msg
 }
 
 // replayCrossSessionForward 照原文重发一条已有消息：文字和图片合成一条，语音、

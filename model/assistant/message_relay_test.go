@@ -4,6 +4,8 @@
 package assistant
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -172,5 +174,60 @@ func TestMessageRelayTextCarriesVoiceAndFiles(t *testing.T) {
 	text, media := messageRelayText(event, true)
 	if !strings.HasPrefix(text, "【QQ · 阿白】") || len(media.audios) != 1 || len(media.files) != 1 {
 		t.Fatalf("text=%q media=%#v", text, media)
+	}
+}
+
+// 互通搬过去的每一条都要记进目标会话的历史，两个方向、群和私聊都一样。
+func TestMessageRelayRemembersInTargetHistory(t *testing.T) {
+	qqGroup := relayEndpoint("bot-qq", PlatformOneBotV11, MessageRelayKindGroup, "100200")
+	tgGroup := relayEndpoint("bot-tg", PlatformTelegram, MessageRelayKindGroup, "-100200")
+	qqPrivate := relayEndpoint("bot-qq", PlatformOneBotV11, MessageRelayKindPrivate, "10001")
+	for name, tc := range map[string]struct {
+		from, to MessageRelayEndpoint
+		session  string
+	}{
+		"qq to telegram":   {qqGroup, tgGroup, "bot-tg:group:-100200"},
+		"telegram to qq":   {tgGroup, qqGroup, "bot-qq:group:100200"},
+		"group to private": {tgGroup, qqPrivate, "bot-qq:private:10001"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runtime, channels := outboundHistoryMultiRuntime()
+			runtime.relayPairs = NormalizeMessageRelays([]MessageRelayPair{relayPair("p1", true, tc.from, tc.to)})
+			source := runtime.relayTargetEvent(tc.from)
+			source.UserID, source.SenderName, source.MessageID = "20002", "阿白", "1"
+			source.Segments = []MessageSegment{
+				{Type: "text", Data: map[string]string{"text": "晚上吃什么"}},
+				{Type: "file", Data: map[string]string{"url": "https://example.test/a.zip", "file": "https://example.test/a.zip", "name": "a.zip"}},
+			}
+			runtime.relayInboundEvent(context.Background(), source)
+			if sent := channels[tc.to.ProfileID].sentSnapshot(); len(sent) != 2 {
+				t.Fatalf("sent = %#v", sent)
+			}
+			history := runtime.history[tc.session]
+			if len(history) != 2 {
+				t.Fatalf("目标会话历史 = %#v", runtime.history)
+			}
+			if !history[0].Outbound || !strings.Contains(history[0].RawMessage, "晚上吃什么") || !strings.Contains(history[1].RawMessage, "a.zip") {
+				t.Fatalf("历史内容不对：%#v", history)
+			}
+			if len(runtime.history) != 1 {
+				t.Fatalf("只该记到目标会话：%#v", runtime.history)
+			}
+		})
+	}
+}
+
+// 没发出去的不能记成发过。
+func TestMessageRelayDoesNotRememberFailedSend(t *testing.T) {
+	runtime, channels := outboundHistoryMultiRuntime()
+	from := relayEndpoint("bot-qq", PlatformOneBotV11, MessageRelayKindGroup, "100200")
+	to := relayEndpoint("bot-tg", PlatformTelegram, MessageRelayKindGroup, "-100200")
+	runtime.relayPairs = NormalizeMessageRelays([]MessageRelayPair{relayPair("p1", true, from, to)})
+	channels["bot-tg"].sendFailure = errors.New("send failed")
+	source := runtime.relayTargetEvent(from)
+	source.UserID, source.Segments = "20002", []MessageSegment{{Type: "text", Data: map[string]string{"text": "在吗"}}}
+	runtime.relayInboundEvent(context.Background(), source)
+	if len(runtime.history) != 0 {
+		t.Fatalf("history = %#v", runtime.history)
 	}
 }
