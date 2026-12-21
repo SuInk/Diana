@@ -1103,8 +1103,9 @@ func (r *Runtime) followUpAddressesOthers(event MessageEvent, turnMessageIDs ...
 const senderQuickFollowUpRule = "same_sender_quick_follow_up"
 
 // quickFollowUpBySameSender 判断追发是不是同一个人紧跟着上一句说的：离这一轮里他最近
-// 那条不超过 senderQuickFollowUpWindow，也没有转去找别人、贴链接。
-func (r *Runtime) quickFollowUpBySameSender(root MessageEvent, rootArrived time.Time, supplements []proactiveReplyCandidate, event MessageEvent, eventArrived time.Time, text string) bool {
+// 那条不超过 senderQuickFollowUpWindow，也没有转去找别人、贴链接。waiting 表示回复正压着
+// 等他说完，这时来的就是要等的那句，不再限间隔，也不花十来秒问判断器。
+func (r *Runtime) quickFollowUpBySameSender(root MessageEvent, rootArrived time.Time, supplements []proactiveReplyCandidate, event MessageEvent, eventArrived time.Time, text string, waiting bool) bool {
 	if strings.TrimSpace(root.UserID) == "" || strings.TrimSpace(root.UserID) != strings.TrimSpace(event.UserID) {
 		return false
 	}
@@ -1120,7 +1121,7 @@ func (r *Runtime) quickFollowUpBySameSender(root MessageEvent, rootArrived time.
 	if previous.Time > 0 && event.Time > 0 {
 		gap = time.Duration(event.Time-previous.Time) * time.Second
 	}
-	if gap < 0 || gap > senderQuickFollowUpWindow {
+	if gap < 0 || (!waiting && gap > senderQuickFollowUpWindow) {
 		return false
 	}
 	if textLooksLikeURL(firstNonEmpty(textSegmentsOnly(event.Segments), text)) {

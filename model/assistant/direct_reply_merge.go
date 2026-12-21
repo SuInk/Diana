@@ -51,6 +51,8 @@ type activeDirectReply struct {
 	supplements []proactiveReplyCandidate
 	// interjections 不为空时 Agent 正在跑，补充直接接进这一轮，见 direct_reply_interjection.go。
 	interjections *directReplyInterjections
+	// waiting 不为空时回复已经写好、正压着等对方说完，并进新消息时关闭，见 reply_wait.go。
+	waiting chan struct{}
 }
 
 // decideLocked 记下这一轮能不能再接补充，并叫醒等它表态的后到消息；调用方持有 replyInterruptMu。
@@ -313,11 +315,12 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 	for mergeAttempt := 0; mergeAttempt < maxDirectReplyMergeAttempts; mergeAttempt++ {
 		r.replyInterruptMu.Lock()
 		active := r.activeDirectReplies[key]
-		if active == nil || !active.accepting || active.root.MessageID == event.MessageID || time.Since(active.startedAt) > directReplyMergeRetention {
+		if active == nil || !active.accepting || active.root.MessageID == event.MessageID || active.expiredLocked() {
 			r.replyInterruptMu.Unlock()
 			return "", false
 		}
 		root, generation, rootArrived := active.root, active.generation, active.startedAt
+		waiting := active.waiting != nil
 		supplements := append([]proactiveReplyCandidate(nil), active.supplements...)
 		eventArrived := time.Now()
 		if turn := r.senderTurnLocked(key, strings.TrimSpace(event.MessageID)); turn != nil {
@@ -329,7 +332,7 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 		if rule, ok := r.imageFollowUpBySameSender(root, rootArrived, event, eventArrived, text); ok {
 			relation = "supplement"
 			r.recordDirectReplyTopicRule(ctx, root, event, relation, rule)
-		} else if !interleaved && r.quickFollowUpBySameSender(root, rootArrived, supplements, event, eventArrived, text) {
+		} else if !interleaved && r.quickFollowUpBySameSender(root, rootArrived, supplements, event, eventArrived, text, waiting) {
 			// 人紧接着说的话不再先问判断器：它平均要十来秒，等它说「补充」时旧版往往已经
 			// 生成完，只能整轮重来。规则当场认定，赶得上 Agent 的下一步规划。
 			relation = "supplement"
@@ -344,6 +347,10 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 		mergeable := relation == "repeat" || relation == "supplement" || relation == "correction"
 		r.noteSenderTurnMergeChecked(event, root.MessageID, mergeable)
 		if !mergeable {
+			// 他已经转去说别的，压着的那条不用再等，也免得后一条排在它后面干等。
+			r.replyInterruptMu.Lock()
+			active.wakeWaitingLocked()
+			r.replyInterruptMu.Unlock()
 			return "", false
 		}
 		// Classification does not hold the send lock. A finished or replaced turn
@@ -352,7 +359,7 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 		// from the same sender merged first, re-evaluate with the updated context
 		// instead of spawning a competing turn.
 		r.replyInterruptMu.Lock()
-		if r.activeDirectReplies[key] != active || !active.accepting || time.Since(active.startedAt) > directReplyMergeRetention {
+		if r.activeDirectReplies[key] != active || !active.accepting || active.expiredLocked() {
 			r.replyInterruptMu.Unlock()
 			return "", false
 		}
@@ -397,6 +404,8 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 		if relation != "repeat" {
 			active.interjections.offerLocked(candidate)
 		}
+		// 重复或催促也叫醒：人还在等，写好的那条直接发。
+		active.wakeWaitingLocked()
 		rootMessageID := active.root.MessageID
 		r.replyInterruptMu.Unlock()
 		return strings.TrimSpace(rootMessageID), true
