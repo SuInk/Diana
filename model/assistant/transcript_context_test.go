@@ -21,10 +21,10 @@ func transcriptOwnLine(message llm.Message, text string) string {
 	return "[" + message.SourceKey + "] Diana（10000）: " + text
 }
 
-// 主回复的上下文照 chatluna 组织：系统头之后只有一条 user，聊天记录（含机器人自己的话）
-// 在「# 最近消息」，当前消息在「# 最后消息」，记忆在当前消息前，尾部 system 进「# 提示」。
+// 主回复的上下文照 chatluna 组织：聊天记录（含机器人自己的话）在「# 最近消息」，记忆
+// 单独一条排在当前消息前，尾部 system 进「# 提示」，和「# 最后消息」同一条。
 // 以前几轮的工具步骤不进去，当前消息之后的（进度存档）原样接在后面。
-func TestBuildTranscriptContextMergesIntoOneUserMessage(t *testing.T) {
+func TestBuildTranscriptContextOrdersSections(t *testing.T) {
 	history := agent.HistoryReplyMessages("h1", "早上好呀，今天也要元气满满<diana-message/>记得吃早饭")
 	history[0].SourceKey = "k1"
 	messages := []llm.Message{
@@ -39,16 +39,16 @@ func TestBuildTranscriptContextMergesIntoOneUserMessage(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: "（本轮工具循环）"},
 	}
 	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
-	if len(build.messages) != 3 || build.messages[0].Content != "人设" || build.messages[2].Content != "（本轮工具循环）" {
-		t.Fatalf("应只剩系统头、一条 user 和当前消息之后的部分: %#v", build.messages)
+	if len(build.messages) != 5 || build.messages[0].Content != "人设" || build.messages[4].Content != "（本轮工具循环）" {
+		t.Fatalf("应只剩系统头、三条 user 和当前消息之后的部分: %#v", build.messages)
 	}
 	want := "# 最近消息\n" +
 		"[12-07 10:00:00 #m_1] 晴天（50001）: 早\n\n" +
 		"[k1] Diana（10000）: 早上好呀，今天也要元气满满\n记得吃早饭\n\n" +
-		"# 记忆与背景\n【关系、权限与分层长期记忆】\n- [偏好] 晴天爱喝奶茶\n\n" +
+		"# 记忆与背景\n<recalled_context>\n【关系、权限与分层长期记忆】\n- [偏好] 晴天爱喝奶茶\n</recalled_context>\n\n" +
 		"# 提示\n<sticker_catalog>\n- st_1: 开心\n</sticker_catalog>\n\n" +
 		"# 最后消息\n[12-07 10:01:00 #m_2] 雨天（50002）: 在吗"
-	if got := build.messages[1].Content; got != want {
+	if got := transcriptText(transcriptBuild{messages: build.messages[1:4]}); got != want {
 		t.Fatalf("本轮 user 不对:\n%s\n---want---\n%s", got, want)
 	}
 	if build.messages[1].Role != llm.RoleUser || !reflect.DeepEqual(build.turn.seen, map[string]bool{
@@ -148,8 +148,8 @@ func TestBuildTranscriptContextAppendsAcrossRounds(t *testing.T) {
 		}
 		messages = append(messages, memory, llm.Message{Role: llm.RoleUser, Content: lines[round], Priority: llm.MessagePriorityCurrent})
 		build := buildTranscriptContext(messages, transcriptOwnLine, state, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
-		body := build.messages[1].Content
-		if len(build.messages) != 2 || !strings.HasPrefix(body, prefix) || strings.Count(body, "# 最后消息") != 1 || strings.Count(body, "晴天爱喝奶茶") != 1 || strings.Count(body, "Diana（10000）") != round-1 {
+		body := transcriptText(transcriptBuild{messages: build.messages[1:]})
+		if len(build.messages) != 4 || !strings.HasPrefix(body, prefix) || strings.Count(body, "# 最后消息") != 1 || strings.Count(body, "晴天爱喝奶茶") != 1 || strings.Count(body, "Diana（10000）") != round-1 {
 			t.Fatalf("第 %d 轮上下文错误: %s", round, body)
 		}
 		for _, line := range lines[:round+1] {
@@ -265,10 +265,10 @@ func TestBuildTranscriptContextRestartsOverBudget(t *testing.T) {
 		{Role: llm.RoleUser, Content: "当前"},
 	}
 	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), 300)
-	if len(build.messages) != 2 || len(build.turn.rounds) != 1 {
+	if len(build.messages) != 4 || len(build.turn.rounds) != 1 {
 		t.Fatalf("超预算要丢掉前面各轮: %#v", build.messages)
 	}
-	if got := build.messages[1].Content; !strings.HasPrefix(got, "# 最近消息\nb\n\n# 记忆与背景\n记忆甲\n\n# 最后消息\n当前") || !strings.Contains(got, "# 记忆与背景\n记忆甲") {
+	if got := transcriptText(transcriptBuild{messages: build.messages[1:]}); got != "# 最近消息\nb\n\n# 记忆与背景\n<recalled_context>\n记忆甲\n</recalled_context>\n\n# 最后消息\n当前" {
 		t.Fatalf("重新开始要带上聊天记录和记忆段: %q", got)
 	}
 }
@@ -450,21 +450,21 @@ func TestBuildTranscriptContextGroupsStableBlocksBeforeRounds(t *testing.T) {
 	}
 	limit := transcriptRecentLimit(BotConfig{})
 	first := buildTranscriptContext(turnMessages(1, "<sticker_catalog>A</sticker_catalog>"), transcriptOwnLine, nil, limit, transcriptRoundsBudget)
-	if len(first.messages) != 4 || first.messages[1].Role != llm.RoleSystem || first.messages[1].Content != "<sticker_catalog>A</sticker_catalog>" ||
+	if len(first.messages) != 6 || first.messages[1].Role != llm.RoleSystem || first.messages[1].Content != "<sticker_catalog>A</sticker_catalog>" ||
 		first.messages[2].Role != llm.RoleUser || first.messages[2].Content != "# 常驻资料\n【圈内实体与术语索引】小橘=猫" {
 		t.Fatalf("常驻块应紧跟 system: %#v", first.messages)
 	}
-	if body := first.messages[3].Content; strings.Contains(body, "sticker_catalog") || strings.Contains(body, "小橘") ||
+	if body := transcriptText(transcriptBuild{messages: first.messages[3:]}); strings.Contains(body, "sticker_catalog") || strings.Contains(body, "小橘") ||
 		!strings.Contains(body, "【记忆联想】第1轮") || !strings.Contains(body, "【同名提醒】第1轮") {
 		t.Fatalf("本轮只留跟着这一轮变的: %q", body)
 	}
 	first.turn.setReply("在")
 
 	second := buildTranscriptContext(turnMessages(2, "<sticker_catalog>B</sticker_catalog>"), transcriptOwnLine, &first.turn, limit, transcriptRoundsBudget)
-	if len(second.messages) != 4 || second.messages[1].Content != "<sticker_catalog>B</sticker_catalog>" || !reflect.DeepEqual(second.messages[2], first.messages[2]) {
+	if len(second.messages) != 6 || second.messages[1].Content != "<sticker_catalog>B</sticker_catalog>" || !reflect.DeepEqual(second.messages[2], first.messages[2]) {
 		t.Fatal("常驻块应只含当前版本")
 	}
-	body := second.messages[3].Content
+	body := transcriptText(transcriptBuild{messages: second.messages[3:]})
 	if strings.Contains(body, "第1轮") {
 		t.Fatal("过期的记忆或提示进入本轮")
 	}
@@ -587,15 +587,15 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 		messages = append(messages, extra...)
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[12-10 16:5" + string(rune('0'+index)) + ":00 #c" + string(rune('0'+index)) + "] 甲（50001）: 扛上来了", Priority: llm.MessagePriorityCurrent})
 		build := buildTranscriptContext(messages, transcriptOwnLine, state, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
-		for _, message := range build.messages[:len(build.messages)-1] {
-			if strings.Contains(message.Content, earlierRecallPromptPrefix) {
+		for _, message := range build.messages {
+			if strings.Contains(message.Content, earlierRecallPromptPrefix) && !strings.HasPrefix(message.Content, "# "+replyBackgroundTitle+"\n") {
 				t.Fatal("旧召回不应随历史带入下一轮")
 			}
 		}
 		if build.turn.ids["e1"] || build.turn.ids["e2"] {
 			t.Fatal("召回消息不能标记为会话常驻")
 		}
-		got = append(got, build.messages[len(build.messages)-1].Content)
+		got = append(got, transcriptText(build))
 		build.turn.setReply("好")
 		state = &build.turn
 	}
@@ -740,12 +740,12 @@ func TestTranscriptAddsLateImageDescriptionOnceWithoutRepeatingLastMessage(t *te
 		{Role: llm.RoleUser, Content: "讲讲剧情"},
 	}
 	first := buildTranscriptContext(messages, transcriptOwnLine, &previous, 39, transcriptRoundsBudget)
-	if got := first.messages[0].Content; !strings.Contains(got, "# 记忆与背景\n早前消息的图片描述补充：\n"+description) || strings.Count(got, "看这个") != 1 || strings.Contains(got, "引用的图") {
+	if got := transcriptText(first); !strings.Contains(got, "# 记忆与背景\n<recalled_context>\n早前消息的图片描述补充：\n"+description) || strings.Count(got, "看这个") != 1 || strings.Contains(got, "引用的图") {
 		t.Fatalf("只补原图的描述: %s", got)
 	}
 	first.turn.setReply("稍等")
 	next := buildTranscriptContext(messages, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
-	if got := next.messages[0].Content; strings.Count(got, "视频标题") != 1 || strings.Count(got, "看这个") != 1 {
+	if got := transcriptText(next); strings.Count(got, "视频标题") != 1 || strings.Count(got, "看这个") != 1 {
 		t.Fatalf("原话和描述都已发过: %s", got)
 	}
 }
@@ -768,11 +768,101 @@ func TestTranscriptSourceIdentityAndLateHistory(t *testing.T) {
 		history("4", "[12-13 01:08:00 #4] 甲（123）: 补录", 150),
 		last,
 	}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
-	got := next.messages[0].Content
+	got := transcriptText(next)
 	recent, _, _ := strings.Cut(got, "# 记忆与背景")
 	if strings.Count(got, "原话") != 1 || strings.Contains(recent, "补录") || !strings.Contains(recent, "新问题") || !strings.Contains(got, "早前消息补录") {
 		t.Fatalf("显示格式变化不应触发重发，补录只能作为背景: %s", got)
 	}
+}
+
+// 生产 12-21：同轮补充的一句「怎么办」已经答过，之后每轮又当成「早前消息补录」
+// 塞在当前消息旁边，三个半小时后别人聊别的，它还在。
+func TestTranscriptDoesNotBackfillAnsweredSupplement(t *testing.T) {
+	history := func(id, body string, at int64) llm.Message {
+		return llm.Message{Role: llm.RoleUser, SourceKey: "group|" + id, HistoryTime: at, Content: "[12-21 14:43:00 #" + id + "] " + body}
+	}
+	first := buildTranscriptContext([]llm.Message{
+		history("1", "甲（50001）: 早", 100),
+		{Role: llm.RoleUser, SourceKey: "group|2", HistoryTime: 200, Priority: llm.MessagePriorityCurrent, ContextGroup: transcriptTurnGroup,
+			Content: "<same_turn_supplement>\n<message_id value=\"2\"/>甲（50001）: 怎么办\n</same_turn_supplement>"},
+		{Role: llm.RoleUser, HistoryTime: 210, Priority: llm.MessagePriorityCurrent, Content: "[2026-12-21 14:43:21 #3] 甲（50001）: 吃什么药"},
+	}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	first.turn.latest = 210
+	first.turn.setReply("去医院看看")
+	next := buildTranscriptContext([]llm.Message{
+		history("1", "甲（50001）: 早", 100),
+		history("2", "甲（50001）: 怎么办", 200),
+		history("3", "甲（50001）: 吃什么药", 210),
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: "乙（50002）: 是果汁茶"},
+	}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+	if got := transcriptText(next); strings.Count(got, "怎么办") != 1 || strings.Contains(got, "早前消息补录") {
+		t.Fatalf("答过的同轮补充不能再补录: %s", got)
+	}
+}
+
+// 真正迟到的消息补录一次，下一轮不再重复；以后被引用时仍展开原文。
+func TestTranscriptBackfillsLateMessageOnce(t *testing.T) {
+	previous := oneRound("[12-21 14:00:00 #1] 甲: 早", "早")
+	previous.latest = 200
+	late := llm.Message{Role: llm.RoleUser, SourceKey: "group|9", HistoryTime: 150, Content: "[12-21 13:59:00 #9] 乙: 迟到的话"}
+	seen := llm.Message{Role: llm.RoleUser, SourceKey: "group|1", HistoryTime: 100, Content: "[12-21 14:00:00 #1] 甲: 早"}
+	previous.sources = map[string]string{"user:group|1": seen.Content}
+	last := llm.Message{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: "当前"}
+	first := buildTranscriptContext([]llm.Message{seen, late, last}, transcriptOwnLine, &previous, 39, transcriptRoundsBudget)
+	if got := transcriptText(first); strings.Count(got, "迟到的话") != 1 || !strings.Contains(got, "早前消息补录") {
+		t.Fatalf("迟到的消息应补录一次: %s", got)
+	}
+	if first.turn.ids["9"] {
+		t.Fatal("补录没有进时间线，引用时仍要展开原文")
+	}
+	first.turn.setReply("嗯")
+	next := buildTranscriptContext([]llm.Message{seen, late, last}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+	if got := transcriptText(next); strings.Contains(got, "迟到的话") {
+		t.Fatalf("补录过的不再重复: %s", got)
+	}
+}
+
+// 召回内容单独一条，当前消息那条只剩提示和原话；图片跟着当前消息。
+func TestTranscriptPutsRecalledContextInItsOwnMessage(t *testing.T) {
+	build := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, SourceKey: "k", Content: "[历史] 甲: 早"},
+		{Role: llm.RoleUser, Content: "旧消息"},
+		{Role: llm.RoleUser, Content: "<status/>", Transient: true},
+		{Role: llm.RoleSystem, TrailingSystem: true, Content: "提醒"},
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Parts: []llm.ContentPart{
+			{Type: llm.ContentPartText, Text: "当前"}, {Type: llm.ContentPartImageURL, ImageURL: "u1"},
+		}},
+	}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	want := []string{"人设", "# 最近消息\n[历史] 甲: 早", "<status/>",
+		"# 记忆与背景\n<recalled_context>\n旧消息\n</recalled_context>", "# 提示\n提醒\n\n# 最后消息\n当前"}
+	var got []string
+	for _, message := range build.messages {
+		got = append(got, message.Content)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("分段不对: %#v", got)
+	}
+	last := build.messages[len(build.messages)-1]
+	if len(build.messages[3].Parts) != 0 || len(last.Parts) != 2 || last.Parts[0].Text != last.Content || last.Parts[1].ImageURL != "u1" {
+		t.Fatalf("图片应留在当前消息: %#v", last)
+	}
+	// 还没有聊天记录时不发空标题。
+	build = buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleUser, Content: "旧消息"},
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: "当前"},
+	}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	if len(build.messages) != 2 || build.messages[1].Content != "# 最后消息\n当前" {
+		t.Fatalf("没有聊天记录时分段不对: %#v", build.messages)
+	}
+}
+
+func transcriptText(build transcriptBuild) string {
+	var texts []string
+	for _, message := range build.messages {
+		texts = append(texts, message.Content)
+	}
+	return strings.Join(texts, "\n\n")
 }
 
 func TestTranscriptImageUpdateForOrdinaryHistory(t *testing.T) {
@@ -782,7 +872,7 @@ func TestTranscriptImageUpdateForOrdinaryHistory(t *testing.T) {
 	first.turn.setReply("等一下")
 	image.Content = strings.ReplaceAll(image.Content, "id=1/>", "id=1>新图描述</image>")
 	next := buildTranscriptContext([]llm.Message{image, last}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
-	got := next.messages[0].Content
+	got := transcriptText(next)
 	if strings.Count(got, "猜猜看") != 1 || !strings.Contains(got, "早前消息的图片描述补充") || !strings.Contains(got, "新图描述") {
 		t.Fatal(got)
 	}
@@ -919,20 +1009,20 @@ func TestTranscriptLateMediaPreviewAndQuote(t *testing.T) {
 	img.Content = head + strings.Repeat("<image message_id=11>"+long+"</image>\n", 3)
 	clip.Content = video + "图片1摘要=" + long + "\n视频关键帧1摘要=" + long + "\n视频关键帧2摘要=最后一帧\n语音1转写=保留这段"
 	next := run(&first.turn, "其他话题")
-	got := next.messages[0].Content
+	got := transcriptText(next)
 	if strings.Count(got, "画") > 2*transcriptMediaPreviewRunes || strings.Count(got, "…</image>") != 3 || !strings.Contains(got, video+"图片1摘要=画") || !strings.Contains(got, "语音1转写=保留这段") || strings.Contains(got, "最后一帧") {
 		t.Fatal(got)
 	}
 	again := run(&next.turn, "接着聊")
-	if strings.Count(again.messages[0].Content, "画") != strings.Count(got, "画") {
+	if strings.Count(transcriptText(again), "画") != strings.Count(got, "画") {
 		t.Fatal("重复注入旧媒体")
 	}
 	quoted := run(&again.turn, replyMarkerFor("11")+"写了什么")
-	if got := quoted.messages[0].Content; strings.Count(got, "图末") != 3 || strings.Contains(got, "最后一帧") {
+	if got := transcriptText(quoted); strings.Count(got, "图末") != 3 || strings.Contains(got, "最后一帧") {
 		t.Fatal(got)
 	}
 	quotedClip := run(&again.turn, replyMarkerFor("22")+"最后是什么")
-	if !strings.Contains(quotedClip.messages[0].Content, "最后一帧") {
+	if !strings.Contains(transcriptText(quotedClip), "最后一帧") {
 		t.Fatal("引用视频时缺失帧描述")
 	}
 }

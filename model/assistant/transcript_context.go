@@ -43,8 +43,8 @@ type transcriptTurn struct {
 	// ids 是累积的各轮里已经出现过的消息 ID（聊天记录和各轮的「最后消息」）：引用的
 	// 是其中一条时，引用原文不再展开。
 	ids map[string]bool
-	// lastIDs 是各轮「最后消息」的 ID。下一轮它换成短时间戳出现在「最近消息」里，
-	// 文字和当时不一样，按文字认不出是发过的，按 ID 跳过。
+	// lastIDs 是各轮「最后消息」的 ID 和事件键，含同轮补充。下一轮它们换成短时间戳
+	// 出现在「最近消息」里，文字和当时不一样，按文字认不出是发过的，按 ID 跳过。
 	lastIDs map[string]bool
 }
 
@@ -377,9 +377,10 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	sources := map[string]string{}
 	var latest int64
 	var count int
+	var late []transcriptLine
 	continued := false
 	if previous != nil && len(previous.rounds) > 0 {
-		fresh, updates := transcriptFreshLines(recent, previous, lastText)
+		fresh, missed, updates := transcriptFreshLines(recent, previous, lastText)
 		var raw []string
 		for _, line := range fresh {
 			raw = append(raw, line.text)
@@ -403,7 +404,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			for key, text := range previous.sources {
 				sources[key] = text
 			}
-			shown = fresh
+			shown, late = fresh, missed
 			background = append(updates, background...)
 		}
 	}
@@ -439,7 +440,21 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			ids[id] = true
 		}
 	}
+	// 补录过的下一轮不再重复。原文没有写进时间线，所以不进 ids，以后引用它时照常展开。
+	for _, entry := range late {
+		if entry.key != "" {
+			sources[entry.key] = entry.text
+		}
+		seen[entry.text] = true
+	}
 	lastText = transcriptCollapseQuote(lastText, ids)
+	// 同轮补充也已写进这一轮的「最后消息」。它的正文包在 <same_turn_supplement> 里，
+	// 行首取不到 ID，只能按事件键认。
+	for _, message := range turn {
+		if message.SourceKey != "" {
+			lastIDs[string(message.Role)+":"+message.SourceKey] = true
+		}
+	}
 	for _, text := range texts {
 		if id := transcriptLineID(text); id != "" {
 			ids[id] = true
@@ -612,7 +627,8 @@ func transcriptReplyKey(text string) string {
 
 // 续接时跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
 // 迟到的记录和更新只能补充背景，不能越过上一轮的时间重新成为最近消息。
-func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, lastText string) ([]transcriptLine, []string) {
+// late 是本轮补录的行，调用方要记成已出现，否则之后每轮都会再补一次。
+func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, lastText string) (fresh, late []transcriptLine, updates []string) {
 	start := 0
 	for index, line := range recent {
 		if previous.sources[line.key] != "" || previous.seen[line.text] || previous.ids[transcriptLineID(line.text)] || previous.lastIDs[line.key] {
@@ -626,8 +642,6 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 			replies[transcriptReplyKey(reply)] = true
 		}
 	}
-	var fresh []transcriptLine
-	var updates []string
 	for _, line := range recent[start:] {
 		id := transcriptLineID(line.text)
 		old, seen := previous.sources[line.key]
@@ -649,12 +663,13 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 			continue
 		}
 		if line.at > 0 && line.at < previous.latest {
+			late = append(late, line)
 			updates = append(updates, "早前消息补录：\n"+line.text)
 			continue
 		}
 		fresh = append(fresh, line)
 	}
-	return fresh, updates
+	return fresh, late, updates
 }
 
 func transcriptBody(line string) string {
