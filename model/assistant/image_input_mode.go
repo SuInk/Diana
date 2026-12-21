@@ -72,6 +72,15 @@ func (r *Runtime) imageDescriptionsInPrompt(ctx context.Context, cfg BotConfig) 
 	return !r.replyModelsAcceptImages(ctx, store)
 }
 
+// replyImagesConfirmed 报告对话模型是否确认能收图。没有模型配置库时能力未知，算没确认：
+// 识图失败的说明要靠那次描述才知道（见 imageFailureNotice）。
+func (r *Runtime) replyImagesConfirmed(ctx context.Context) bool {
+	r.mu.RLock()
+	store := r.llmStore
+	r.mu.RUnlock()
+	return store != nil && r.replyModelsAcceptImages(ctx, store)
+}
+
 // replyModelsAcceptImages 报告这一轮回复可能用到的每个对话模型都确认能直接收图。
 // 回复规则指定了配置档时只看那一个。
 func (r *Runtime) replyModelsAcceptImages(ctx context.Context, store LLMProfileStore) bool {
@@ -86,14 +95,39 @@ func (r *Runtime) replyModelsAcceptImages(ctx context.Context, store LLMProfileS
 		}
 	} else {
 		// 和真正发请求时（runRawLLMProviderForGroup）取同一份模型分配。
-		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat, r.modelRolesForContext(ctx))
-		if len(profiles) == 0 {
-			profiles = llmProfilesInGroup(set, llm.GroupChat)
-		}
-		if len(profiles) == 0 {
-			profiles = fallbackProfilesForGroup(set, llm.GroupChat)
-		}
+		profiles = r.purposeProfiles(ctx, PurposeReply, llm.GroupChat, set)
 	}
+	return profilesAcceptImages(profiles)
+}
+
+// auditModelsAcceptImages 报告发送审核可能用到的每个模型都确认能收图。没有模型配置库时
+// 审核和对话是同一个模型，照原样给图。
+func (r *Runtime) auditModelsAcceptImages(ctx context.Context) bool {
+	r.mu.RLock()
+	store := r.llmStore
+	r.mu.RUnlock()
+	if store == nil {
+		return true
+	}
+	group := ModelBindingGroupOf(PurposeReplySendAudit)
+	if group == "" {
+		group = llm.GroupIntent
+	}
+	return profilesAcceptImages(r.purposeProfiles(ctx, PurposeReplySendAudit, group, store.Profiles().WithDefaults()))
+}
+
+func (r *Runtime) purposeProfiles(ctx context.Context, purpose, group string, set llm.ProfileSet) []llm.Profile {
+	profiles, _ := r.roleBoundProfiles(purpose, set, group, r.modelRolesForContext(ctx))
+	if len(profiles) == 0 {
+		profiles = llmProfilesInGroup(set, group)
+	}
+	if len(profiles) == 0 {
+		profiles = fallbackProfilesForGroup(set, group)
+	}
+	return profiles
+}
+
+func profilesAcceptImages(profiles []llm.Profile) bool {
 	if len(profiles) == 0 {
 		return false
 	}

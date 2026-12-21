@@ -708,18 +708,8 @@
                     <span class="hint">描述由「媒体解析」写，没单独配时用这里的模型。</span>
                   </label>
                 </div>
-                <!-- 超时和看图方式平时不用动，收成一行摘要；超时填错时自动展开。 -->
-                <details v-if="role.key === 'chat'" class="model-role-extras" :open="chatExtrasOpen || modelRequestTimeoutInvalid" @toggle="chatExtrasOpen = ($event.target as HTMLDetailsElement).open">
-                  <summary>超时 {{ modelRequestTimeoutSummary }} · 看图 {{ imageInputModeLabel }}<span>修改</span></summary>
-                <div class="model-role-params model-request-timeout">
-                  <div class="field">
-                    <label for="bot-model-request-timeout">单次模型请求超时（秒）</label>
-                    <input id="bot-model-request-timeout" v-model.number="modelRequestTimeoutDraft" class="input" type="number" min="0" :max="maximumModelRequestTimeoutSeconds" step="0.001" inputmode="decimal" aria-describedby="bot-model-request-timeout-hint" />
-                    <span id="bot-model-request-timeout-hint" class="hint" title="每次模型请求的最长时间，包含流式接收；0 表示用默认的 5 分钟。每次重试、每个候选各自重新计时，超时就换下一个候选，直到候选全部试完，整条调用不另设总期限。提供商自己配的更短超时仍会先生效。已发送或提交的输出不会因超时重新生成或切换模型。此设置由当前机器人所有文本模型用途共享，不限制整段工具执行；图片生成按提供商的图片超时计时（未配置时同样是 5 分钟），语音和视频任务不受影响。">0 为默认 5 分钟；每次请求单独计时，超时换下一个模型。</span>
-                  </div>
-                </div>
                 <!-- 图片交付方式：对话模型怎么看图，所以跟着对话这一档。 -->
-                <div class="model-role-params">
+                <div v-if="role.key === 'chat'" class="model-role-params">
                   <label class="field">
                     <span>看图方式</span>
                     <AppSelect
@@ -729,7 +719,6 @@
                     />
                   </label>
                 </div>
-                </details>
                   <AppDisclosure :id="`model-description-${role.key}`" class="model-purpose-description" title="用途与调度说明">
                     <p>{{ role.description }}</p>
                     <p v-if="!roleSingleRoute(role.key)">拖动模型即可调整调用顺序，具体选择方式由调度模式决定。</p>
@@ -752,6 +741,11 @@
               <div class="field wide">
                 <AppSwitch v-model="form.llm_streaming_enabled">流式调用模型（默认开启）</AppSwitch>
                 <span class="hint">边生成边接收，Telegram 私聊能看到回复逐字出现；服务不支持时自动关掉。</span>
+              </div>
+              <div class="field">
+                <label for="bot-model-request-timeout">单次模型请求超时（秒）</label>
+                <input id="bot-model-request-timeout" v-model.number="modelRequestTimeoutDraft" class="input" type="number" min="0" :max="maximumModelRequestTimeoutSeconds" step="0.001" inputmode="decimal" aria-describedby="bot-model-request-timeout-hint" />
+                <span id="bot-model-request-timeout-hint" class="hint" title="每次模型请求的最长时间，包含流式接收；0 表示用默认的 5 分钟。每次重试、每个候选各自重新计时，超时就换下一个候选，直到候选全部试完，整条调用不另设总期限。提供商自己配的更短超时仍会先生效。已发送或提交的输出不会因超时重新生成或切换模型。此设置由当前机器人所有文本模型用途共享，不限制整段工具执行；图片生成按提供商的图片超时计时（未配置时同样是 5 分钟），语音和视频任务不受影响。">0 为默认 5 分钟；每次请求单独计时，超时换下一个模型。</span>
               </div>
               <div class="field">
                 <label for="bot-model-disclosure">谁能问出所用模型</label>
@@ -4298,21 +4292,6 @@ function shortHealthLabel(label: string): string {
   return label.replace("冷却中", "冷却").replace(/ · (\d{2}:\d{2}):\d{2} 恢复/, "至 $1");
 }
 
-const chatExtrasOpen = ref(false);
-const modelRequestTimeoutInvalid = computed(() => {
-  try {
-    modelRequestTimeoutMilliseconds(modelRequestTimeoutDraft.value);
-    return false;
-  } catch {
-    return true;
-  }
-});
-const modelRequestTimeoutSummary = computed(() => {
-  const value = Number(modelRequestTimeoutDraft.value);
-  return modelRequestTimeoutInvalid.value ? "无效" : !value ? "不限" : `${value} 秒`;
-});
-const imageInputModeLabel = computed(() => String(imageInputModeOptions.find((option) => option.value === (form.value?.image_input_mode ?? "auto"))?.label ?? "自动").replace(/（.*）$/, ""));
-
 async function onModelPurposeKeydown(role: RoleKey, event: KeyboardEvent): Promise<void> {
   const rows = modelNavItems.value.flatMap((item) => (item.kind === "row" ? [item.role.key] : []));
   const index = rows.indexOf(role);
@@ -5395,8 +5374,8 @@ async function save(): Promise<void> {
     modelRequestTimeoutMS = modelRequestTimeoutMilliseconds(modelRequestTimeoutDraft.value);
   } catch (error) {
     editorTab.value = "model";
-    selectedModelRole.value = "chat";
     toastError(error instanceof Error ? error.message : "单次模型请求超时无效");
+    void nextTick(() => document.getElementById("bot-model-request-timeout")?.focus());
     return;
   }
   const submittedTimeoutDraft = modelRequestTimeoutDraft.value;

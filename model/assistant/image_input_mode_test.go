@@ -506,3 +506,18 @@ func TestImageDeliveryFollowsReplyProfileOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyAuditOnlyAttachesImagesToVisionModels(t *testing.T) {
+	for _, tc := range []struct {
+		modalities []string
+		want       bool
+	}{{[]string{"text", "image"}, true}, {[]string{"text"}, false}} {
+		r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), imageInputModeTestStoreWith(tc.modalities...), nil, nil, nil)
+		if got := r.auditModelsAcceptImages(context.Background()); got != tc.want {
+			t.Fatalf("modalities=%v accept=%v", tc.modalities, got)
+		}
+	}
+	if !NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil).auditModelsAcceptImages(context.Background()) {
+		t.Fatal("没有模型配置库时应照原样给图")
+	}
+}

@@ -854,13 +854,7 @@ code {
   font-family: var(--font-mono);
 }
 
-/* 超时和看图方式、搜索选项收成一行摘要，点开再改。 */
-.model-role-extras {
-  margin-top: 14px;
-  font-size: 12.5px;
-}
-
-.model-role-extras > summary,
+/* 搜索选项收成一行摘要，点开再改。 */
 .search-routing-options > summary {
   display: inline-flex;
   align-items: center;
@@ -874,13 +868,11 @@ code {
   color: var(--text-secondary);
 }
 
-.model-role-extras > summary::-webkit-details-marker,
 .search-routing-options > summary::-webkit-details-marker {
   display: none;
 }
 
 /* 用和「用途与调度说明」一样的箭头，焦点框只包住文字，不再撑满整行越出卡片。 */
-.model-role-extras > summary::before,
 .search-routing-options > summary::before {
   content: "";
   flex: none;
@@ -892,26 +884,20 @@ code {
   transition: transform 0.18s ease;
 }
 
-.model-role-extras[open] > summary::before,
 .search-routing-options[open] > summary::before {
   transform: rotate(45deg);
 }
 
-.model-role-extras > summary:hover,
 .search-routing-options > summary:hover {
   background: var(--surface-2);
   color: var(--text);
 }
 
-.model-role-extras > summary span,
 .search-routing-options > summary span {
   margin-left: 3px;
   color: var(--accent);
 }
 
-.model-role-extras[open] > summary {
-  margin-bottom: 10px;
-}
 .model-route-order-cell {
   color: var(--muted);
   font-size: 11px;
@@ -1190,10 +1176,6 @@ code {
   font-size: 12px;
 }
 
-.model-request-timeout .field {
-  grid-column: 1 / -1;
-}
-
 /* 自定义语音请求的模板要整行宽，JSON 才看得全。 */
 .model-role-params .model-role-param-wide {
   grid-column: 1 / -1;
@@ -1201,10 +1183,6 @@ code {
 
 .model-role-params .field .hint {
   font-size: 11px;
-}
-
-.model-request-timeout input {
-  max-width: 220px;
 }
 
 .model-role-desc {
