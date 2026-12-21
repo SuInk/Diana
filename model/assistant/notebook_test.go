@@ -62,6 +62,7 @@ func (s *memoryNotebookStore) UpsertNotebookEntry(_ context.Context, request Not
 			CreatedAt:    request.Now,
 		}
 	}
+	entry.Kind = NormalizeNotebookKind(string(request.Kind))
 	entry.Term = request.Term
 	entry.Aliases = NormalizeNotebookAliases(request.Term, request.Aliases)
 	entry.Meaning = request.Meaning
@@ -312,6 +313,72 @@ func TestNotebookContextSkipsNoisyAutoLearnedEntries(t *testing.T) {
 	}
 	if block := runtime.notebookContext(ctx, notebookTestEvent("10005", text), text); !strings.Contains(block, "群里约定的暗号") {
 		t.Fatalf("手动词条应当注入: %q", block)
+	}
+}
+
+// 待办只在当事人在场时进上下文：别人随口提到触发词，不该翻出不相干的旧账。
+func TestNotebookContextInjectsTodoOnlyWhenPartyPresent(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := newNotebookRuntime(t, store)
+	ctx := context.Background()
+	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		ScopeKey: "group:20002", Kind: NotebookKindTodo, Term: "小北欠一块草莓蛋糕", Aliases: []string{"草莓蛋糕"},
+		Meaning: "小北把小南认错了，许诺赔一块", EditorUserID: "10006", EditorName: "小北", Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text := "请你吃草莓蛋糕"
+	at := func(id string) MessageSegment {
+		return MessageSegment{Type: "at", Data: map[string]string{"qq": id}}
+	}
+	for _, tc := range []struct {
+		name   string
+		userID string
+		edit   func(*MessageEvent)
+		want   bool
+	}{
+		{"无关的人", "10005", nil, false},
+		{"无关的人 @ 机器人", "10005", func(e *MessageEvent) { e.Segments = append(e.Segments, at("10000")) }, false},
+		{"昵称只出现在正文里", "10005", func(e *MessageEvent) { e.SenderName = "小南" }, false},
+		{"记下的人在说话", "10006", nil, true},
+		{"@ 了当事人", "10005", func(e *MessageEvent) { e.Segments = append(e.Segments, at("10006")) }, true},
+		{"引用了当事人", "10005", func(e *MessageEvent) { e.Quoted = &QuotedMessage{UserID: "10006", RawMessage: "嗯"} }, true},
+		{"标题写着发言者", "10007", func(e *MessageEvent) { e.SenderName = "小北" }, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := notebookTestEvent(tc.userID, text)
+			if tc.edit != nil {
+				tc.edit(&event)
+			}
+			if got := runtime.notebookContext(ctx, event, text) != ""; got != tc.want {
+				t.Fatalf("注入 = %v, want %v", got, tc.want)
+			}
+			if got := runtime.notebookContextForRouting(ctx, event, text) != ""; got != tc.want {
+				t.Fatalf("接话判断注入 = %v, want %v", got, tc.want)
+			}
+			// 没注入的待办，主动搜聊天记录时仍要能带出来；注入过的不重复给。
+			lookup := &historyRelatedLookup{runtime: runtime, event: event}
+			hits := lookup.notInjectedNotebook(lookup.recallNotebook(ctx, "草莓蛋糕", "", 5))
+			if got := len(hits) == 0; got != tc.want {
+				t.Fatalf("related 去重 = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// 控制台写的待办认不出当事人，照常注入。
+func TestNotebookContextKeepsConsoleTodo(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := newNotebookRuntime(t, store)
+	ctx := context.Background()
+	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		ScopeKey: "group:20002", Kind: NotebookKindTodo, Term: "周五开黑", Aliases: []string{"开黑"},
+		Meaning: "周五晚上一起", EditorUserID: NotebookConsoleEditorID, Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.notebookContext(ctx, notebookTestEvent("10005", "开黑吗"), "开黑吗") == "" {
+		t.Fatal("控制台写的待办应当照常注入")
 	}
 }
 

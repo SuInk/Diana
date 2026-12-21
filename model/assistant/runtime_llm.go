@@ -1340,6 +1340,12 @@ func currentMessageIDTag(event MessageEvent) string {
 	return "<message_id value=\"" + id + "\"/>"
 }
 
+// chatInTurnAsHistory 报告同轮消息是否按聊天记录的样子写。自定义过补充说明的照旧用标签包着，
+// 不然那句说明就丢了。
+func chatInTurnAsHistory(chatIn bool, overrides PromptOverrides) bool {
+	return chatIn && !overrides.isCustomized(promptNoteSupplementSpec)
+}
+
 func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn bool, overrides PromptOverrides) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
@@ -1356,10 +1362,11 @@ func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn boo
 	if quoted := eventQuotePromptText(event); quoted != "" {
 		text += "\n" + quoted
 	}
-	note := overrides.text(promptNoteSupplementSpec)
-	if chatIn && !overrides.isCustomized(promptNoteSupplementSpec) {
-		note = "结合上下文理解，后面的明确纠正为准。"
+	if chatInTurnAsHistory(chatIn, overrides) {
+		// 旁听时这几条只是群里的闲聊，写成普通聊天行，见 transcriptChatGroup。
+		return historyLinePrefix(event) + promptSenderIdentity(event) + ": " + text
 	}
+	note := overrides.text(promptNoteSupplementSpec)
 	return "<same_turn_supplement>\n当前同轮补充消息，" + note + "\n" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text + "\n</same_turn_supplement>"
 }
 

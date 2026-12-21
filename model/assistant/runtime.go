@@ -2666,6 +2666,12 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
 			return "merged_into_reply", nil
 		}
+		if r.chatInPreemptedInQueue(ctx, event) {
+			record := r.decisionEventRecord(event, text, "superseded_proactive_own_reply")
+			record.Reason = chatInPreemptedReason
+			r.record(record)
+			return "superseded_proactive_own_reply", nil
+		}
 		// 排在别的轮后面：预处理时取的历史里还没有那一轮的回复，按现在的重新取。
 		history, _ := r.sessionContextHistory(event)
 		event.replyHistory, event.replyHistoryLoaded = history, true

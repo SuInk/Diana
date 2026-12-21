@@ -75,6 +75,15 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 	if err != nil {
 		return nil, err
 	}
+	// 拼当前消息时又收到直接找机器人的补充，或有补充只能接在触发消息正文里：触发消息
+	// 不能再挪进聊天记录，不然要回答的话会跟着沉下去。
+	if !out.chatIn || len(filterUnrenderedTurnCandidates(out.supplements, rendered)) > 0 {
+		for i := range messages {
+			if messages[i].ContextGroup == transcriptChatGroup {
+				messages[i].ContextGroup = transcriptTurnGroup
+			}
+		}
+	}
 	if calendar.Content != "" {
 		messages = append(messages, calendar)
 	}
@@ -459,6 +468,9 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		}
 		turnMessage.Priority = llm.MessagePriorityCurrent
 		turnMessage.ContextGroup = transcriptTurnGroup
+		if chatInTurnAsHistory(chatIn, cfg.PromptOverrides) {
+			turnMessage.ContextGroup = transcriptChatGroup
+		}
 		turnMessage.HistoryTime = candidateEvent.Time
 		turnMessage.SourceKey = messageHistoryDedupeKey(candidateEvent)
 		if runtimeLLMMessageEmpty(turnMessage) {
