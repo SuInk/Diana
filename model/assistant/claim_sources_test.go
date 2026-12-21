@@ -4,11 +4,13 @@
 package assistant
 
 import (
+	stdcontext "context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestClaimSourcesSurviveIntoTheNextTurn(t *testing.T) {
@@ -165,5 +167,52 @@ func TestClaimSourcesKeepNewestAcrossRuns(t *testing.T) {
 	}
 	if second > first {
 		t.Fatalf("最近一轮的来源应排在前面：%q", context)
+	}
+}
+
+// 2026-12-21 生产：来源清单标成常驻资料、排在聊天记录前面，相邻两次主回复 496 对里变了
+// 60 次，每变一次后面的聊天记录都接不上前缀缓存。清单变了，聊天记录及其之前的部分要逐字不变。
+func TestClaimSourcesDoNotBreakHistoryPrefix(t *testing.T) {
+	runtime := &Runtime{plugins: NewDefaultPluginManager(), recentClaimSources: map[string][]claimSourceRecord{}}
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "42"}
+	build := func() []llm.Message {
+		in := &replyContextInput{preload: &promptContextPreload{}}
+		background, _, _ := runtime.replyBackground(stdcontext.Background(), event, in, true, semanticReferencePromptContext{})
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: "人设"},
+			{Role: llm.RoleUser, Content: "词条", ContextGroup: transcriptStableGroup + "entity_index"},
+			{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 早", SourceKey: "k1"},
+		}
+		messages = append(messages, background...)
+		messages = append(messages,
+			llm.Message{Role: llm.RoleUser, Content: "<status>本轮</status>", Transient: true},
+			llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 链接呢", Priority: llm.MessagePriorityCurrent})
+		return buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget).messages
+	}
+	before := build()
+	const url = "https://official.example/commit/abc123"
+	runtime.rememberClaimSources(event, []agent.SourceReference{{URL: url, Title: "提交页"}})
+	after := build()
+
+	history := -1
+	for index, message := range after {
+		if strings.HasPrefix(message.Content, "# "+replyRecentTitle+"\n") {
+			history = index
+		}
+	}
+	if history < 0 || len(before) <= history {
+		t.Fatalf("没有单独的聊天记录: %#v", after)
+	}
+	for index := 0; index <= history; index++ {
+		if before[index].Content != after[index].Content {
+			t.Fatalf("来源清单改动了第 %d 条前缀:\n%s\n---\n%s", index, before[index].Content, after[index].Content)
+		}
+	}
+	found := false
+	for _, message := range after[history+1:] {
+		found = found || strings.Contains(message.Content, url)
+	}
+	if !found {
+		t.Fatalf("来源清单要跟在聊天记录后面: %#v", after)
 	}
 }

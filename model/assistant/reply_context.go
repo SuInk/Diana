@@ -386,12 +386,9 @@ func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *r
 	thread, usage := replyThreadContext(p.sessionThread, window)
 	add(thread, llm.MessagePrioritySummary, true)
 	add(r.replyLinkPolicyContext(event), llm.MessagePriorityMemory, false)
-	if sources := r.claimSourceContext(event); sources != "" {
-		background = append(background, llm.Message{
-			Role: llm.RoleUser, Content: sources, Priority: llm.MessagePriorityMemory,
-			AtomicText: true, ContextGroup: transcriptStableGroup + "claim_sources",
-		})
-	}
+	// 来源清单搜一次、过期一条就变，不能标成常驻资料：那一段排在聊天记录前面，一变后面的
+	// 聊天记录全部接不上前缀缓存。作为本轮背景接在聊天记录后面，也不随历史留到后面几轮。
+	add(r.claimSourceContext(event), llm.MessagePriorityMemory, false)
 	const summaryPrefix = "<earlier_summary>\n较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要。\n"
 	budget := contextShareBudget(window, compressedSummaryTokenShare) - llm.EstimateTextTokens(summaryPrefix)
 	summary, recompressed := r.promptContextSummary(event, p.sessionThread, budget)
