@@ -1124,7 +1124,7 @@ func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotCo
 	if text == "" {
 		return ""
 	}
-	if quoted := quotedPromptText(event.Quoted); quoted != "" {
+	if quoted := eventQuotePromptText(event); quoted != "" {
 		text += "\n" + quoted
 	}
 	return historyLinePrefix(event) + historySenderIdentity(event, configs...) + historySenderTag(event, configs...) + ": " + text
@@ -1160,7 +1160,7 @@ func historyMediaPromptText(event MessageEvent, descriptions []string, withText 
 	}
 	if !withText {
 		text = ""
-	} else if quoted := quotedPromptText(event.Quoted); quoted != "" {
+	} else if quoted := eventQuotePromptText(event); quoted != "" {
 		quoted = rawMessageWithoutImagePlaceholders(quoted)
 		if text != "" {
 			text += "\n"
@@ -1353,7 +1353,7 @@ func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn boo
 	if text == "" {
 		return ""
 	}
-	if quoted := quotedPromptText(event.Quoted); quoted != "" {
+	if quoted := eventQuotePromptText(event); quoted != "" {
 		text += "\n" + quoted
 	}
 	note := overrides.text(promptNoteSupplementSpec)
@@ -1408,6 +1408,16 @@ const (
 	quotedMessageTag     = "quoted_message"
 	resolvedReferenceTag = "resolved_reference"
 )
+
+// eventQuotePromptText 是给主回复看的引用原文。引用的是机器人自己的旧发言时去掉 www，
+// 和历史里那一份一样，否则清掉的口癖又从引用里带回来。
+func eventQuotePromptText(event MessageEvent) string {
+	text := quotedPromptText(event.Quoted)
+	if text == "" || strings.TrimSpace(event.SelfID) == "" || strings.TrimSpace(event.Quoted.UserID) != strings.TrimSpace(event.SelfID) {
+		return text
+	}
+	return stripOwnHistoryLaugh(text)
+}
 
 func quotedPromptText(quoted *QuotedMessage) string {
 	if quoted == nil {

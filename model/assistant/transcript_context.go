@@ -615,14 +615,14 @@ func transcriptReplyText(text string) string {
 }
 
 // transcriptReplyKey 认同一句回复：发出去时可能在逗号处拆成几条气泡，群历史里
-// 是换行，上一轮记的是逗号。12-14 生产里同一句因此在上下文里出现了两遍。
+// 是换行，上一轮记的是逗号。历史那份还去掉了 www，两边都清一次再比。12-14 生产里同一句因此在上下文里出现了两遍。
 func transcriptReplyKey(text string) string {
 	return strings.Map(func(char rune) rune {
 		if unicode.IsSpace(char) || unicode.IsPunct(char) {
 			return -1
 		}
 		return char
-	}, transcriptReplyText(text))
+	}, transcriptReplyText(stripOwnHistoryLaugh(text)))
 }
 
 // 续接时跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
