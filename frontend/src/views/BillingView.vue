@@ -101,7 +101,7 @@
                 <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
                 <span>{{ money(buckets[hoverBar].total_micros) }}</span>
                 <small v-if="buckets[hoverBar].plan_reference_micros">其中套餐折算 {{ money(buckets[hoverBar].plan_reference_micros) }}</small>
-                <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatTokens(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
+                <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatCompactNumber(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
               </div>
             </div>
           </div>
@@ -118,14 +118,14 @@
                     <span class="mono">{{ row.key || "未知模型" }}</span>
                     <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
                     <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
-                    <small class="narrow-only">{{ share(row.total_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
+                    <small class="narrow-only">{{ share(row.total_micros) }} · {{ formatCompactNumber(row.input_tokens + row.output_tokens) }} Token</small>
                   </td>
                   <td><strong>{{ money(row.total_micros) }}</strong></td>
                   <td class="col-wide">{{ share(row.total_micros) }}</td>
                   <td>{{ formatCount(row.calls) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.input_tokens) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.output_tokens) }}</td>
-                  <td class="col-wide">{{ formatTokens(row.cached_input_tokens) }}</td>
+                  <td class="col-wide" :title="formatCount(row.input_tokens)">{{ formatCompactNumber(row.input_tokens) }}</td>
+                  <td class="col-wide" :title="formatCount(row.output_tokens)">{{ formatCompactNumber(row.output_tokens) }}</td>
+                  <td class="col-wide" :title="formatCount(row.cached_input_tokens)">{{ formatCompactNumber(row.cached_input_tokens) }}</td>
                 </tr>
                 <tr v-if="overview && !overview.by_model.length"><td colspan="7" class="muted">暂无记录</td></tr>
               </tbody>
@@ -357,6 +357,7 @@ import {
   billingExtraRanges, billingQuickRanges, bucketDailyCosts, displayToUSD, formatLocalDay, formatMoney, formatUnitPrice,
   projectPeriodSpend, resolveBillingRange, usdToDisplay, type BillingRangeKey
 } from "../lib/billing";
+import { formatCompactNumber } from "../lib/format";
 import { usagePurposeLabel } from "../lib/llm-usage";
 import { toastError, toastSuccess } from "../lib/toast";
 
@@ -422,12 +423,6 @@ const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney
 const currencySymbol = computed(() => (draft.value?.currency === "CNY" ? "¥" : "$"));
 const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
 const formatCount = (value: number) => value.toLocaleString("zh-CN");
-function formatTokens(value: number): string {
-  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
-  if (value >= 1e4) return `${(value / 1e3).toFixed(1)}K`;
-  return formatCount(value);
-}
 function callsFoot(amount?: BillingAmount): string {
   return amount ? `${formatCount(amount.calls)} 次调用` : "";
 }

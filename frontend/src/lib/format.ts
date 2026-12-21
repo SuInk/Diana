@@ -82,26 +82,26 @@ export function formatNumber(value: number | undefined | null): string {
   return value.toLocaleString("zh-CN");
 }
 
+/**
+ * 大数字缩写用的语言：浏览器的语言列表里有中文就按万/亿（繁体萬/億），否则一律 K/M/B。
+ * 看整个列表而不是只看首选：界面只有中文，首选英文、次选中文的人读的也是中文。
+ */
+export function compactLocale(languages: readonly string[] = typeof navigator === "undefined" ? [] : navigator.languages ?? []): string {
+  if (!languages.length) return "zh-CN";
+  return languages.find((language) => /^zh\b/i.test(language)) ?? "en-US";
+}
+
 // Token 这类数字动辄七八位，逐位数「这是一百三十八万还是一千三百八十万」是读不出来的。
-// 按 K/M/B 收成三位以内，和各家模型计费页、控制台的写法一致；原始数字放在 hint 里。
-export function formatCompactNumber(value: number | undefined | null): string {
+// 收成三位有效数字，单位跟浏览器语言走；完整数字由调用处放进悬停提示或 hint。
+// 中文不足一万时照原样给，写成 0.12 万反而难读。
+export function formatCompactNumber(value: number | undefined | null, locale = compactLocale()): string {
   if (value === undefined || value === null || !Number.isFinite(value)) {
     return "0";
   }
-  const magnitude = Math.abs(value);
-  if (magnitude < 1000) {
+  if (Math.abs(value) < (/^zh\b/i.test(locale) ? 10_000 : 1000)) {
     return formatNumber(value);
   }
-  const units = [
-    { limit: 1e9, suffix: "B" },
-    { limit: 1e6, suffix: "M" },
-    { limit: 1e3, suffix: "K" }
-  ];
-  const unit = units.find((entry) => magnitude >= entry.limit) ?? units[units.length - 1];
-  const amount = value / unit.limit;
-  // 三位有效数字：99.9K 之后进位成 0.1M 反而更难比较，所以整数位越多小数位越少。
-  const digits = Math.abs(amount) >= 100 ? 0 : Math.abs(amount) >= 10 ? 1 : 2;
-  return `${amount.toFixed(digits)}${unit.suffix}`;
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumSignificantDigits: 3 }).format(value);
 }
 
 export function formatBytes(value: number | undefined | null): string {

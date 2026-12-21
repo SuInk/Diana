@@ -121,6 +121,7 @@
           :label="`${cardRangeLabel} Token`"
           :loading="cardsLoading"
           :value="formatCompactNumber(selectedUsage?.total_tokens ?? 0)"
+          :hint="`${formatNumber(selectedUsage?.total_tokens ?? 0)} Token`"
           :foot="llmUsageFoot"
           clickable
           @activate="openDetail = 'usage'"
