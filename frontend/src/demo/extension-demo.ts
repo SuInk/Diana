@@ -1,9 +1,9 @@
 import type { ManagedExtension } from '../api';
 
-const entries: Array<ManagedExtension & {content?:string;config?:Record<string,any>;preset?:string;preset_transport?:string;preset_values?:Record<string,string>}> = [
+const entries: Array<ManagedExtension & {content?:string;files?:Record<string,string>;config?:Record<string,any>;preset?:string;preset_transport?:string;preset_values?:Record<string,string>}> = [
   {kind:'skill',id:'skill:bot-protocol',name:'bot-protocol',description:'平台群操作与 Diana 回复设置',source:'builtin:bot-protocol',managed:false,enabled:true,content:'---\nname: bot-protocol\ndescription: 平台协议与回复配置\n---\n使用平台协议工具查询群信息，使用 bot_config 修改回复设置。'},
   {kind:'skill',id:'skill:daily-summary',name:'daily-summary',description:'整理讨论中的待办与结论',source:'managed',managed:true,enabled:true,keywords:['总结','待办'],content:'---\nname: daily-summary\ndescription: 整理讨论中的待办与结论\n---\n根据提供的讨论内容整理待办。'},
-  {kind:'skill',id:'skill:release-notes',name:'release-notes',description:'按仓库发布记录整理更新说明',source:'managed',managed:true,enabled:true,bundled:true,content:'---\nname: release-notes\ndescription: 按仓库发布记录整理更新说明\n---\n用 browser_render 读取 releases 页面，再按模板整理。'},
+  {kind:'skill',id:'skill:release-notes',name:'release-notes',description:'按仓库发布记录整理更新说明',source:'managed',managed:true,enabled:true,bundled:true,content:'---\nname: release-notes\ndescription: 按仓库发布记录整理更新说明\n---\n先用 `run_skill_script` 执行 `scripts/collect_notes.py` 汇总提交分组，再结合 `references/template.md` 整理发布说明。',files:{'scripts/collect_notes.py':'#!/usr/bin/env python3\nimport json\nimport sys\n\n\ndef main() -> None:\n    tag = sys.argv[1] if len(sys.argv) > 1 else "v0.1.0"\n    print(json.dumps({"tag": tag, "sections": ["新增功能", "优化改进", "Bug 修复"]}, ensure_ascii=False))\n\n\nif __name__ == "__main__":\n    main()\n','references/template.md':'# 发布说明模板\n\n- 版本定位摘要\n- 新增功能\n- 优化改进\n- Bug 修复\n'}},
   {kind:'mcp',id:'mcp:notes',name:'notes',description:'演示笔记服务',source:'https://example.com/mcp',transport:'streamable_http',managed:true,enabled:true,config:{url:'https://example.com/mcp',headers:{},env:{},enabled:true,startup_timeout_sec:20,tool_timeout_sec:60}},
 ];
 const overrides:Record<string,Record<string,boolean>>={};
@@ -52,7 +52,7 @@ const demoMCPPresets=[{
 
 export function extensionDemoResponse(method:string,profile:string,body:Record<string,any>,profileIDs:string[]=[]){
  const operation=method==='GET'?'list':body.operation;
- if(operation==='list')return {items:entries.map(({content,config,...item})=>({...item,enabled:item.kind==='mcp'?(overrides[profile]?.[item.id]??item.enabled):item.enabled&&(overrides[profile]?.[item.id]??true),...(!profile&&item.kind==='skill'&&profileIDs.length?{enabled_profiles:profileIDs.filter(id=>item.enabled&&(overrides[id]?.[item.id]??true)).length,profile_count:profileIDs.length}:{}),...(profile?{members_enabled:memberAccess[profile]?.[item.id]??false,...(residency[profile]?.[item.id]!==undefined?{resident:residency[profile][item.id]}:{}),...(memberAudience[profile]?.[item.id]?{member_audience:memberAudience[profile][item.id]}:{})}:{})}))};
+ if(operation==='list')return {items:entries.map(({content,files,config,...item})=>({...item,enabled:item.kind==='mcp'?(overrides[profile]?.[item.id]??item.enabled):item.enabled&&(overrides[profile]?.[item.id]??true),...(!profile&&item.kind==='skill'&&profileIDs.length?{enabled_profiles:profileIDs.filter(id=>item.enabled&&(overrides[id]?.[item.id]??true)).length,profile_count:profileIDs.length}:{}),...(profile?{members_enabled:memberAccess[profile]?.[item.id]??false,...(residency[profile]?.[item.id]!==undefined?{resident:residency[profile][item.id]}:{}),...(memberAudience[profile]?.[item.id]?{member_audience:memberAudience[profile][item.id]}:{})}:{})}))};
  if(operation==='residency'){
   const item=entries.find(i=>i.kind===body.kind&&i.name===body.name);if(!item)throw Error('扩展不存在');
   const values=residency[profile||body.profile_id]??={};
@@ -81,7 +81,19 @@ export function extensionDemoResponse(method:string,profile:string,body:Record<s
  // 演示站不连任何外部服务，也就没法真的验令牌——照实说，不伪造一个「验过了」。
  if(operation==='verify')return {verified:false,supported:false,message:'演示模式不连接外部服务，无法检测令牌，请在真实部署中检测'};
  const item=entries.find(i=>i.kind===body.kind&&i.name===body.name);
- if(operation==='read'){if(!item)throw Error('扩展不存在');return item.kind==='skill'?{content:item.content,managed:item.managed}:{config:item.config,configured_headers:Object.keys(item.config?.headers||{}),configured_env:Object.keys(item.config?.env||{}),...(item.preset?{preset:item.preset,preset_transport:item.preset_transport,preset_values:item.preset_values}:{})}}
+ if(operation==='read'){
+  if(!item)throw Error('扩展不存在');
+  if(item.kind==='skill'){
+   if(body.path){
+    const text=item.files?.[String(body.path)];
+    if(text===undefined)throw Error(`文件 ${body.path} 不存在`);
+    return {path:String(body.path),size:text.length,editable:true,content:text};
+   }
+   const filePaths=Object.keys(item.files||{}).sort();
+   return {content:item.content,managed:item.managed,bundled:filePaths.length>0,files:filePaths,file_entries:filePaths.map(p=>({path:p,size:(item.files?.[p]||'').length,editable:true}))};
+  }
+  return {config:item.config,configured_headers:Object.keys(item.config?.headers||{}),configured_env:Object.keys(item.config?.env||{}),...(item.preset?{preset:item.preset,preset_transport:item.preset_transport,preset_values:item.preset_values}:{})};
+ }
  if(operation==='reveal'){if(!item)throw Error('扩展不存在');return {url:item.config?.url||'',headers:item.config?.headers||{},env:item.config?.env||{},preset_values:item.preset_values||{},preset_secrets:{}}}
  if(operation==='test')throw Error('演示模式不连接外部 MCP，请在真实部署中测试');
  if(operation==='enabled'&&item?.kind==='mcp'&&!body.profile_id){item.enabled=body.enabled;for(const values of Object.values(overrides))delete values[item.id];return {ok:true}}
@@ -91,10 +103,28 @@ export function extensionDemoResponse(method:string,profile:string,body:Record<s
  if(operation==='audience'){if(!item)throw Error('扩展不存在');if(!body.profile_id)throw Error('请选择机器人');const users=(body.audience?.users||[]).filter(Boolean),groups=(body.audience?.groups||[]).filter(Boolean);const minRole=body.audience?.min_role||'';if(minRole&&minRole!=='admin')throw Error('身份门槛只支持 admin');const store=(memberAudience[body.profile_id]??={});if(users.length||groups.length||minRole)store[item.id]={...(minRole?{min_role:minRole}:{}),users,groups};else delete store[item.id];return {ok:true}}
  if(operation==='delete'){if(!item?.managed)throw Error('只读扩展不能删除');entries.splice(entries.indexOf(item),1);return {ok:true}}
  if(operation==='save'){
-  if(body.source_url)throw Error('演示模式请直接导入 SKILL.md 正文');
-  const name=body.name||body.content?.match(/^name:\s*(.+)$/m)?.[1];if(!name)throw Error('请填写名称');
+  if(body.source_url)throw Error('演示模式请直接导入 SKILL.md 或本地 ZIP 压缩包');
+  if(body.kind==='skill'){
+   if(body.archive_base64){
+    const name=body.name||'uploaded-skill';
+    if(item&&!item.managed)throw Error('只读扩展不能编辑');if(item&&!body.replace)throw Error('名称已存在');
+    const next={kind:'skill' as const,id:`skill:${name}`,name,description:'从本地 ZIP 导入的演示技能包',source:'upload:zip',managed:true,enabled:true,bundled:true,content:`---\nname: ${name}\ndescription: 从本地 ZIP 导入的演示技能包\n---\n使用 \`run_skill_script\` 执行打包脚本。`,files:{'scripts/main.py':'#!/usr/bin/env python3\nprint("ok from zip")\n'}};
+    if(item)Object.assign(item,next);else entries.push(next);
+    return {ok:true};
+   }
+   const name=body.name||body.content?.match(/^name:\s*(.+)$/m)?.[1];if(!name)throw Error('请填写名称');
+   if(item&&!item.managed)throw Error('只读扩展不能编辑');if(item&&!body.replace)throw Error('名称已存在');
+   const mergedFiles:Record<string,string>={...(item?.files||{})};
+   for(const del of (body.delete_files||[]))delete mergedFiles[String(del)];
+   for(const [rel,val] of Object.entries(body.files||{}))mergedFiles[rel]=String(val);
+   const next={kind:'skill' as const,id:`skill:${name}`,name,description:body.content?.match(/^description:\s*(.+)$/m)?.[1]||'',source:item?.source||'managed',managed:true,enabled:item?.enabled??true,bundled:Object.keys(mergedFiles).length>0,content:body.content,files:mergedFiles};
+   if(item)Object.assign(item,next);else entries.push(next);
+   return {ok:true};
+  }
+  const name=body.name;if(!name)throw Error('请填写名称');
   if(item&&!item.managed)throw Error('只读扩展不能编辑');if(item&&!body.replace)throw Error('名称已存在');
-  const next={kind:body.kind,id:`${body.kind}:${name}`,name,description:body.kind==='skill'?body.content?.match(/^description:\s*(.+)$/m)?.[1]:'',source:body.config?.url||'managed',managed:true,enabled:true,content:body.content,config:body.config,transport:body.config?.command?'stdio':'streamable_http'};
+  const normalizedTransport=body.config?.command?'stdio':body.config?.transport==='sse'?'sse':'streamable_http';
+  const next={kind:body.kind,id:`${body.kind}:${name}`,name,description:'',source:body.config?.url||(body.config?.command?String(body.config.command).split(/[\\/]/).pop():'managed'),managed:true,enabled:body.config?.enabled!==false,config:body.config,transport:normalizedTransport};
   if(item)Object.assign(item,next);else entries.push(next);return {ok:true};
  }
  throw Error('不支持的操作');

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -26,12 +27,17 @@ type ExtensionAdminRequest struct {
 	ProfileID string `json:"profile_id,omitempty"`
 	// ProfileIDs 是调用方（WebUI）补上的现有机器人列表，只在不带 ProfileID 时用：
 	// list 据此给 skill 算「几台开着」，enabled 据此给每台统一写开关。不从请求体读。
-	ProfileIDs []string       `json:"-"`
-	Enabled    bool           `json:"enabled"`
-	Content    string         `json:"content,omitempty"`
-	SourceURL  string         `json:"source_url,omitempty"`
-	Replace    bool           `json:"replace,omitempty"`
-	Config     map[string]any `json:"config,omitempty"`
+	ProfileIDs    []string          `json:"-"`
+	Enabled       bool              `json:"enabled"`
+	Content       string            `json:"content,omitempty"`
+	SourceURL     string            `json:"source_url,omitempty"`
+	ArchiveBase64 string            `json:"archive_base64,omitempty"`
+	Subdir        string            `json:"subdir,omitempty"`
+	Path          string            `json:"path,omitempty"`
+	Files         map[string]string `json:"files,omitempty"`
+	DeleteFiles   []string          `json:"delete_files,omitempty"`
+	Replace       bool              `json:"replace,omitempty"`
+	Config        map[string]any    `json:"config,omitempty"`
 	// Preset/Transport/Values 让 save 和 verify 按内置模板拼出 Config，拼完之后和
 	// 手填的配置走同一条路。Action 目前只有 presets 用：list（默认）/ hide / show。
 	Action    string            `json:"action,omitempty"`
@@ -266,6 +272,12 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 		case "read":
 			for _, skill := range m.Skills() {
 				if skill.Name == req.Name {
+					if strings.TrimSpace(req.Path) != "" {
+						if skill.Content != "" && !filepath.IsAbs(skill.Path) {
+							return nil, fmt.Errorf("内置 Skill 不包含附带文件")
+						}
+						return readSkillBundledFileForAdmin(filepath.Dir(skill.Path), req.Path)
+					}
 					content := skill.Content
 					if content == "" {
 						data, err := os.ReadFile(skill.Path)
@@ -277,12 +289,36 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 						}
 						content = string(data)
 					}
-					return map[string]any{"content": content, "managed": skill.Managed}, nil
+					var fileEntries []SkillBundledFileEntry
+					if (skill.Content == "" || filepath.IsAbs(skill.Path)) && skill.Path != "" {
+						fileEntries = inspectSkillBundledFiles(filepath.Dir(skill.Path))
+					}
+					files := make([]string, 0, len(fileEntries))
+					for _, item := range fileEntries {
+						files = append(files, item.Path)
+					}
+					return map[string]any{
+						"content":      content,
+						"managed":      skill.Managed,
+						"bundled":      skill.Bundled,
+						"source":       skill.Source,
+						"files":        files,
+						"file_entries": fileEntries,
+					}, nil
 				}
 			}
 			return nil, fmt.Errorf("Skill 不存在")
 		case "save":
-			return m.installSkill(ctx, skillInstallRequest{Name: req.Name, Content: req.Content, SourceURL: req.SourceURL, Replace: req.Replace})
+			return m.installSkill(ctx, skillInstallRequest{
+				Name:          req.Name,
+				Content:       req.Content,
+				SourceURL:     req.SourceURL,
+				ArchiveBase64: req.ArchiveBase64,
+				Subdir:        req.Subdir,
+				Replace:       req.Replace,
+				Files:         req.Files,
+				DeleteFiles:   req.DeleteFiles,
+			})
 		case "delete":
 			_, err := m.uninstallSkill(req.Name)
 			return nil, err
@@ -384,6 +420,10 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 		server.InheritEnv = previous.InheritEnv
 		server.Required = previous.Required
 	}
+	if _, hasInherit := req.Config["inherit_env"]; hasInherit && presetID == "" {
+		inheritVal := boolFromInput(req.Config, "inherit_env", false)
+		server.InheritEnv = &inheritVal
+	}
 	if presetID != "" {
 		server.Preset, server.PresetTransport = presetID, presetTransport
 		// 预设那张表只问地址和令牌，超时和工具名单它根本没有输入框——不原样
@@ -458,13 +498,30 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 		return map[string]any{"verified": true, "supported": true, "account": account}, nil
 	}
 	if req.Operation == "test" {
-		names, err := probeMCPServer(ctx, req.Name, server, m.cfg)
+		details, err := probeMCPServerDetails(ctx, req.Name, server, m.cfg)
 		if err != nil {
 			// 原文照带：以前这里统一成一句「请检查地址、命令及凭据」，用户看不到
 			// 到底是二进制没有、地址不对还是令牌过期，只能去翻后台日志。
 			return nil, fmt.Errorf("MCP 连接或工具发现失败：%w", err)
 		}
-		return map[string]any{"connected": true, "tools": names}, nil
+		out := map[string]any{
+			"connected": true,
+			"tools":     details.Tools,
+			"transport": details.Transport,
+		}
+		if details.ServerInfo != "" {
+			out["server_info"] = details.ServerInfo
+		}
+		if details.Resources > 0 {
+			out["resources"] = details.Resources
+		}
+		if details.ResourceTemplates > 0 {
+			out["resource_templates"] = details.ResourceTemplates
+		}
+		if details.Prompts > 0 {
+			out["prompts"] = details.Prompts
+		}
+		return out, nil
 	}
 	// 本地进程形态的 MCP 缺二进制时，这台机器上它永远起不来。仍然保存：二进制可能
 	// 是等会儿才挂上去的，为此拦住保存等于让人连配置都改不了。但必须当场说清楚，

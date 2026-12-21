@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 type ExtensionKind string
@@ -93,10 +94,16 @@ type ExtensionManager struct {
 	builtin  []BuiltinExtension
 	skills   []SkillMetadata
 
-	mcpConfigs   map[string]mcpServerConfig
-	mcpRuntimes  map[string]*mcpServerRuntime
-	mcpErrors    map[string]string
-	mcpToolNames map[string][]string
+	mcpConfigs    map[string]mcpServerConfig
+	mcpRuntimes   map[string]*mcpServerRuntime
+	mcpErrors     map[string]string
+	mcpToolNames  map[string][]string
+	mcpRefreshing map[string]bool
+	mcpRetryAt    map[string]time.Time
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 
 	warnings []string
 	closed   bool
@@ -104,21 +111,29 @@ type ExtensionManager struct {
 
 func NewExtensionManager(ctx context.Context, cfg Config, registry *ToolRegistry) (*ExtensionManager, error) {
 	cfg = cfg.WithDefaults()
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	manager := &ExtensionManager{
-		cfg:          cfg,
-		registry:     registry,
-		builtin:      append([]BuiltinExtension(nil), cfg.BuiltinExtensions...),
-		mcpConfigs:   map[string]mcpServerConfig{},
-		mcpRuntimes:  map[string]*mcpServerRuntime{},
-		mcpErrors:    map[string]string{},
-		mcpToolNames: map[string][]string{},
+		cfg:           cfg,
+		registry:      registry,
+		builtin:       append([]BuiltinExtension(nil), cfg.BuiltinExtensions...),
+		mcpConfigs:    map[string]mcpServerConfig{},
+		mcpRuntimes:   map[string]*mcpServerRuntime{},
+		mcpErrors:     map[string]string{},
+		mcpToolNames:  map[string][]string{},
+		mcpRefreshing: map[string]bool{},
+		mcpRetryAt:    map[string]time.Time{},
+		bgCtx:         bgCtx,
+		bgCancel:      bgCancel,
 	}
 	if err := manager.reloadSkills(); err != nil {
 		manager.addWarning("skills: " + err.Error())
 	}
 
-	skillTools := newLiveSkillTools(manager.Skills)
+	skillTools := newLiveSkillToolsWithConfig(manager.Skills, cfg)
 	registry.Register(skillTools.Read)
+	if skillTools.Run != nil {
+		registry.Register(skillTools.Run)
+	}
 	list := NewExtensionsListTool(manager, cfg.ExtensionManagement)
 	list.SetExecutionRegistry(registry)
 	registry.Register(list)
@@ -203,9 +218,14 @@ func (m *ExtensionManager) reloadSkills() error {
 	m.mu.Unlock()
 	if m.registry != nil {
 		m.registry.SetSkills(skills)
-		tools := newLiveSkillTools(m.Skills)
+		tools := newLiveSkillToolsWithConfig(m.Skills, m.cfg)
 		if _, ok := m.registry.Get("read_skill"); !ok {
 			m.registry.Register(tools.Read)
+		}
+		if tools.Run != nil {
+			if _, ok := m.registry.Get(SkillRunScriptToolName); !ok {
+				m.registry.Register(tools.Run)
+			}
 		}
 	}
 	return err
@@ -284,12 +304,17 @@ func (m *ExtensionManager) Close() error {
 		return nil
 	}
 	m.closed = true
+	cancel := m.bgCancel
 	runtimes := make([]*mcpServerRuntime, 0, len(m.mcpRuntimes))
 	for _, runtime := range m.mcpRuntimes {
 		runtimes = append(runtimes, runtime)
 	}
 	m.mcpRuntimes = map[string]*mcpServerRuntime{}
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.bgWG.Wait()
 	var firstErr error
 	for _, runtime := range runtimes {
 		if err := runtime.Close(); err != nil && firstErr == nil {

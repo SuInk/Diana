@@ -29,12 +29,17 @@
   {
     "id": "third_party",
     "label": "安装和运行第三方代码",
-    "impact": "不能安装、卸载或启用 Skill 和 MCP；已启用的 MCP 工具不可用（Skill 说明文档仍可读取）",
+    "impact": "不能安装、卸载或启用 Skill 和 MCP；Skill 脚本与已启用的 MCP 工具不可用（Skill 说明文档仍可读取）",
     "rules": [
       {
         "category": "third_party",
         "tool": "install_skill",
         "reason": "从外部来源安装 Skill"
+      },
+      {
+        "category": "third_party",
+        "tool": "run_skill_script",
+        "reason": "执行 Skill 目录里的第三方脚本；读取 SKILL.md 说明文档照常"
       },
       {
         "category": "third_party",

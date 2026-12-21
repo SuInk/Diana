@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -24,12 +25,7 @@ func withExecutionSearchPath(env []string) []string {
 }
 
 func executionSearchPath() string {
-	paths := filepath.SplitList(os.Getenv("PATH"))
-	paths = append(paths, "/opt/homebrew/bin", "/usr/local/bin")
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, ".local", "bin"))
-	}
-	return strings.Join(paths, string(os.PathListSeparator))
+	return augmentedMCPPath(os.Getenv("PATH"))
 }
 
 func (t *RunCommandTool) resolveCommand(name string) (string, error) {
@@ -49,10 +45,17 @@ func (t *RunCommandTool) resolveCommand(name string) (string, error) {
 		if dir == "" || !filepath.IsAbs(dir) {
 			continue
 		}
-		path := filepath.Join(dir, name)
-		info, err := os.Stat(path)
-		if err == nil && !info.IsDir() && info.Mode().IsRegular() && info.Mode().Perm()&0111 != 0 {
-			return path, nil
+		candidate := filepath.Join(dir, name)
+		if runtime.GOOS == "windows" && filepath.Ext(candidate) == "" {
+			for _, ext := range []string{".exe", ".cmd", ".bat"} {
+				if info, err := os.Stat(candidate + ext); err == nil && !info.IsDir() && info.Mode().IsRegular() {
+					return candidate + ext, nil
+				}
+			}
+		}
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() && info.Mode().IsRegular() && (runtime.GOOS == "windows" || info.Mode().Perm()&0111 != 0) {
+			return candidate, nil
 		}
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}

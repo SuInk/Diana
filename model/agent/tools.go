@@ -180,6 +180,7 @@ type ToolRegistry struct {
 	closers            []closeableTool
 	skills             []SkillMetadata
 	skillsSet          bool
+	skillConfig        Config
 	builtinSkills      []SkillMetadata
 	reservedSkillNames []string
 	// skillAudience、lockedSkills 见 SetSkillAudience。
@@ -209,6 +210,7 @@ func NewDefaultToolRegistry(cfg Config) (*ToolRegistry, error) {
 		return nil, err
 	}
 	registry := NewToolRegistry()
+	registry.skillConfig = cfg
 	if cfg.CodeModeEnabled {
 		if tool, err := newCodeModeTool(); err == nil {
 			registry.Register(tool)
@@ -280,6 +282,7 @@ func NewAgentToolRegistry(ctx context.Context, cfg Config) (*ToolRegistry, error
 func NewSharedExtensionRegistry(ctx context.Context, cfg Config) (*ToolRegistry, error) {
 	cfg = cfg.ExtensionScope()
 	registry := NewToolRegistry()
+	registry.skillConfig = cfg
 	extensions, err := NewExtensionManager(ctx, cfg, registry)
 	if err != nil {
 		_ = registry.Close()
@@ -324,9 +327,14 @@ func (r *ToolRegistry) NewView(cfg Config) (*ToolRegistry, error) {
 		registry.reservedSkillNames = append([]string(nil), cfg.ReservedSkillNames...)
 	}
 	registry.mu.Unlock()
+	skillTools := newLiveSkillToolsWithConfig(registry.Skills, cfg)
 	if len(registry.builtinSkills) > 0 {
-		tools := newLiveSkillTools(registry.Skills)
-		registry.Register(tools.Read)
+		registry.Register(skillTools.Read)
+	}
+	if cfg.SkillScriptsDisabled {
+		registry.Remove(SkillRunScriptToolName)
+	} else if skillTools.Run != nil {
+		registry.Register(skillTools.Run)
 	}
 	list := NewExtensionsListTool(registry.extensions, cfg.ExtensionManagement)
 	list.SetExecutionRegistry(registry)
@@ -388,8 +396,14 @@ func (r *ToolRegistry) RegisterBuiltinSkills(skills []SkillMetadata) {
 // extra。设过之后不会再继承共享底座上的其他 skill，read_skill 也读不到它们。
 func (r *ToolRegistry) RegisterScopedSkills(builtin, extra []SkillMetadata, reservedNames []string) {
 	r.SetSkills(mergeBuiltinSkills(builtin, extra, reservedNames))
-	tools := newLiveSkillTools(r.Skills)
+	r.mu.RLock()
+	cfg := r.skillConfig
+	r.mu.RUnlock()
+	tools := newLiveSkillToolsWithConfig(r.Skills, cfg)
 	r.Register(tools.Read)
+	if tools.Run != nil {
+		r.Register(tools.Run)
+	}
 }
 
 // SetSkillAudience 让 skill 目录对同一个会话里的每个发言者都是同一份。
@@ -412,6 +426,11 @@ func (r *ToolRegistry) SetSkillAudience(audience map[string]string, locked []Ski
 		tools := newLiveSkillTools(r.Skills)
 		tools.Read.locked = r.lockedSkillNote
 		r.Register(tools.Read)
+	}
+	if existing, ok := r.Get(SkillRunScriptToolName); ok {
+		if runTool, ok := existing.(*SkillsRunScriptTool); ok {
+			r.Register(runTool.withProvider(r.Skills, r.lockedSkillNote))
+		}
 	}
 }
 
@@ -1377,8 +1396,9 @@ type RunCommandTool struct {
 	sandbox        commandSandbox
 	sandboxNetwork bool
 	// env is set only by fixed plugin entry points, never by model input.
-	env     []string
-	secrets []string
+	env      []string
+	extraEnv map[string]string
+	secrets  []string
 }
 
 // Name 返回命令执行工具名称。
@@ -1433,6 +1453,9 @@ func (t *RunCommandTool) run(ctx context.Context, input map[string]any, command 
 	environment := t.commandEnvironment()
 	if t.env != nil {
 		environment = t.env
+	}
+	for key, val := range t.extraEnv {
+		environment = setCommandEnvValue(environment, key, val)
 	}
 	cmd.Env = environmentWithCaller(ctx, environment)
 	commandOutput, err := os.CreateTemp("", "diana-agent-command-*")
