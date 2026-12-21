@@ -367,6 +367,9 @@ func telegramRenderText(msg OutgoingMessage, text string) (string, []telegramEnt
 }
 
 func telegramTextParams(msg OutgoingMessage, chatID, text string) (map[string]any, error) {
+	if msg.telegramRichReply {
+		text = telegramRichPlainBody(msg)
+	}
 	text, entities := telegramRenderText(msg, text)
 	if utf16Length(text) > telegramTextLimit {
 		return nil, fmt.Errorf("telegram: 文本超过单条消息上限，请降低回复字符上限或允许分条")
