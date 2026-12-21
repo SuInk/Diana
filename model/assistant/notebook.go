@@ -523,6 +523,7 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 		log.Printf("diana notebook lookup failed: %v", err)
 		return ""
 	}
+	entries = r.dropAbsentTodos(ctx, event, queryText, entries)
 	if len(entries) == 0 {
 		return ""
 	}
@@ -545,6 +546,58 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 		return ""
 	}
 	return formatNotebookContext(shown)
+}
+
+// dropAbsentTodos 去掉当事人不在场的待办。待办是某个人的事，触发词却常是「草莓蛋糕」
+// 这类日常词：2026-12-21 生产，群友说请机器人吃草莓蛋糕，命中了另一个人两个月前欠蛋糕
+// 的待办，模型把不相干的旧账接到了请客的人头上。工具主动查笔记本不受影响。
+func (r *Runtime) dropAbsentTodos(ctx context.Context, event MessageEvent, queryText string, entries []NotebookEntry) []NotebookEntry {
+	kept := make([]NotebookEntry, 0, len(entries))
+	var present map[string]bool
+	for _, entry := range entries {
+		if entry.Kind == NotebookKindTodo {
+			// 查点到的人要读发言者名录，没命中待办就不查。
+			if present == nil {
+				present = r.notebookPresentUserIDs(ctx, event, queryText)
+			}
+			if !r.todoPartyPresent(event, entry, present) {
+				continue
+			}
+		}
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
+// notebookPresentUserIDs 是当前发言者加上这条消息 @、引用或点名的人，不含机器人自己。
+func (r *Runtime) notebookPresentUserIDs(ctx context.Context, event MessageEvent, queryText string) map[string]bool {
+	present := map[string]bool{strings.TrimSpace(event.UserID): true}
+	lookupCtx, cancel := context.WithTimeout(ctx, notebookLookupTimeout)
+	defer cancel()
+	for _, id := range r.mentionedSubjectUserIDs(lookupCtx, event, memoryRetrievalText(event, queryText)) {
+		present[id] = true
+	}
+	return present
+}
+
+// todoPartyPresent 判断待办的当事人在不在场：记下它的人在说话或被点到，或者标题里写着
+// 当前发言者的昵称（别人替他记的）。不拿昵称去比正文：正文常顺带提到别人和机器人的
+// 外号，撞名就会误放。没有记录者的旧条目和控制台写的认不出
+// 当事人，照常放行。
+func (r *Runtime) todoPartyPresent(event MessageEvent, entry NotebookEntry, present map[string]bool) bool {
+	author := strings.TrimSpace(entry.AuthorUserID)
+	if author == "" || author == NotebookConsoleEditorID || present[author] {
+		return true
+	}
+	name := strings.ToLower(strings.TrimSpace(event.SenderName))
+	if len([]rune(name)) < 2 {
+		return false
+	}
+	cfg := r.effectiveConfigForEvent(event)
+	if namesSelf(memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...), name) {
+		return false
+	}
+	return strings.Contains(strings.ToLower(entry.Term), name)
 }
 
 // noisyAutoSlangEntry 认出 isNoisyAutoSlangTerm 拦截之前就被自动学习写进笔记本的

@@ -143,12 +143,17 @@ func (g *sessionTurnGate) admit() {
 type sessionTurnHeldKey struct{}
 
 // sessionTurnWaitedKey 标记这一轮是排在别的轮后面才拿到回复权的：预处理时取的历史
-// 已经过时，回复前要按现在的历史重新组装。
+// 已经过时，回复前要按现在的历史重新组装。值是开始排队的时间。
 type sessionTurnWaitedKey struct{}
 
 func sessionTurnWaited(ctx context.Context) bool {
-	waited, _ := ctx.Value(sessionTurnWaitedKey{}).(bool)
+	_, waited := sessionTurnQueuedAt(ctx)
 	return waited
+}
+
+func sessionTurnQueuedAt(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(sessionTurnWaitedKey{}).(time.Time)
+	return at, ok
 }
 
 // sessionTurnKey 按会话和机器人分：同群两台机器人各跑各的。
@@ -225,6 +230,7 @@ func (r *Runtime) acquireSessionTurn(ctx context.Context, event MessageEvent) (c
 		t.progress = &sessionTurnProgress{}
 		t.progress.Request = truncateRunes(strings.Join(strings.Fields(request), " "), detachedTurnRequestMaxRunes)
 	}
+	queuedAt := time.Now()
 	r.turnGateMu.Lock()
 	g := r.sessionTurnGateLocked(key)
 	g.waiters = append(g.waiters, t)
@@ -235,7 +241,7 @@ func (r *Runtime) acquireSessionTurn(ctx context.Context, event MessageEvent) (c
 	if waited {
 		select {
 		case <-t.ready:
-			ctx = context.WithValue(ctx, sessionTurnWaitedKey{}, true)
+			ctx = context.WithValue(ctx, sessionTurnWaitedKey{}, queuedAt)
 		case <-ctx.Done():
 			release()
 			return ctx, func() {}, ctx.Err()

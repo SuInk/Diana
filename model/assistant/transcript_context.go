@@ -7,6 +7,7 @@ import (
 	"context"
 	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,6 +59,12 @@ func isTranscriptStable(message llm.Message) bool {
 // transcriptTurnGroup 标出同轮补充。它可能是触发前积压的消息，也可能是触发后的追发。
 // 两种都放在「# 最后消息」内，按发送时间和触发消息一起排列，不受历史窗口截断。
 const transcriptTurnGroup = "transcript_turn"
+
+// transcriptChatGroup 标出旁听时的同轮消息。没人在问机器人，这几条只是同一个人接连说的
+// 闲话：除最晚一条留作「# 最后消息」，其余（含触发消息）按时间放回「# 最近消息」，和
+// 别人的话排在一起。2026-12-21 生产：群友先说粉便宜、再说要闭眼点菜、最后发小票，三条
+// 被抽出来连着排成一段，中间别人的话都没了，模型读成「闭眼点出了小票上这碗粉」。
+const transcriptChatGroup = "transcript_chat"
 
 // last 是最后一轮；没有时返回零值。
 func (turn transcriptTurn) last() transcriptRound {
@@ -293,6 +300,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	stableSeen := map[string]bool{}
 	var images []llm.ContentPart
 	turn := []llm.Message{messages[current]}
+	chatTurn := false
 	for _, message := range messages[head:current] {
 		if message.Transient {
 			transient = append(transient, message)
@@ -322,7 +330,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 				recent = append(recent, newTranscriptLine(message, ownLine(message, text), text))
 			}
 		case llm.RoleUser:
-			if message.ContextGroup == transcriptTurnGroup {
+			if message.ContextGroup == transcriptTurnGroup || message.ContextGroup == transcriptChatGroup {
+				chatTurn = chatTurn || message.ContextGroup == transcriptChatGroup
 				turn = append(turn, message)
 				continue
 			}
@@ -357,10 +366,31 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			return a > 0 && (b == 0 || a < b)
 		})
 	}
-	var texts []string
-	for _, message := range turn {
+	// turn 里有时间的已排在前面，没时间的候选图片块在后面。
+	lastTimed := -1
+	if chatTurn && messages[current].HistoryTime > 0 {
+		for index, message := range turn {
+			if message.HistoryTime > 0 {
+				lastTimed = index
+			}
+		}
+	}
+	var texts, turnIDs []string
+	var chatted []transcriptLine
+	for index, message := range turn {
 		if text := strings.TrimSpace(llmMessageText(message)); text != "" {
-			texts = append(texts, historyChatlunaTags(text))
+			if id := transcriptLineID(text); id != "" {
+				turnIDs = append(turnIDs, id)
+			}
+			if index < lastTimed {
+				line := newTranscriptLine(message, text, "")
+				// 这一行带着本轮的识图说明，和以后的历史行写法不同。只靠 lastIDs 认，
+				// 不留下来比对，免得下一轮被当成「内容更新」。
+				line.key = ""
+				chatted = append(chatted, line)
+			} else {
+				texts = append(texts, historyChatlunaTags(text))
+			}
 		}
 		images = append(images, llmImageParts(message)...)
 	}
@@ -386,8 +416,12 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			raw = append(raw, line.text)
 		}
 		delta := renderReplyTurn(lastText, raw, append(updates, background...), hints)
-		if previous.count+len(fresh) <= recentLimit &&
-			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(delta.Content) <= budget {
+		added := llm.EstimateTextTokens(delta.Content)
+		for _, line := range chatted {
+			added += llm.EstimateTextTokens(line.text)
+		}
+		if previous.count+len(fresh)+len(chatted) <= recentLimit &&
+			transcriptRoundsTokens(previous.rounds)+added <= budget {
 			continued = true
 			count = previous.count
 			rounds = append(rounds, previous.rounds...)
@@ -411,6 +445,10 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if !continued {
 		// 重新开始：只带最近一半，留出往后追加的余量。
 		shown = recent[max(0, len(recent)-max(1, recentLimit/2)):]
+	}
+	if len(chatted) > 0 {
+		shown = append(slices.Clone(shown), chatted...)
+		sort.SliceStable(shown, func(i, j int) bool { return shown[i].at < shown[j].at })
 	}
 	for _, message := range stable {
 		sent[message.Content] = true
@@ -455,11 +493,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			lastIDs[string(message.Role)+":"+message.SourceKey] = true
 		}
 	}
-	for _, text := range texts {
-		if id := transcriptLineID(text); id != "" {
-			ids[id] = true
-			lastIDs[id] = true
-		}
+	for _, id := range turnIDs {
+		ids[id] = true
+		lastIDs[id] = true
 	}
 	var shownBackground, recalled []string
 	var recallIDs map[string]bool
@@ -496,7 +532,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 
 	out := assembleReplyTranscript(messages[:head], stable, transient, human, messages[current+1:])
 	next := transcriptTurn{
-		count:   count + len(shownLines) + len(turn) + 1, // turn 已含触发消息，另计本轮回复
+		count:   count + len(shownLines) - len(chatted) + len(turn) + 1, // turn 已含触发消息和放回记录的几条，另计本轮回复
 		rounds:  append(rounds, transcriptRound{lines: strings.Join(append(shownLines, lastText), "\n\n")}),
 		seen:    seen,
 		sources: sources,

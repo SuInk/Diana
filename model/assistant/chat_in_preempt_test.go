@@ -100,3 +100,52 @@ func TestChatInPreemptOutcomeDescribed(t *testing.T) {
 		t.Fatalf("decision=%s reason=%s handled=%v", decision, reason, handled)
 	}
 }
+
+// 12-21 线上那次：第二轮排队等第一轮发完才开始，开始时间晚于第一条发出，发送前那道拦不住。
+func TestChatInDroppedWhenOwnReplySentWhileQueued(t *testing.T) {
+	addressed := chatInPreemptEvent("10001", "u2", "m2", true)
+	addressed.routingDirected = true
+	for _, tc := range []struct {
+		name  string
+		event MessageEvent
+		sent  bool
+		want  bool
+	}{
+		{"排队时插过话", chatInPreemptEvent("10001", "u2", "m2", true), true, true},
+		{"排队时没说话", chatInPreemptEvent("10001", "u2", "m2", true), false, false},
+		{"直接回复", chatInPreemptEvent("10001", "u2", "m2", false), true, false},
+		{"在跟机器人说话", addressed, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := NewRuntime(BotConfig{}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+			first := chatInPreemptEvent("10001", "u1", "m1", true)
+			// 排队前说过的话不算。
+			runtime.groupOwnSends.note(first, time.Now().Add(-time.Minute))
+			firstCtx, release, err := runtime.acquireSessionTurn(context.Background(), first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runtime.chatInPreemptedInQueue(firstCtx, first) {
+				t.Fatal("没排过队的不该作废")
+			}
+			got := make(chan bool, 1)
+			go func() {
+				ctx, done, err := runtime.acquireSessionTurn(context.Background(), tc.event)
+				defer done()
+				got <- err == nil && runtime.chatInPreemptedInQueue(ctx, tc.event)
+			}()
+			waitForCondition(t, 2*time.Second, func() bool {
+				runtime.turnGateMu.Lock()
+				defer runtime.turnGateMu.Unlock()
+				return len(runtime.sessionTurnGateLocked(sessionTurnKey(tc.event)).waiters) == 1
+			})
+			if tc.sent {
+				runtime.groupOwnSends.note(first, time.Now().Add(time.Millisecond))
+			}
+			release()
+			if preempted := <-got; preempted != tc.want {
+				t.Fatalf("作废 = %v, want %v", preempted, tc.want)
+			}
+		})
+	}
+}

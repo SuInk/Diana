@@ -53,6 +53,9 @@ type recallNotebookHit struct {
 	Title   string   `json:"title"`
 	Aliases []string `json:"aliases,omitempty"`
 	Content string   `json:"content"`
+	// notInjected 标记当事人不在场、没有自动注入的待办（见 dropAbsentTodos）：
+	// 触发词虽然出现在当前消息里，模型并没有看到它。
+	notInjected bool
 }
 
 // historyRelated 是关键词搜索结果里的 related 字段。
@@ -114,6 +117,9 @@ func (t *historyRelatedLookup) notInjectedNotebook(hits []recallNotebookHit) []r
 	for _, hit := range hits {
 		injected := false
 		for _, name := range append([]string{hit.Title}, hit.Aliases...) {
+			if hit.notInjected {
+				break
+			}
 			if name = strings.ToLower(strings.TrimSpace(name)); name != "" && text != "" && strings.Contains(text, name) {
 				injected = true
 				break
@@ -422,10 +428,12 @@ func (t *historyRelatedLookup) recallNotebook(ctx context.Context, query, user s
 	})
 	out := make([]recallNotebookHit, 0, min(len(matched), limit))
 	for _, m := range matched {
+		held := len(t.runtime.dropAbsentTodos(ctx, t.event, inboundEventPlainText(t.event), []NotebookEntry{m.entry})) == 0
 		out = append(out, recallNotebookHit{
-			Title:   strings.TrimSpace(m.entry.Term),
-			Aliases: m.entry.Aliases,
-			Content: TruncateNotebookText(strings.TrimSpace(m.entry.Meaning), recallNotebookBodyMax),
+			Title:       strings.TrimSpace(m.entry.Term),
+			Aliases:     m.entry.Aliases,
+			Content:     TruncateNotebookText(strings.TrimSpace(m.entry.Meaning), recallNotebookBodyMax),
+			notInjected: held,
 		})
 		if len(out) >= limit {
 			break

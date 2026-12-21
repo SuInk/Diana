@@ -1037,3 +1037,43 @@ func TestTranscriptChoiceKeepsQuestionWithSpeaker(t *testing.T) {
 		}
 	}
 }
+
+// 旁听时同一个人接连说的几句按时间和别人的话排在一起，只有最晚一条留作最后消息；
+// 下一轮不能再把它们当成迟到的记录补一遍。生产 12-21：点菜、小票被抽出来连着排，
+// 模型读成同一件事，下一轮又在「早前消息补录」里看到一次。
+func TestBuildTranscriptContextKeepsChatTurnInTimeOrder(t *testing.T) {
+	history := func(id, text string, at int64) llm.Message {
+		return llm.Message{Role: llm.RoleUser, Content: "[12-21 20:00:0" + itoa(int(at)) + " #" + id + "] " + text, SourceKey: "k-" + id, HistoryTime: at}
+	}
+	chat := func(id, text string, at int64) llm.Message {
+		message := history(id, text, at)
+		message.Priority, message.ContextGroup = llm.MessagePriorityCurrent, transcriptChatGroup
+		return message
+	}
+	current := llm.Message{Role: llm.RoleUser, Content: "[2026-12-21 20:00:01 #m_1] 小北: 粉好便宜", Priority: llm.MessagePriorityCurrent, HistoryTime: 1}
+	candidates := llm.Message{Role: llm.RoleUser, Content: "<recent_context_images>候选图</recent_context_images>", Priority: llm.MessagePriorityCurrent, ContextGroup: transcriptTurnGroup}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		history("m_0", "小南: 早", 0), history("m_2", "小南: 粉是什么", 2), history("m_4", "小南: 好吃吗", 4),
+		chat("m_3", "小北: 我要闭眼点菜了\n<image_descriptions>说明</image_descriptions>", 3), chat("m_5", "小北: <image message_id=m_5/>", 5), candidates, current,
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	want := "# 最近消息\n" + strings.Join([]string{messages[1].Content, current.Content, messages[2].Content, messages[4].Content, messages[3].Content}, "\n\n") +
+		"\n\n# 最后消息\n" + messages[5].Content + "\n\n" + candidates.Content
+	if got := build.messages[len(build.messages)-1].Content; got != want {
+		t.Fatalf("旁听的同轮消息应按时间排:\n%s\n---want---\n%s", got, want)
+	}
+	if build.turn.count != 8 {
+		t.Fatalf("count = %d，放回聊天记录的几条不应重复计数", build.turn.count)
+	}
+
+	build.turn.setReply("确实便宜")
+	next := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		messages[1], history("m_1", "小北: 粉好便宜", 1), messages[2], history("m_3", "小北: 我要闭眼点菜了", 3), messages[3],
+		history("m_5", "小北: <image message_id=m_5/>", 5), {Role: llm.RoleUser, Content: "[2026-12-21 20:00:09 #m_9] 小东: 真便宜", HistoryTime: 9},
+	}, transcriptOwnLine, &build.turn, 39, transcriptRoundsBudget).messages
+	if got := next[len(next)-1].Content; strings.Contains(got, "补录") || strings.Contains(got, "内容更新") || strings.Count(got, "闭眼点菜") != 1 || strings.Count(got, "#m_5]") != 1 {
+		t.Fatalf("上一轮说过的话不应再贴一遍:\n%s", got)
+	}
+}

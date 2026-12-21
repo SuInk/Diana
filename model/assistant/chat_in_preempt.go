@@ -76,3 +76,15 @@ func (r *Runtime) chatInPreempted(ctx context.Context, event MessageEvent) bool 
 	}
 	return r.groupOwnSends.lastSent(event).After(start)
 }
+
+// chatInPreemptedInQueue 判断排队等回复权的主动接话该不该作废：排队期间自己已经在这个群
+// 主动接过话，再说一句多半是重复。上面那道只看这一轮开始之后，而开始时间是排完队才记的。
+// 2026-12-21 生产：两个人接连说粉便宜，第二轮排了 16 秒，看着刚发出的那句又把同一个梗
+// 说了一遍。轮到时就作废，连模型都不用调；连发里有直接找机器人的照常回。
+func (r *Runtime) chatInPreemptedInQueue(ctx context.Context, event MessageEvent) bool {
+	queuedAt, waited := sessionTurnQueuedAt(ctx)
+	if !waited || !optionalChatIn(event, r.effectiveConfigForEvent(event), r.replyTurnCandidates(ctx)) {
+		return false
+	}
+	return r.groupOwnSends.lastSent(event).After(queuedAt)
+}
