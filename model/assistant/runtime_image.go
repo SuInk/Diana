@@ -922,7 +922,7 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 			if _, ok := StickerSegmentLabel(segment); ok {
 				label = "表情包"
 				if position < ownSegments {
-					lines = append(lines, ownStickerHistoryLine(index, ownStickerPicture(ctx, store, segment)))
+					lines = append(lines, ownStickerHistoryLine(ownStickerPicture(ctx, store, segment)))
 					continue
 				}
 				sticker = true
@@ -982,12 +982,15 @@ const ownStickerPictureMaxRunes = 40
 // ownStickerHistoryLine 是机器人自己发的表情包在历史里的那一行。以前只写「你自己发的表情包」，
 // 不带简介（#1244：简介写的是潜台词和适用场合，带上后模型下一轮会回头解释自己的表情）。
 // 可它就不知道自己刚发的是哪张，配错了图还接着说「这张就是群友刚发的」（2026-12-06 线上）。
-// 现在只带简介的第一句画面，截短，照旧叮嘱发出去就算说完了。
-func ownStickerHistoryLine(index int, picture string) string {
-	if picture == "" {
-		return fmt.Sprintf("表情包%d=你自己发的表情包，发出去就算说完了", index)
-	}
-	return fmt.Sprintf("表情包%d=你自己发的表情包（画面：%s），发出去就算说完了", index, picture)
+// 所以只带简介的第一句画面，截短。
+//
+// 写法和别人的表情包一样是 <sticker>画面</sticker>，由 historyImageTag 补上 message_id；
+// 是谁发的看行首的 [you]。以前写成一句话「表情包1=你自己发的表情包（画面：…），发出去就算
+// 说完了」，挂在自己那行发言里，和自己说过的话长得一样：2026-12-22 线上模型发完一张
+// 憋笑表情包，下一轮把这句原文当成第一条消息发进了群。标签写法照抄回来时，发送出口按
+// 带 message_id 的历史标签清掉，不会当成发图指令；画面还没描述时写空标签，出口同样清掉。
+func ownStickerHistoryLine(picture string) string {
+	return "<sticker>" + picture + "</sticker>"
 }
 
 // ownStickerPicture 取这张表情包缓存描述的第一句当画面，取不到返回空。

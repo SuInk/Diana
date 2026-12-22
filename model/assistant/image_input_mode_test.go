@@ -476,7 +476,7 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	own.Quoted = &QuotedMessage{MessageID: "40000", Segments: []MessageSegment{sticker("猫猫歪头，表示没听懂")}}
 
 	lines := runtime.historyPromptImageDescriptions(context.Background(), own)
-	if len(lines) != 2 || lines[0] != "表情包1=你自己发的表情包（画面：猫猫钻进被窝探头），发出去就算说完了" || lines[1] != "<sticker>猫猫歪头，表示没听懂</sticker>" {
+	if len(lines) != 2 || lines[0] != "<sticker>猫猫钻进被窝探头</sticker>" || lines[1] != "<sticker>猫猫歪头，表示没听懂</sticker>" {
 		t.Fatalf("own sticker lines = %#v", lines)
 	}
 	// 历史检索、媒体索引这些不是拼进对话的地方，自己的表情包照样留着简介。
@@ -487,6 +487,35 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	inbound.Outbound = false
 	if lines := runtime.historyPromptImageDescriptions(context.Background(), inbound); len(lines) != 2 || lines[0] != "<sticker>猫猫钻进被窝探头。适合晚安时发</sticker>" {
 		t.Fatalf("someone else's sticker keeps its description: %#v", lines)
+	}
+}
+
+// 自己发的表情包在历史里写成和别人一样的 <sticker message_id=…>画面</sticker>，不再是一句
+// 「表情包1=你自己发的表情包…，发出去就算说完了」：2026-12-22 线上模型把那句原文当消息发了。
+// 模型照抄这行时，发送出口把标签清掉，既不留字也不当成再发一张的指令。
+func TestOwnStickerHistoryLineEchoIsNotSent(t *testing.T) {
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	sticker := MessageSegment{Type: "image", Data: map[string]string{"sub_type": "1", "summary": "[动画表情]", recallImageDescriptionKey: "猫耳少女眯眼抿嘴憋笑。适合想笑又忍住时发"}}
+	own := MessageEvent{Kind: EventKindGroup, GroupID: "100200", UserID: "10086", SelfID: "10086", SenderName: "Diana", MessageID: "40001", Outbound: true, Segments: []MessageSegment{sticker}}
+	descriptions := runtime.historyPromptImageDescriptions(context.Background(), own)
+	line := historyMediaPromptText(own, descriptions, true)
+	if strings.Contains(line, "发出去就算说完了") || strings.Contains(line, "你自己发的表情包") || !strings.Contains(line, "<sticker message_id=40001>猫耳少女眯眼抿嘴憋笑</sticker>") {
+		t.Fatalf("own sticker history line = %q", line)
+	}
+	_, body, _ := strings.Cut(line, ": ")
+	pending := historyImageTag("40002", ownStickerHistoryLine(""))
+	for _, echo := range []string{body, pending, body + "\n我这叫出道即表情"} {
+		clean, found := parseStickerMarkup(echo, nil)
+		if found.query != "" {
+			t.Fatalf("echoed own sticker %q must not pick a sticker, got %q", echo, found.query)
+		}
+		clean = sanitizeOutgoingPlaceholders(clean, PlatformOneBotV11)
+		if strings.Contains(clean, "sticker") || strings.Contains(clean, "憋笑") {
+			t.Fatalf("echoed own sticker %q left %q", echo, clean)
+		}
+	}
+	if historyStickerPendingPattern.MatchString(pending) {
+		t.Fatalf("own sticker without a picture should not count as a pending description: %q", pending)
 	}
 }
 
