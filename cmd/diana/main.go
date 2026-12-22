@@ -845,6 +845,7 @@ func main() {
 	webui.NewStorageUsageHandler(sqliteStore.Path()).Register(router)
 	workspaceHandler := webui.NewAgentWorkspaceHandler(assistant.AgentWorkspaceDir, botRuntime)
 	workspaceHandler.SetLogStore(sqliteStore)
+	workspaceHandler.SetNameStore(sqliteStore)
 	workspaceHandler.Register(router)
 	mediaBaseURLHandler.Register(router)
 	botHandler.Register(router)

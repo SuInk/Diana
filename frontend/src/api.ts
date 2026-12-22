@@ -2749,6 +2749,11 @@ export function listWorkspace(path: string, box = ""): Promise<WorkspaceListing>
   return requestJSON<WorkspaceListing>(`/api/system/workspace?${workspaceParams(path, box).toString()}`);
 }
 
+/** 当前目录下每个子目录的大小，按目录名索引；链接过去的目录没有。大目录要算一会儿，和列表分开取。 */
+export async function getWorkspaceDirSizes(path: string, box = ""): Promise<Record<string, number>> {
+  return (await requestJSON<{ sizes: Record<string, number> }>(`/api/system/workspace/sizes?${workspaceParams(path, box).toString()}`)).sizes ?? {};
+}
+
 /** 预览和下载共用一个地址，download 为真时后端一律按附件给。 */
 export function workspaceFileURL(path: string, download = false, box = ""): string {
   const params = workspaceParams(path, box);
@@ -2767,6 +2772,10 @@ export interface WorkspaceBoxScope {
   platform?: string;
   session?: string;
   session_label?: string;
+  /** 群号或对方账号 */
+  session_id?: string;
+  /** 群名或昵称，本地库里没有时不返回 */
+  session_name?: string;
 }
 
 export interface WorkspaceBoxOverview {
@@ -2779,6 +2788,11 @@ export interface WorkspaceBoxOverview {
 
 export function getWorkspaceBox(): Promise<WorkspaceBoxOverview> {
   return requestJSON<WorkspaceBoxOverview>("/api/workspace/box");
+}
+
+/** 每个会话目录占的大小，按范围目录名索引。 */
+export async function getWorkspaceBoxSizes(): Promise<Record<string, number>> {
+  return (await requestJSON<{ sizes: Record<string, number> }>("/api/workspace/box/sizes")).sizes ?? {};
 }
 
 /** 概览里只报告不处理的条目：根下散落的文件、闲置的编码工作区。 */
@@ -2823,15 +2837,20 @@ export function getWorkspaceOverview(): Promise<WorkspaceOverview> {
 }
 
 /** 删除是挪进回收站，返回它在回收站里的位置。 */
-export function deleteWorkspaceFile(path: string): Promise<{ trash_path: string }> {
+export function deleteWorkspaceFile(path: string, box = ""): Promise<{ trash_path: string }> {
   return requestJSON<{ trash_path: string }>("/api/workspace/delete", {
     method: "POST",
-    body: JSON.stringify({ path })
+    body: JSON.stringify({ path, box })
   });
 }
 
-export function emptyWorkspaceTrash(): Promise<{ deleted_files: number; deleted_bytes: number }> {
-  return requestJSON<{ deleted_files: number; deleted_bytes: number }>("/api/workspace/trash/empty", { method: "POST" });
+/** 停掉一个会话的进程并永久清空它的工作区，等于在那个会话里执行 sh_reset。 */
+export function resetWorkspaceBox(scope: string): Promise<{ scope: string }> {
+  return requestJSON<{ scope: string }>("/api/workspace/box/reset", { method: "POST", body: JSON.stringify({ scope }) });
+}
+
+export function emptyWorkspaceTrash(box = ""): Promise<{ deleted_files: number; deleted_bytes: number }> {
+  return requestJSON<{ deleted_files: number; deleted_bytes: number }>(`/api/workspace/trash/empty${box ? `?${new URLSearchParams({ box })}` : ""}`, { method: "POST" });
 }
 
 /** 系统设置里唯一的出站代理。url 里的密码以 ****** 回显，原样提交表示不改。 */

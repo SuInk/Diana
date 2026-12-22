@@ -1,50 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-import type { WorkspaceArea, WorkspaceBoxScope, WorkspaceEntry } from "../api";
-
-// 分区按「多久会被清掉」排：长期保存区最该看，回收站和兜底的「其它」垫底。
-// 后端返回的顺序不作数，新加的区没登记时排在最后，不会因为不认识就被藏起来。
-const areaOrder = ["keep", "downloads", "outputs", "tmp", "browser", "trash", "other"];
-
-export function sortWorkspaceAreas(areas: WorkspaceArea[] | null | undefined): WorkspaceArea[] {
-  const rank = (key: string) => {
-    const index = areaOrder.indexOf(key);
-    return index < 0 ? areaOrder.length : index;
-  };
-  return [...(areas ?? [])].sort((a, b) => {
-    const byArea = rank(a.key) - rank(b.key);
-    if (byArea !== 0) return byArea;
-    // 多台机器人的长期保存区按名字排，名字一样再按 ID，刷新前后顺序不跳。
-    const byName = (a.bot_name || a.bot_id || "").localeCompare(b.bot_name || b.bot_id || "", "zh-CN");
-    return byName !== 0 ? byName : (a.bot_id ?? "").localeCompare(b.bot_id ?? "");
-  });
-}
-
-/** 配额用量的百分比，夹在 0–100；没有配额时返回 null，界面上就不画条。 */
-export function workspaceQuotaPercent(bytes: number, quota: number | undefined): number | null {
-  if (!quota || quota <= 0) return null;
-  return Math.min(100, Math.max(0, (bytes / quota) * 100));
-}
-
-/** 分区卡片点下去跳到的目录：「其他目录」的 path 是 "."，对应浏览器里的根目录。 */
-export function workspaceAreaTarget(area: Pick<WorkspaceArea, "path">): string {
-  const path = area.path.replace(/^(\.\/)+|^\/+|\/+$/g, "");
-  return path === "." ? "" : path;
-}
-
-/**
- * 工作区容器里一个范围的卡片文字：title 是会话（「群 123」），sub 是哪台机器人、哪个平台。
- * 左上角已经选定机器人（scoped）时 sub 只写平台，机器人名不再每张卡片重复一遍。
- * 还没认出是哪个会话的范围只有哈希目录名，标成「未认出的会话」。
- */
-export function workspaceBoxScopeLabel(scope: WorkspaceBoxScope, scoped = false): { title: string; sub: string } {
-  if (!scope.session) return { title: "未认出的会话", sub: scope.scope };
-  const title = scope.session_label || scope.session;
-  if (scoped) return { title, sub: scope.platform || "未知平台" };
-  const bot = scope.bot_name || scope.bot_id || "未知机器人";
-  return { title, sub: scope.platform ? `${bot} · ${scope.platform}` : bot };
-}
+import type { WorkspaceBoxScope, WorkspaceEntry } from "../api";
 
 /**
  * 跟左上角的机器人切换走：选了某台机器人只列它的范围；认不出会话的旧范围不知道属于谁，
@@ -53,6 +10,46 @@ export function workspaceBoxScopeLabel(scope: WorkspaceBoxScope, scoped = false)
 export function workspaceBoxScopesFor(scopes: WorkspaceBoxScope[] | null | undefined, profileID: string): WorkspaceBoxScope[] {
   const list = scopes ?? [];
   return profileID ? list.filter((scope) => scope.bot_id === profileID) : list;
+}
+
+const BOX_KINDS = ["群聊", "私聊", "其他"] as const;
+export type WorkspaceBoxKind = (typeof BOX_KINDS)[number];
+const UNKNOWN_BOX_BOT = "未认出的会话";
+
+/** 会话键形如 group:123、private:7，前面可能还带平台前缀。 */
+export function workspaceBoxScopeKind(scope: WorkspaceBoxScope): WorkspaceBoxKind {
+  const match = /(?:^|:)(group|private):/.exec(scope.session ?? "");
+  if (!match) return "其他";
+  return match[1] === "group" ? "群聊" : "私聊";
+}
+
+export interface WorkspaceBoxItem {
+  scope: string;
+  kind: WorkspaceBoxKind;
+  /** 群名或昵称；查不到名字时是「群 123」，还没认出是哪个会话的只有哈希目录名 */
+  title: string;
+  /** 已经显示名字时的群号或账号 */
+  id: string;
+  /** 哪台机器人、哪个平台 */
+  bot: string;
+}
+
+/** 会话下拉和「全部会话」列表共用的条目：按机器人分组，组内群聊在前、私聊其次；认不出会话的垫底。 */
+export function workspaceBoxItems(scopes: WorkspaceBoxScope[]): WorkspaceBoxItem[] {
+  const items = scopes.map((scope): WorkspaceBoxItem => {
+    const kind = workspaceBoxScopeKind(scope);
+    if (!scope.session) return { scope: scope.scope, kind, title: scope.scope, id: "", bot: UNKNOWN_BOX_BOT };
+    const bot = scope.bot_name || scope.bot_id || "未知机器人";
+    return {
+      scope: scope.scope,
+      kind,
+      title: scope.session_name || scope.session_label || scope.session,
+      id: scope.session_name ? scope.session_id ?? "" : "",
+      bot: scope.platform ? `${bot} · ${scope.platform}` : bot
+    };
+  });
+  const bots = [...new Set(items.map((item) => item.bot))].sort((a, b) => Number(a === UNKNOWN_BOX_BOT) - Number(b === UNKNOWN_BOX_BOT));
+  return bots.flatMap((bot) => BOX_KINDS.flatMap((kind) => items.filter((item) => item.bot === bot && item.kind === kind)));
 }
 
 const TRASH_DIR = ".trash";
@@ -64,8 +61,8 @@ export function workspaceInTrash(path: string): boolean {
 
 // 工作区根下有固定用途的目录：分区本身、运行时状态、编码仓库、Skills。整个挪进回收站
 // 只会让 Agent 下次重建，还可能连带扩展开关或编码代理没推上去的改动，界面上不给这个
-// 按钮；里面的东西照常能删。长期区每台机器人的目录同理。
-const RESERVED_TOP_LEVEL = new Set(["keep", "downloads", "outputs", "tmp", ".agent-browser", TRASH_DIR, ".diana", ".agents", "skills", "coding", "coding-runtime"]);
+// 按钮；里面的东西照常能删。容器里的 .home、.output 是会话工作区的固定目录，同样处理。长期区每台机器人的目录同理。
+const RESERVED_TOP_LEVEL = new Set([".home", ".output", "keep", "downloads", "outputs", "tmp", ".agent-browser", TRASH_DIR, ".diana", ".agents", "skills", "coding", "coding-runtime"]);
 
 /**
  * 这一项能不能从页面上删（挪进回收站）。回收站里的东西再删就是真删了，只能整个清空。

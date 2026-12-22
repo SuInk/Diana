@@ -1,49 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  sortWorkspaceAreas,
-  workspaceAreaTarget,
-  workspaceBoxScopeLabel,
+  workspaceBoxItems,
   workspaceBoxScopesFor,
   workspaceCanDelete,
   workspaceInTrash,
   workspacePreviewKind,
-  workspaceProtectedLabel,
-  workspaceQuotaPercent
+  workspaceProtectedLabel
 } from "./workspace-files.ts";
-
-const area = (key, extra = {}) => ({ key, label: key, path: key, retention: "", bytes: 0, files: 0, ...extra });
-
-test("分区排序：长期保存区在前、回收站和其它垫底，不认识的区排最后", () => {
-  const sorted = sortWorkspaceAreas([
-    area("other"),
-    area("trash"),
-    area("future"),
-    area("downloads"),
-    area("keep", { bot_id: "b2", bot_name: "小二" }),
-    area("keep", { bot_id: "b1", bot_name: "阿一" }),
-    area("tmp")
-  ]);
-  assert.deepEqual(
-    sorted.map((item) => item.bot_id ?? item.key),
-    ["b1", "b2", "downloads", "tmp", "trash", "other", "future"]
-  );
-  assert.deepEqual(sortWorkspaceAreas(undefined), []);
-});
-
-test("配额百分比夹在 0–100，没有配额不画条", () => {
-  assert.equal(workspaceQuotaPercent(50, 200), 25);
-  assert.equal(workspaceQuotaPercent(500, 200), 100);
-  assert.equal(workspaceQuotaPercent(50, 0), null);
-  assert.equal(workspaceQuotaPercent(50, undefined), null);
-});
-
-test("分区卡片跳到的目录：「其他目录」是根，点开头的目录名原样保留", () => {
-  assert.equal(workspaceAreaTarget({ path: "." }), "");
-  assert.equal(workspaceAreaTarget({ path: ".trash" }), ".trash");
-  assert.equal(workspaceAreaTarget({ path: ".agent-browser/" }), ".agent-browser");
-  assert.equal(workspaceAreaTarget({ path: "keep/bot-a" }), "keep/bot-a");
-});
 
 test("回收站里不给单条删除", () => {
   assert.equal(workspaceInTrash(".trash"), true);
@@ -91,23 +55,29 @@ test("预览方式按扩展名认，认不出的先当文本", () => {
   assert.equal(workspacePreviewKind("README"), "text");
 });
 
-test("容器范围卡片：认出的写会话和机器人，认不出的给目录名", () => {
-  assert.deepEqual(
-    workspaceBoxScopeLabel({ scope: "s-1", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "group:123", session_label: "群 123" }),
-    { title: "群 123", sub: "阿一 · qq" }
-  );
-  assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-2", bot_id: "b9", session: "private:7" }), { title: "private:7", sub: "b9" });
-  assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-3" }), { title: "未认出的会话", sub: "s-3" });
-  // 左上角选定机器人后，副标题只写平台。
-  assert.deepEqual(
-    workspaceBoxScopeLabel({ scope: "s-1", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "group:123", session_label: "群 123" }, true),
-    { title: "群 123", sub: "qq" }
-  );
-});
-
 test("容器范围跟左上角的机器人走：选了机器人只留它的，认不出的旧范围只在全部下出现", () => {
   const scopes = [{ scope: "s-1", bot_id: "b1", session: "group:1" }, { scope: "s-2", bot_id: "b2", session: "group:2" }, { scope: "s-3" }];
   assert.deepEqual(workspaceBoxScopesFor(scopes, "").map((s) => s.scope), ["s-1", "s-2", "s-3"]);
   assert.deepEqual(workspaceBoxScopesFor(scopes, "b2").map((s) => s.scope), ["s-2"]);
   assert.deepEqual(workspaceBoxScopesFor(null, "b1"), []);
+});
+
+test("会话条目按机器人分组，组内群聊在前，认不出的垫底", () => {
+  const items = workspaceBoxItems([
+    { scope: "s-3" },
+    { scope: "s-1", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "private:7", session_label: "私聊 7", session_id: "7" },
+    { scope: "s-4", bot_id: "b2", session: "telegram:group:-4" },
+    { scope: "s-2", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "group:2", session_label: "群 2", session_id: "2", session_name: "测试群" }
+  ]);
+  assert.deepEqual(items, [
+    { scope: "s-2", kind: "群聊", title: "测试群", id: "2", bot: "阿一 · qq" },
+    { scope: "s-1", kind: "私聊", title: "私聊 7", id: "", bot: "阿一 · qq" },
+    { scope: "s-4", kind: "群聊", title: "telegram:group:-4", id: "", bot: "b2" },
+    { scope: "s-3", kind: "其他", title: "s-3", id: "", bot: "未认出的会话" }
+  ]);
+});
+
+test("容器里的 .home 不给整个删，里面的缓存能删", () => {
+  assert.equal(workspaceCanDelete({ path: ".home", kind: "dir" }), false);
+  assert.equal(workspaceCanDelete({ path: ".home/.cache", kind: "dir" }), true);
 });

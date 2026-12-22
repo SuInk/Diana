@@ -57,6 +57,10 @@ type FileStore interface {
 	// Usage 是 rel 下普通文件的总字节数（不算软链接），rel 是文件时就是它的大小；
 	// 不存在时为 0。长期区配额按它算。
 	Usage(ctx context.Context, rel string) int64
+	// DirSizes 返回 rel 下一层每个目录（不含软链接）占的字节数，按目录名索引。
+	DirSizes(ctx context.Context, rel string) (map[string]int64, error)
+	// EmptyTrash 永久删除回收站里的东西，返回文件数和腾出的字节数。
+	EmptyTrash(ctx context.Context) (int, int64, error)
 	// ImportTree 把宿主机上 dir 里的目录和普通文件放进工作区的 rel 下。rel 必须不存在
 	// 或是空目录，已有同名文件不覆盖；失败时把这次放进去的东西都撤掉。
 	ImportTree(ctx context.Context, rel, dir string) error

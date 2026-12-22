@@ -4,6 +4,7 @@
 package webui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/storage"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,14 +25,22 @@ import (
 // 范围（机器人 × 平台 × 群或私聊）一个目录 /work/<范围>，宿主工作目录里看不到。文件页
 // 在分区卡片下面按范围列出来，点进去逐层浏览、预览、下载。
 //
-// 这里只读：范围目录里没有回收站，删了就没了；要清空整个范围让机器人 sh_reset。
-// 访问以范围自己的 uid 走 docker exec，和那个会话看到的一样，指到范围外的链接打不开。
+// 删除先进这个范围自己的 .trash/，容器里的回收站不自动清理，要腾空间得清空它；也可以
+// 整个清空一个范围，等于那个会话里的 sh_reset。访问以范围自己的 uid 走 docker exec，和那个会话看到的一样，指到范围外的链接打不开。
 
 // agentWorkspaceBoxBackend 是文件页要用的容器能力，测试里换掉免得真去起容器。
 type agentWorkspaceBoxBackend struct {
 	status func() (bool, string)
 	scopes func() ([]agent.BoxScope, error)
 	store  func(scope string) (agent.FileStore, error)
+	sizes  func(ctx context.Context) (map[string]int64, error)
+	reset  func(ctx context.Context, scope string) error
+}
+
+// agentWorkspaceNameStore 从本地库查群名和昵称，查不到的不放进结果。
+type agentWorkspaceNameStore interface {
+	GroupNamesByID(ctx context.Context, groupIDs []string) map[string]string
+	ResolveUserDisplayNames(ctx context.Context, userIDs []string) (map[string]string, error)
 }
 
 // defaultAgentWorkspaceBox 读范围登记前先把登记表位置（工作目录的 .diana/）告诉 agent 包：
@@ -47,6 +57,11 @@ func defaultAgentWorkspaceBox(root func() string) agentWorkspaceBoxBackend {
 			locate()
 			return agent.BoxScopeFileStore(scope)
 		},
+		sizes: agent.BoxScopeSizes,
+		reset: func(ctx context.Context, scope string) error {
+			locate()
+			return agent.ResetBoxScope(ctx, scope)
+		},
 	}
 }
 
@@ -59,6 +74,9 @@ type AgentWorkspaceBoxScope struct {
 	// Session 是会话的原始写法（group:123、private:456），SessionLabel 是给人看的。
 	Session      string `json:"session,omitempty"`
 	SessionLabel string `json:"session_label,omitempty"`
+	// SessionID 是群号或对方账号，SessionName 是群名或昵称（本地库里没有时为空）。
+	SessionID   string `json:"session_id,omitempty"`
+	SessionName string `json:"session_name,omitempty"`
 }
 
 type AgentWorkspaceBoxOverview struct {
@@ -81,6 +99,7 @@ func (h *AgentWorkspaceHandler) boxOverview(c *gin.Context) {
 	for _, scope := range scopes {
 		out.Scopes = append(out.Scopes, describeBoxScope(scope, names))
 	}
+	h.fillSessionNames(c.Request.Context(), out.Scopes)
 	sort.SliceStable(out.Scopes, func(i, j int) bool {
 		a, b := out.Scopes[i], out.Scopes[j]
 		// 认得出的排前面，按机器人、平台、会话；认不出的按范围名。
@@ -120,6 +139,7 @@ func describeBoxScope(scope agent.BoxScope, names map[string]string) AgentWorksp
 	out.BotID, out.Platform, out.Session = parts[0], parts[1], parts[2]
 	out.BotName = names[out.BotID]
 	out.SessionLabel = boxSessionLabel(out.Session, out.BotID)
+	_, out.SessionID = boxSessionTarget(out.Session)
 	return out
 }
 
@@ -254,4 +274,71 @@ func (h *AgentWorkspaceHandler) boxFile(c *gin.Context, scope, rel string) {
 	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
 	writeWorkspaceFileSecurityHeaders(c, contentType)
 	http.ServeContent(c.Writer, c.Request, name, info.ModTime(), file)
+}
+
+// boxSizes 是「全部会话」里每个范围目录的大小：工作区满了要看得出是哪个会话占的。
+func (h *AgentWorkspaceHandler) boxSizes(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	sizes, err := h.box.sizes(c.Request.Context())
+	if err != nil {
+		writeError(c, http.StatusInternalServerError, err)
+		return
+	}
+	c.JSON(http.StatusOK, AgentWorkspaceSizes{Sizes: sizes})
+}
+
+// boxSessionTarget 从会话键里取出类型（group、private）和号码；认不出的两个都是空串。
+func boxSessionTarget(session string) (kind, id string) {
+	for _, kind := range []string{"group", "private"} {
+		if i := strings.LastIndex(session, kind+":"); i == 0 || i > 0 && session[i-1] == ':' {
+			return kind, session[i+len(kind)+1:]
+		}
+	}
+	return "", ""
+}
+
+// fillSessionNames 给会话补上群名和昵称：满屏号码认不出是哪个群。
+func (h *AgentWorkspaceHandler) fillSessionNames(ctx context.Context, scopes []AgentWorkspaceBoxScope) {
+	if h.names == nil {
+		return
+	}
+	ids := map[string][]string{}
+	for _, scope := range scopes {
+		if kind, id := boxSessionTarget(scope.Session); id != "" {
+			ids[kind] = append(ids[kind], id)
+		}
+	}
+	names := map[string]map[string]string{"group": h.names.GroupNamesByID(ctx, ids["group"])}
+	if users, err := h.names.ResolveUserDisplayNames(ctx, ids["private"]); err == nil {
+		names["private"] = users
+	}
+	for i := range scopes {
+		kind, id := boxSessionTarget(scopes[i].Session)
+		scopes[i].SessionName = names[kind][id]
+	}
+}
+
+// boxReset 永久清空一个会话的工作区。
+func (h *AgentWorkspaceHandler) boxReset(c *gin.Context) {
+	var request struct {
+		Scope string `json:"scope"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil || strings.TrimSpace(request.Scope) == "" {
+		writeError(c, http.StatusBadRequest, errors.New("缺少 scope"))
+		return
+	}
+	scope := strings.TrimSpace(request.Scope)
+	if err := h.box.reset(c.Request.Context(), scope); err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	recordAppLog(c.Request.Context(), h.logs, storage.AppLogEntry{
+		Kind:    storage.LogKindOperation,
+		Level:   storage.LogLevelInfo,
+		Action:  "workspace_box_reset",
+		Message: "清空会话工作区：" + scope,
+		Actor:   requestActor(c),
+		Target:  scope,
+	})
+	c.JSON(http.StatusOK, gin.H{"scope": scope})
 }
