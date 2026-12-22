@@ -476,8 +476,11 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	own.Quoted = &QuotedMessage{MessageID: "40000", Segments: []MessageSegment{sticker("猫猫歪头，表示没听懂")}}
 
 	lines := runtime.historyPromptImageDescriptions(context.Background(), own)
-	if len(lines) != 2 || lines[0] != "<sticker>猫猫钻进被窝探头</sticker>" || lines[1] != "<sticker>猫猫歪头，表示没听懂</sticker>" {
+	if len(lines) != 1 || lines[0] != "<sticker>猫猫钻进被窝探头</sticker>" {
 		t.Fatalf("own sticker lines = %#v", lines)
+	}
+	if quoted := runtime.historyQuotedMediaDescriptions(context.Background(), own); len(quoted) != 1 || quoted[0] != "<sticker>猫猫歪头，表示没听懂</sticker>" {
+		t.Fatalf("quoted sticker lines = %#v", quoted)
 	}
 	// 历史检索、媒体索引这些不是拼进对话的地方，自己的表情包照样留着简介。
 	if lines := runtime.historyImageCachedDescriptions(context.Background(), own); len(lines) != 2 || !strings.Contains(lines[0], "适合晚安时发") {
@@ -485,7 +488,7 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	}
 	inbound := own
 	inbound.Outbound = false
-	if lines := runtime.historyPromptImageDescriptions(context.Background(), inbound); len(lines) != 2 || lines[0] != "<sticker>猫猫钻进被窝探头。适合晚安时发</sticker>" {
+	if lines := runtime.historyPromptImageDescriptions(context.Background(), inbound); len(lines) != 1 || lines[0] != "<sticker>猫猫钻进被窝探头。适合晚安时发</sticker>" {
 		t.Fatalf("someone else's sticker keeps its description: %#v", lines)
 	}
 }

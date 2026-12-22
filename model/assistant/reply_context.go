@@ -58,12 +58,12 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 		messages = append(messages, trailingReplySystem(tail))
 	}
 
-	// 3. 同轮追发、候选图和引用来源。保留候选图的位置，视觉拒答时只替换这一条。
+	// 3. 同轮追发、候选图和引用来源。保留候选图的位置，视觉拒答时只替换这几条。
 	turn, rendered := r.replyTurnMessages(ctx, event, in, candidates, out.chatIn)
 	messages = append(messages, turn...)
-	if images := r.senderDependencyMessage(ctx, event, out.dependency); !runtimeLLMMessageEmpty(images) {
-		out.dependencyIndex = len(messages)
-		messages = append(messages, images)
+	if images := r.senderDependencyMessages(ctx, event, out.dependency); len(images) > 0 {
+		out.dependencyIndex, out.dependencyCount = len(messages), len(images)
+		messages = append(messages, images...)
 	}
 	sources := r.semanticReferenceContext(ctx, event)
 	if source := semanticReferenceContextMessage(sources); !runtimeLLMMessageEmpty(source) {
@@ -110,7 +110,10 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 
 // assembleReplyTranscript 是主聊天网关实际发送的消息顺序。transcript_context.go
 // 负责算出能续接哪些轮次、哪些资料要更新，以及失败时回滚到哪里。
-func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message, human llm.Message, tail []llm.Message) []llm.Message {
+//
+// images 是最近聊天里的图：能对上本轮聊天记录某一行的，紧跟在那一行后面；对不上的
+// 单独成块接在聊天记录后面。当前消息始终排在它们后面。
+func assembleReplyTranscript(head, stable []llm.Message, images transcriptImages, transient []llm.Message, human llm.Message, tail []llm.Message) []llm.Message {
 	out := append([]llm.Message(nil), head...)
 	// 常驻块紧跟 system：系统那几段并成一条接在开头的 system 后面，资料那几段并成一条
 	// user（来自群聊记忆，只当资料，不升成 system）。
@@ -138,15 +141,19 @@ func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message
 	background := slices.ContainsFunc(human.TextSections, func(section llm.TextSection) bool {
 		return section.Title == replyBackgroundTitle
 	})
-	if len(transient) > 0 || background {
+	if len(transient) > 0 || background || !images.empty() {
 		recent, rest, ok := cutReplySection(human, replyRecentTitle)
 		if ok && recent.Content != "# "+replyRecentTitle {
 			recent.Priority = llm.MessagePriorityRecentHistory
+			recent.Parts = images.recentParts()
 			out = append(out, recent)
 			human = rest
-		} else if ok && background {
+		} else if ok {
 			human = rest // 还没有聊天记录，空标题不用发
 		}
+	}
+	if images.block != nil {
+		out = append(out, *images.block)
 	}
 	out = append(out, transient...)
 	if recalled, rest, ok := cutReplySection(human, replyBackgroundTitle); ok {
@@ -251,6 +258,7 @@ type replyContext struct {
 	messages        []llm.Message
 	dependency      *senderDependencyContext
 	dependencyIndex int
+	dependencyCount int
 	supplements     []proactiveReplyCandidate
 	chatIn, poke    bool
 }
@@ -331,7 +339,7 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 	}
 	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
 	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, botID, pending); len(images) > 0 {
-		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
+		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil, inline: gateway}
 		// 历史行保留占位，不再按轮改写：附了原图还同时看到「尚无缓存描述」的矛盾，
 		// 由依赖图块头一句话解释掉，原地改行会在窗口中间断前缀缓存。
 		for _, image := range images {

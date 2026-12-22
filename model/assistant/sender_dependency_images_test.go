@@ -194,13 +194,14 @@ func (p *scriptedReplyProvider) Generate(_ context.Context, req llm.GenerateRequ
 	return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: text}), nil
 }
 
+// dependencyMessages 取各次请求里的聊天记录，候选图就插在里面。
 func (p *scriptedReplyProvider) dependencyMessages() []llm.Message {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	var out []llm.Message
 	for _, req := range p.replies {
 		for _, message := range req.Messages {
-			if strings.Contains(message.Content+firstPartText(message), "<sender_earlier_images>") {
+			if strings.HasPrefix(message.Content+firstPartText(message), "# "+replyRecentTitle) {
 				out = append(out, message)
 			}
 		}
@@ -247,7 +248,7 @@ func TestSenderDependencyImagesTimeoutNotesUnreadImages(t *testing.T) {
 	if len(images) != 1 {
 		t.Fatalf("images = %s", dependencyIDs(images))
 	}
-	message := runtime.senderDependencyMessage(context.Background(), question, &senderDependencyContext{images: images})
+	message := runtime.senderDependencyMessages(context.Background(), question, &senderDependencyContext{images: images})[0]
 	if llmMessageHasImagePart(message) {
 		t.Fatal("description mode attached pixels")
 	}
@@ -281,7 +282,7 @@ func TestSenderDependencyImagesRefusalFallsBackToDescriptions(t *testing.T) {
 	if len(messages) < 2 || !llmMessageHasImagePart(messages[0]) || llmMessageHasImagePart(messages[len(messages)-1]) {
 		t.Fatalf("expected a pixel attempt then a description retry, got %d blocks", len(messages))
 	}
-	if !strings.Contains(messages[len(messages)-1].Content, "画面描述：一只橘猫") {
+	if !strings.Contains(messages[len(messages)-1].Content, ">一只橘猫</image>") {
 		t.Fatalf("retry block missing description:\n%s", messages[len(messages)-1].Content)
 	}
 }
@@ -559,6 +560,8 @@ func TestReplyWaitsForFollowUpImageDescription(t *testing.T) {
 					if !strings.Contains(body, "七个动漫人物在室内合照") || !strings.Contains(body, "最近上下文中的图片") {
 						t.Error("reply started without follow-up description")
 					}
+					// 图是在这句话之后发的，按时间排在它后面。
+					assertOrder(t, flattenTurn(req.Messages), question.RawMessage, "七个动漫人物在室内合照")
 				}
 				return "合照里有七个人"
 			}

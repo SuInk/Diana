@@ -159,13 +159,11 @@ func TestReplyContextPendingHistoryPhoto(t *testing.T) {
 			}
 			turn := r.transcriptContext("test", out.event, cfg, out.messages)
 			body := requestText(llm.GenerateRequest{Messages: turn.messages})
-			if !strings.Contains(body, recentContextImagesTag) || !strings.Contains(body, "message_id=m_photo") {
-				t.Fatal("缺少图片来源")
-			}
-			// 历史行保留「尚无缓存描述」占位，但依赖图块必须说明以附图为准，
+			// 图紧跟自己那条消息，占位换成「原图附在这条后面」或当场写好的描述，
 			// 否则模型同时看到图和占位会自相矛盾。
-			if strings.Contains(body, historyImageDescriptionPending) && !strings.Contains(body, "以这里附上的为准") {
-				t.Fatal("历史行挂着占位却没人解释以附图为准")
+			assertOrder(t, flattenTurn(turn.messages), "message_id=m_photo", "这个功能好用", "那个是什么")
+			if strings.Contains(body, historyImageDescriptionPending) {
+				t.Fatal("图已经给了，历史行还挂着占位")
 			}
 			if slices.ContainsFunc(turn.messages, llmMessageHasImagePart) == tc.text || strings.Contains(body, provider.description) != tc.text {
 				t.Fatalf("图片交付方式错误 text=%t", tc.text)

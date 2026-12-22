@@ -1146,28 +1146,47 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 // historyMediaPromptText 写带媒体的历史行。withText 为 false 时只写媒体：机器人自己的
 // 回复正文另有一条，这里再抄一遍就重复了。
 func historyMediaPromptText(event MessageEvent, descriptions []string, withText bool, configs ...BotConfig) string {
+	return historyMediaPromptTextWithQuote(event, descriptions, nil, withText, configs...)
+}
+
+// historyMediaPromptTextWithQuote 另收引用里那条消息的媒体描述。它们写在 <quoted_message>
+// 里、用原消息的 ID，不算这条消息自己的媒体；原消息已在聊天记录里时，整块由
+// transcriptCollapseQuote 折掉。
+func historyMediaPromptTextWithQuote(event MessageEvent, descriptions, quotedDescriptions []string, withText bool, configs ...BotConfig) string {
+	quotedText := ""
+	if withText {
+		quotedText = quotedMediaPromptText(event, quotedDescriptions)
+	}
+	event.Quoted = nil
 	imageCount := historicalStillImageCount(event)
 	videoCount := historicalVideoCount(event)
 	videoFrameCount := historicalVideoFrameCount(event)
 	audioCount := historicalAudioCount(event)
 	fileCount := historicalFileCount(event)
-	if imageCount+videoCount+videoFrameCount+audioCount+fileCount == 0 {
+	ownMedia := imageCount+videoCount+videoFrameCount+audioCount+fileCount > 0
+	if !ownMedia && quotedText == "" {
 		return ""
 	}
 	text := upgradeLegacyChatMarkers(rawMessageWithoutImagePlaceholders(PlainText(event.Segments)))
+	if !ownMedia {
+		// 只有引用带媒体时，这一行就是普通文字行，正文同样要中和，见 historyPromptTextAt。
+		text = neutralizeIdentityMarkers(strings.TrimSpace(text))
+	}
 	if historySenderRole(event, configs...) == "bot" {
 		text = stripOwnHistoryLaugh(cleanStickerHistory(text))
 	}
 	if !withText {
 		text = ""
-	} else if quoted := eventQuotePromptText(event); quoted != "" {
-		quoted = rawMessageWithoutImagePlaceholders(quoted)
+	} else if quotedText != "" {
 		if text != "" {
 			text += "\n"
 		}
-		text += quoted
+		text += quotedText
 	}
 	line := historyLinePrefix(event) + historySenderIdentity(event, configs...) + historySenderTag(event, configs...)
+	if !ownMedia {
+		return line + ": " + text
+	}
 	messageID := strings.TrimSpace(event.MessageID)
 	if messageID == "" {
 		messageID = "不可用"
@@ -1424,6 +1443,30 @@ func eventQuotePromptText(event MessageEvent) string {
 		return text
 	}
 	return stripOwnHistoryLaugh(text)
+}
+
+// quotedMediaPromptText 是历史行里的引用块：引用原文，加上被引用那条消息的媒体描述。
+func quotedMediaPromptText(event MessageEvent, descriptions []string) string {
+	text := rawMessageWithoutImagePlaceholders(eventQuotePromptText(event))
+	if event.Quoted == nil || len(descriptions) == 0 {
+		return text
+	}
+	quoted := event.Quoted
+	messageID := firstNonEmpty(strings.TrimSpace(quoted.MessageID), "不可用")
+	lines := make([]string, 0, len(descriptions))
+	for _, description := range descriptions {
+		lines = append(lines, historyImageTag(messageID, description))
+	}
+	media := strings.Join(lines, "\n")
+	tag := quotedMessageTag
+	if quoted.Semantic {
+		tag = resolvedReferenceTag
+	}
+	closing := "\n</" + tag + ">"
+	if body, ok := strings.CutSuffix(text, closing); ok {
+		return body + "\n" + media + closing
+	}
+	return "<" + tag + ">\n" + formatPromptIdentity(quoted.SenderName, quoted.UserID) + ": " + media + closing
 }
 
 func quotedPromptText(quoted *QuotedMessage) string {

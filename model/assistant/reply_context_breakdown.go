@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"hash/fnv"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -152,7 +153,12 @@ func replyContextTurn(message llm.Message, tokens int64, fresh bool, add func(st
 			return false
 		}
 		text = message.Parts[0].Text
-		message.Parts = message.Parts[:1]
+		if len(sections) == 1 {
+			// 聊天记录中间会插图，后面几段文字仍算聊天记录。
+			message.Parts = slices.DeleteFunc(slices.Clone(message.Parts), func(part llm.ContentPart) bool { return part.Type != llm.ContentPartText })
+		} else {
+			message.Parts = message.Parts[:1]
+		}
 		media = tokens - llm.EstimateMessageTokens(message)
 		tokens -= media
 	}

@@ -4176,8 +4176,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		// 图段丢了）。别把这句发出去，换成识图描述重来一次。
 		log.Printf("diana reply refused attached dependency images, retrying with descriptions: message_id=%s", event.MessageID)
 		prompt.dependency.pixels = false
-		if fallback := r.senderDependencyMessage(ctx, event, prompt.dependency); !runtimeLLMMessageEmpty(fallback) {
-			prompt.messages[prompt.dependencyIndex] = fallback
+		if fallback := r.senderDependencyMessages(ctx, event, prompt.dependency); len(fallback) > 0 {
+			start := prompt.dependencyIndex
+			prompt.messages = slices.Concat(prompt.messages[:start], fallback, prompt.messages[start+prompt.dependencyCount:])
+			prompt.dependencyCount = len(fallback)
 			// 「没收到图片」那版没发出去，别让重来的这一版续接在它后面。
 			r.rollbackTranscriptTurn(transcriptUndoFromContext(ctx))
 			reply, err = runReply()

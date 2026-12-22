@@ -115,7 +115,7 @@ func TestPromptPrefixCacheStabilitySimulation(t *testing.T) {
 		allowed := -1
 		off := 0
 		for _, m := range out.messages {
-			if m.SourceKey != "" {
+			if m.SourceKey != "" && m.ContextGroup != transcriptImageGroup { // 候选图只属于本轮
 				allowed = off
 			}
 			off += len(m.Role) + 1 + len(promptCacheCanonicalMessage(m)) + 1
