@@ -50,6 +50,12 @@ func leakedToolCallTag(name string) bool {
 	return name != "react" && name != "sticker" && agent.IsRegisteredToolName(name)
 }
 
+// leakedFinalizeFieldTag 认写成标签的 send 附加字段（<rich>…</rich>）：拆标签留正文。
+// react、sticker 同样是聊天允许的内联表达，留给前面的表达清理消费。
+func leakedFinalizeFieldTag(name string) bool {
+	return name != "react" && name != "sticker" && agent.IsFinalizeFieldName(name)
+}
+
 var leakedChatTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`<[ \t]*(/?)[ \t]*([A-Za-z][A-Za-z0-9_-]{0,40})\b[^<>\n]*?(/?)[ \t]*>`)
 
@@ -107,7 +113,7 @@ func stripLeakedChatTags(text string, acceptable func(string) bool) string {
 		case !closing && name == "quote" && strings.HasPrefix(token, replyMarkerPrefix) && strings.HasSuffix(token, replyMarkerSuffix):
 			builder.WriteString(text[pos:end])
 			pos = end
-		case leakedChatWrapperTags[name]:
+		case leakedChatWrapperTags[name] || leakedFinalizeFieldTag(name):
 			builder.WriteString(text[pos:start])
 			pos, changed = end, true
 		case leakedChatBlockTags[name] || leakedToolCallTag(name):

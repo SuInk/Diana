@@ -700,3 +700,34 @@ func SilentDirectiveFromText(text string) (reason string, ok bool) {
 }
 
 const silentDirectiveSeparators = "，,。.：:；;、\n\r|-—（("
+
+// plainTextFieldAction 认直出正文里写成标签的 send 字段：整条回复被 <rich>…</rich> 这类
+// 标签包住、标签名是本次声明过的字段时，按 send(字段=内容) 处理。2026-12-22 Telegram 上
+// 模型把长回复写成「<rich>…</rich>」直接输出，按普通正文走了换行分条，开闭标签各落在
+// 首尾两条气泡里原样发出。按声明的字段名认，不按某个标签名补，字段增减不用再改这里。
+func (r *Runner) plainTextFieldAction(text string) (llmAction, bool) {
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, "<") {
+		return llmAction{}, false
+	}
+	for _, field := range r.cfg.FinalizeFields {
+		// sticker、react 是聊天允许的内联表达，正文里的标签由 assistant 的表达清理消费。
+		if field.Name == "sticker" || field.Name == "react" {
+			continue
+		}
+		open, closing := "<"+field.Name+">", "</"+field.Name+">"
+		if len(trimmed) < len(open)+len(closing) || !strings.EqualFold(trimmed[:len(open)], open) || !strings.EqualFold(trimmed[len(trimmed)-len(closing):], closing) {
+			continue
+		}
+		body := strings.TrimSpace(trimmed[len(open) : len(trimmed)-len(closing)])
+		if body == "" || strings.Contains(strings.ToLower(body), strings.ToLower(open)) {
+			continue
+		}
+		action, err := r.finalSendAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: map[string]any{field.Name: body}}}, "")
+		if err != nil || action.Fields[field.Name] == "" {
+			continue
+		}
+		return action, true
+	}
+	return llmAction{}, false
+}

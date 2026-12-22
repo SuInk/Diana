@@ -94,3 +94,33 @@ func TestRichSendOverLimitGoesBackToModel(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// 直出正文整条包在 <rich>…</rich> 里、中间按空行分了好几段：按 send(rich=…) 收尾，
+// 标签不进正文，开闭标签不会被下游分条拆到首尾两条气泡里。
+func TestPlainTextWrappedInRichFieldBecomesRichSend(t *testing.T) {
+	body := "拆开说就三步：\n\n1. **代理池按号分配**\n固定出口。\n\n2. **一号一套环境**\n独立 profile。\n\n一句话：三者绑成一组"
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{{Text: "<rich>\n" + body + "\n</rich>"}}}
+	runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextReplyMode: true, FinalizeFields: []FinalizeField{{Name: "rich"}}}, NewToolRegistry())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "一机多号怎么挂 IP 池"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != body || resp.FinalizeFields["rich"] != body || strings.Contains(resp.Text, "rich>") {
+		t.Fatalf("resp = %#v", resp)
+	}
+
+	// 没声明 rich 字段时不当富消息，交给出站兜底拆标签。
+	r := &Runner{cfg: Config{}}
+	if _, ok := r.plainTextFieldAction("<rich>正文</rich>"); ok {
+		t.Fatal("undeclared field treated as send field")
+	}
+	r.cfg.FinalizeFields = []FinalizeField{{Name: "rich"}}
+	for _, text := range []string{"前言<rich>正文</rich>", "<rich>正文", "<rich></rich>"} {
+		if _, ok := r.plainTextFieldAction(text); ok {
+			t.Fatalf("%q treated as whole rich reply", text)
+		}
+	}
+}
