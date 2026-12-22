@@ -124,6 +124,12 @@ func stripLeakedChatTags(text string, acceptable func(string) bool) string {
 					pos = after
 				}
 			}
+		case !htmlElementNames[name] && !(start > 0 && isIdentifierByte(text[start-1])):
+			// 认不出的标签一律不外发：模型自造的 <rich>、<answer>、<foo_bar> 说不准哪天冒出来，
+			// 按清单补永远慢一步。拆标签、留正文。标准 HTML 元素是封闭集合，群友讲写法时会用到；
+			// 紧贴在标识符后面的是泛型（List<String>），都放过。
+			builder.WriteString(text[pos:start])
+			pos, changed = end, true
 		default:
 			builder.WriteString(text[pos:end])
 			pos = end
@@ -150,3 +156,22 @@ func leakedTagInner(text string, from int, name string) (inner string, after int
 	}
 	return text[from : from+idx], from + idx + closeEnd + 1
 }
+
+func isIdentifierByte(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+// htmlElementNames 是 HTML 规范里的元素名（含常见已废弃的），聊天里讲写法时会原样出现。
+var htmlElementNames = func() map[string]bool {
+	names := map[string]bool{}
+	for _, name := range strings.Fields(`a abbr address area article aside audio b base bdi bdo blockquote body br button
+		canvas caption center cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed
+		fieldset figcaption figure font footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input
+		ins kbd label legend li link main map mark marquee menu meta meter nav noscript object ol optgroup option
+		output p param picture pre progress q rp rt ruby s samp script search section select slot small source span
+		strike strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track
+		tt u ul var video wbr math tg-spoiler tg-emoji`) {
+		names[name] = true
+	}
+	return names
+}()
