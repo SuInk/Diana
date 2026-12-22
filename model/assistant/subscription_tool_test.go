@@ -151,3 +151,28 @@ func TestSubscriptionRequiresKindForMutations(t *testing.T) {
 		t.Fatalf("missing kind result = %#v", result)
 	}
 }
+
+// 生产 2026-12-23：改订阅只给了 id 没给 kind，工具拒绝，模型却以为改好了。ID 已经能
+// 确定种类，直接转给对应的工具；查不到或当前会话不可用时仍要求点名 kind。
+func TestSubscriptionInfersKindFromID(t *testing.T) {
+	runtime := &Runtime{reminders: &stubReminderStore{items: []Reminder{
+		{ID: "r1", Kind: ReminderKindRSSWatch, IntervalSeconds: 3600, FeedURL: "https://example.com/feed"},
+		{ID: "g1", Kind: ReminderKindRepositoryWatch, IntervalSeconds: 3600, Repository: "example/repo"},
+		{ID: "s1", Kind: ReminderKindQuery, IntervalSeconds: 3600},
+	}}}
+	schedule, rss := &subscriptionFakeBackend{}, &subscriptionFakeBackend{}
+	tool := subscriptionTestTool(nil, schedule, rss)
+	tool.kindByID = runtime.subscriptionKindByID
+
+	if result := subscriptionRun(t, tool, map[string]any{"operation": "update", "id": "r1", "judge_prompt": "x"}); !result.OK || len(rss.received) != 1 || rss.received[0]["judge_prompt"] != "x" {
+		t.Fatalf("rss update result=%#v received=%v", result, rss.received)
+	}
+	if result := subscriptionRun(t, tool, map[string]any{"operation": "cancel", "id": "s1"}); !result.OK || len(schedule.received) != 1 {
+		t.Fatalf("schedule cancel result=%#v received=%v", result, schedule.received)
+	}
+	for _, id := range []string{"g1", "missing"} {
+		if result := subscriptionRun(t, tool, map[string]any{"operation": "update", "id": id}); result.OK || !strings.Contains(result.Message, "kind 必填") {
+			t.Fatalf("id=%s result=%#v", id, result)
+		}
+	}
+}

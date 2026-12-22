@@ -208,6 +208,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 				delegate:   subscriptionGitHubDelegate(githubWatch),
 			},
 		); subscription != nil {
+			subscription.kindByID = r.subscriptionKindByID
 			extraTools = append(extraTools, subscription)
 		}
 		// 装包只挂给主人：它会从 npm 注册表拉代码进工作区。安全模式下不构造。

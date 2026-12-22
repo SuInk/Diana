@@ -584,9 +584,12 @@ type Reminder struct {
 	// 等群里冷场、主动开口时再提，见 rss_topic_pool.go。
 	FeedDelivery string `json:"feed_delivery,omitempty"`
 	// FeedTopicPoolJSON 是话题池里的条目，只在 FeedDelivery 为 pool 时有内容。
-	FeedTopicPoolJSON   string    `json:"feed_topic_pool,omitempty"`
-	LastFeedItemID      string    `json:"last_feed_item_id,omitempty"`
-	LastFeedPublishedAt time.Time `json:"last_feed_published_at,omitempty"`
+	FeedTopicPoolJSON string `json:"feed_topic_pool,omitempty"`
+	// FeedRecentNoticesJSON 是这条订阅最近推过的内容，判断新条目时用来认重复，
+	// 见 rss_recent_notices.go。
+	FeedRecentNoticesJSON string    `json:"feed_recent_notices,omitempty"`
+	LastFeedItemID        string    `json:"last_feed_item_id,omitempty"`
+	LastFeedPublishedAt   time.Time `json:"last_feed_published_at,omitempty"`
 	// FeedSourcesJSON 保存一条订阅盯着的全部来源：同一套判断规则可以一次管好几个
 	// Twitter 账号或几个 Feed。上面的单来源字段跟着第一个来源走，老记录和只认单
 	// 来源的读取方仍然读得到东西。
