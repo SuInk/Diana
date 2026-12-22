@@ -155,7 +155,7 @@ func TestPrivateOutboundHistoryLineUsesBotAccount(t *testing.T) {
 	event := MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10086", UserID: "100200", SenderName: "Diana", Outbound: true, MessageID: "m1", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "去睡觉"}}}}
 	for name, line := range map[string]string{
 		"text":  historyPromptTextAt(event, 0, cfg),
-		"image": agentImageHistoryPromptTextWithDescriptions(MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10086", UserID: "100200", SenderName: "Diana", Outbound: true, MessageID: "m2", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}}}}, 0, []string{"表情包1=你自己发的表情包"}, cfg),
+		"image": agentImageHistoryPromptTextWithDescriptions(MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10086", UserID: "100200", SenderName: "Diana", Outbound: true, MessageID: "m2", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}}}}, 0, []string{"<sticker>猫猫探头</sticker>"}, cfg),
 	} {
 		if !strings.Contains(line, "Diana（10086）[you]") || strings.Contains(line, "100200") {
 			t.Fatalf("%s 历史行的发言者应是机器人自己: %q", name, line)
