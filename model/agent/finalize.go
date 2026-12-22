@@ -519,6 +519,12 @@ func (r *Runner) ToolDefinitions() []llm.ToolDefinition {
 
 // turnDefinitions is independent of loaded tools, claim IDs, sources and image state.
 func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
+	definitions := r.buildTurnDefinitions(imagePending)
+	rememberParameterNames(definitions)
+	return definitions
+}
+
+func (r *Runner) buildTurnDefinitions(imagePending bool) []llm.ToolDefinition {
 	definitions := r.registry.Definitions()
 	if len(definitions) == 0 {
 		return nil

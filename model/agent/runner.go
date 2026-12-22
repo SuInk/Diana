@@ -577,6 +577,14 @@ run:
 			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: toolMarkupFeedback})
 			continue
 		}
+		// 参数或 send 字段写成了标签：也打回一次。再犯不静默，出站时按名字清掉、正文照发。
+		if r.cfg.PlainTextReplyMode && action.Action == "final" && !action.Silent && !formatRejected &&
+			containsInternalMarkup(action.Content, planningRequest.Tools, r.cfg.FinalizeFields) {
+			formatRejected = true
+			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "回复正文含有内部标签")
+			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: toolMarkupFeedback})
+			continue
+		}
 		// 单独的 send 和直出正文都会结束本轮。只补查一次，不干预工具同一步的中途消息。
 		checkPromise := req.Directed && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields)
 		if r.cfg.PlainTextReplyMode && action.Action == "final" && !action.Silent &&

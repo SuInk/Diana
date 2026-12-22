@@ -50,12 +50,11 @@ func TestStripLeakedChatTags(t *testing.T) {
 		"换行用 <br>，加粗用 <b>粗</b>，容器 <div>":                 "换行用 <br>，加粗用 <b>粗</b>，容器 <div>",
 		"List<String> 和 a < b > c":                       "List<String> 和 a < b > c",
 		"没有标签的话":                                         "没有标签的话",
-		// 认不出的标签一律拆掉，留正文。
-		"<answer>好的</answer>":     "好的",
-		"<rich>\n第一段":             "第一段",
-		"收尾\n</final_reply>":      "收尾",
-		"<diana_note k=1/>好":      "好",
-		"Map<K, V> 和 Vec<u8> 是泛型": "Map<K, V> 和 Vec<u8> 是泛型",
+		// 不认识的尖括号多半是正常内容，一个字都不能少。
+		"来源 <https://example.com/a/b>": "来源 <https://example.com/a/b>",
+		"#include <stdio.h>":           "#include <stdio.h>",
+		"看 /proc/<pid>/smaps 和 <用户名>":  "看 /proc/<pid>/smaps 和 <用户名>",
+		"<reply_to>m_1</reply_to>好":    "好",
 	}
 	for input, want := range cases {
 		if got := stripLeakedChatTags(input, acceptable); got != want {
