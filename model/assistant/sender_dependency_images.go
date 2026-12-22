@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -345,13 +346,18 @@ type senderDependencyContext struct {
 	// pendingSources 表示来源里还有历史行挂着「尚无缓存描述」占位，
 	// 块头会写明以这里附上的为准。
 	pendingSources bool
+	// inline 表示逐张返回，由聊天记录按来源消息安放，见 senderDependencyMessages。
+	inline bool
 }
 
-// senderDependencyMessage 按 pixels 生成那段上下文。原图模式下载失败的图单独说明；文字模式
-// 等描述，等不完的写明还没读到。
-func (r *Runtime) senderDependencyMessage(ctx context.Context, current MessageEvent, dependency *senderDependencyContext) llm.Message {
+// senderDependencyMessages 按 pixels 生成候选图的上下文。原图模式下载失败的图单独说明；
+// 文字模式等描述，等不完的写明还没读到。
+//
+// 主聊天网关逐张分开返回，第一条是块头，由 placeTranscriptImages 按来源消息放进聊天记录。
+// 别的链路合成一整块，排在当前消息前面。
+func (r *Runtime) senderDependencyMessages(ctx context.Context, current MessageEvent, dependency *senderDependencyContext) []llm.Message {
 	if dependency == nil || len(dependency.images) == 0 {
-		return llm.Message{}
+		return nil
 	}
 	images := r.prepareSenderDependencyImages(ctx, dependency.images)
 	dependency.images = images
@@ -364,15 +370,49 @@ func (r *Runtime) senderDependencyMessage(ctx context.Context, current MessageEv
 			break
 		}
 	}
-	var message llm.Message
+	var items []llm.Message
 	if dependency.pixels {
-		message = r.senderDependencyPixelMessage(ctx, current, images, header)
-	} else {
-		message = r.senderDependencyDescriptionMessage(ctx, current, images, header)
+		items = r.senderDependencyPixelItems(ctx, current, images)
 	}
-	// 候选图属于本轮。按历史排序会把没有历史时间的描述排在最前面，窗口一满就丢失。
-	message.ContextGroup = transcriptTurnGroup
-	return message
+	note := ""
+	if items == nil {
+		items, note = r.senderDependencyDescriptionItems(ctx, current, images)
+	}
+	if !dependency.inline {
+		return []llm.Message{joinSenderDependency(header, items, note)}
+	}
+	out := []llm.Message{{Role: llm.RoleUser, Content: header, Priority: llm.MessagePriorityCurrent, ContextGroup: transcriptImageGroup}}
+	for index, item := range items {
+		item.ContextGroup = transcriptImageGroup
+		item.SourceKey = messageHistoryDedupeKey(images[index].Source)
+		item.HistoryTime = images[index].Source.Time
+		out = append(out, item)
+	}
+	return out
+}
+
+// joinSenderDependency 把块头、逐张的图和结束标签合成一条消息。
+func joinSenderDependency(header string, items []llm.Message, note string) llm.Message {
+	closing := senderDependencyClosing(header)
+	if note != "" {
+		closing = note + "\n" + closing
+	}
+	if !slices.ContainsFunc(items, llmMessageHasImagePart) {
+		lines := []string{header}
+		for _, item := range items {
+			lines = append(lines, llmMessageText(item))
+		}
+		return llm.Message{Role: llm.RoleUser, Content: strings.Join(append(lines, closing), "\n"), Priority: llm.MessagePriorityCurrent, AtomicText: true}
+	}
+	parts := []llm.ContentPart{{Type: llm.ContentPartText, Text: header}}
+	for _, item := range items {
+		if len(item.Parts) == 0 {
+			parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: item.Content})
+		}
+		parts = append(parts, item.Parts...)
+	}
+	parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: closing})
+	return llm.Message{Role: llm.RoleUser, Parts: parts, Priority: llm.MessagePriorityCurrent}
 }
 
 // prepareSenderDependencyImages 在下载时限内把原图取到本地，识图和附原图都要用。
@@ -398,6 +438,9 @@ func (r *Runtime) prepareSenderDependencyImages(ctx context.Context, images []se
 	}
 	return out
 }
+
+// senderDependencyDescriptionMark 隔开候选图的标签和文字描述。
+const senderDependencyDescriptionMark = "\n画面描述："
 
 // 候选图那一段的标签：默认是同一发言者稍早发的图，混进别人或之后补发的图时换成
 // 最近上下文中的图片。
@@ -446,7 +489,9 @@ func senderDependencyLabel(current MessageEvent, index int, image senderDependen
 	return fmt.Sprintf("图%d：%s%s发的图（%s，message_id=%s）", index+1, promptSenderIdentity(image.Source), age, kind, messageID)
 }
 
-func (r *Runtime) senderDependencyPixelMessage(ctx context.Context, current MessageEvent, images []senderDependencyImage, header string) llm.Message {
+// senderDependencyPixelItems 每张图一条消息：标签加原图。一张都没下下来时返回 nil，
+// 由调用方退回文字版，至少把能说的说清楚。
+func (r *Runtime) senderDependencyPixelItems(ctx context.Context, current MessageEvent, images []senderDependencyImage) []llm.Message {
 	downloadCtx, cancel := context.WithTimeout(ctx, senderDependencyImageDownloadBudget)
 	defer cancel()
 	loaded := make([][]string, len(images))
@@ -464,31 +509,31 @@ func (r *Runtime) senderDependencyPixelMessage(ctx context.Context, current Mess
 		}(index, urls)
 	}
 	wait.Wait()
-	parts := []llm.ContentPart{{Type: llm.ContentPartText, Text: header}}
+	items := make([]llm.Message, 0, len(images))
 	attached := 0
 	for index, image := range images {
 		label := senderDependencyLabel(current, index, image, true)
 		if len(loaded[index]) == 0 {
-			parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: label + "\n（这张原图没能读取，不要猜它的内容）"})
+			items = append(items, llm.Message{Role: llm.RoleUser, Content: label + "\n（这张原图没能读取，不要猜它的内容）", Priority: llm.MessagePriorityCurrent})
 			continue
 		}
-		parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: label})
+		parts := []llm.ContentPart{{Type: llm.ContentPartText, Text: label}}
 		for _, url := range loaded[index] {
 			parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: url})
 		}
+		items = append(items, llm.Message{Role: llm.RoleUser, Parts: parts, Priority: llm.MessagePriorityCurrent})
 		attached++
 		// 描述照常在后台补：历史和检索要用，这一轮不等。
 		r.enqueueHistoryImageDescriptionsNow(image.singleImageEvent())
 	}
 	if attached == 0 {
-		// 一张都没下下来：退回文字版，至少把能说的说清楚。
-		return r.senderDependencyDescriptionMessage(ctx, current, images, header)
+		return nil
 	}
-	parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: senderDependencyClosing(header)})
-	return llm.Message{Role: llm.RoleUser, Parts: parts, Priority: llm.MessagePriorityCurrent}
+	return items
 }
 
-func (r *Runtime) senderDependencyDescriptionMessage(ctx context.Context, current MessageEvent, images []senderDependencyImage, header string) llm.Message {
+// senderDependencyDescriptionItems 每张图一条文字描述，另返回没读到的图的汇总说明。
+func (r *Runtime) senderDependencyDescriptionItems(ctx context.Context, current MessageEvent, images []senderDependencyImage) ([]llm.Message, string) {
 	events := make([]MessageEvent, 0, len(images))
 	for _, image := range images {
 		events = append(events, image.singleImageEvent())
@@ -496,7 +541,10 @@ func (r *Runtime) senderDependencyDescriptionMessage(ctx context.Context, curren
 	waitCtx, cancel := context.WithTimeout(ctx, senderDependencyDescriptionBudget(len(images)))
 	defer cancel()
 	r.awaitHistoryImageDescriptions(waitCtx, events...)
-	lines := []string{header}
+	items := make([]llm.Message, 0, len(images))
+	add := func(text string) {
+		items = append(items, llm.Message{Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityCurrent, AtomicText: true})
+	}
 	var pending []string
 	for index, image := range images {
 		label := senderDependencyLabel(current, index, image, false)
@@ -505,17 +553,16 @@ func (r *Runtime) senderDependencyDescriptionMessage(ctx context.Context, curren
 			description = mode.segmentDescription(waitCtx, image.segment())
 		}
 		if description != "" {
-			lines = append(lines, label+"\n画面描述："+description)
+			add(label + senderDependencyDescriptionMark + description)
 			continue
 		}
 		pending = append(pending, fmt.Sprintf("图%d", index+1))
-		lines = append(lines, label+"\n（还没读到：识图还没完成，不要猜这张图的内容）")
+		add(label + "\n（还没读到：识图还没完成，不要猜这张图的内容）")
 	}
 	if len(pending) > 0 {
-		lines = append(lines, "【还没读到的图】"+strings.Join(pending, "、")+" 的内容你现在不知道。如果这条消息问的正是它们，如实说还没看清、稍后再看，不要编内容。")
+		return items, "【还没读到的图】" + strings.Join(pending, "、") + " 的内容你现在不知道。如果这条消息问的正是它们，如实说还没看清、稍后再看，不要编内容。"
 	}
-	lines = append(lines, senderDependencyClosing(header))
-	return llm.Message{Role: llm.RoleUser, Content: strings.Join(lines, "\n"), Priority: llm.MessagePriorityCurrent, AtomicText: true}
+	return items, ""
 }
 
 // cachedImageSegmentDescription 取一张图已有的识图描述，没有就返回空。

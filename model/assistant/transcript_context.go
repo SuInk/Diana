@@ -66,6 +66,144 @@ const transcriptTurnGroup = "transcript_turn"
 // 被抽出来连着排成一段，中间别人的话都没了，模型读成「闭眼点出了小票上这碗粉」。
 const transcriptChatGroup = "transcript_chat"
 
+// transcriptImageGroup 标出最近聊天里的图：第一条是块头，后面每张一条，SourceKey 是它
+// 所在的那条消息，HistoryTime 是那条消息的时间。
+const transcriptImageGroup = "transcript_image"
+
+// transcriptImages 是最近聊天里的图在本轮请求里的安放结果，只影响本轮，不进累积的各轮。
+type transcriptImages struct {
+	// lines 是聊天记录逐条的文字，after 是接在第几条后面的图。
+	lines []string
+	after map[int][]llm.ContentPart
+	// block 是对不上本轮新增聊天记录的图。
+	block *llm.Message
+}
+
+func (images transcriptImages) empty() bool {
+	return len(images.after) == 0 && images.block == nil
+}
+
+// recentParts 把「# 最近消息」按图的位置切开。没有要插的图时返回 nil，照旧只发文字。
+func (images transcriptImages) recentParts() []llm.ContentPart {
+	if len(images.after) == 0 {
+		return nil
+	}
+	var parts []llm.ContentPart
+	text := "# " + replyRecentTitle + "\n"
+	for index, line := range images.lines {
+		if index > 0 {
+			text += "\n\n"
+		}
+		text += line
+		if media := images.after[index]; len(media) > 0 {
+			parts = append(append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: text + "\n"}), media...)
+			text = ""
+		}
+	}
+	if text != "" {
+		parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: text})
+	}
+	return parts
+}
+
+// splitFollowUpImages 分出当前消息之后才发的图（先说话、几秒后补图）。
+// 它们按时间排在当前消息后面，合成一块随「# 最后消息」发出。
+func splitFollowUpImages(messages []llm.Message, currentTime int64) ([]llm.Message, *llm.Message) {
+	if len(messages) < 2 || currentTime <= 0 {
+		return messages, nil
+	}
+	earlier := []llm.Message{messages[0]}
+	var later []llm.Message
+	for _, message := range messages[1:] {
+		if message.HistoryTime > currentTime {
+			later = append(later, message)
+		} else {
+			earlier = append(earlier, message)
+		}
+	}
+	if len(later) == 0 {
+		return messages, nil
+	}
+	block := joinSenderDependency(messages[0].Content, later, "")
+	return earlier, &block
+}
+
+// placeTranscriptImages 把最近聊天里的图放到各自那条消息后面，和文字一起按发送顺序读。
+// 以前统一接在当前消息后面：2026-12-22 生产里甲刚发了张截图，两秒后乙让机器人找图，
+// 截图挂在乙那句话下面，机器人就拿截图里的事回了乙。
+//
+// shown 是本轮新增的聊天记录，在 lines 里从 from 开始。更早几轮的行不动，免得从中间断
+// 前缀缓存；那些图和不在记录里的图一起放进 block。attached 是当前消息已经带上的图。
+func placeTranscriptImages(messages []llm.Message, shown []transcriptLine, lines []string, from int, attached []llm.ContentPart) transcriptImages {
+	placed := transcriptImages{lines: slices.Clone(lines), after: map[int][]llm.ContentPart{}}
+	if len(messages) < 2 {
+		return placed
+	}
+	at := map[string]int{}
+	for index, line := range shown {
+		if line.key != "" {
+			at[line.key] = from + index
+		}
+	}
+	seen := map[string]bool{}
+	for _, part := range attached {
+		if part.ImageURL != "" {
+			seen[part.ImageURL] = true
+		}
+	}
+	var rest []llm.Message
+	for _, message := range messages[1:] {
+		hasImage := llmMessageHasImagePart(message)
+		if hasImage {
+			message.Parts = slices.DeleteFunc(slices.Clone(message.Parts), func(part llm.ContentPart) bool {
+				if part.ImageURL == "" {
+					return false
+				}
+				duplicate := seen[part.ImageURL]
+				seen[part.ImageURL] = true
+				return duplicate
+			})
+			if !llmMessageHasImagePart(message) {
+				continue
+			}
+		}
+		index, ok := at[string(llm.RoleUser)+":"+message.SourceKey]
+		if message.SourceKey == "" || !ok {
+			rest = append(rest, message)
+			continue
+		}
+		line := placed.lines[index]
+		// 只认这条消息自己的占位，前面引用块里别人的图不动。
+		own := 0
+		if end := "</" + quotedMessageTag + ">"; strings.Contains(line, end) {
+			own = strings.LastIndex(line, end)
+		}
+		pending := ">" + historyImageDescriptionPending + "</image>"
+		if hasImage {
+			placed.lines[index] = line[:own] + strings.Replace(line[own:], pending, ">原图附在这条后面</image>", 1)
+			placed.after[index] = append(placed.after[index], message.Parts...)
+			continue
+		}
+		text := llmMessageText(message)
+		if _, description, ok := strings.Cut(text, senderDependencyDescriptionMark); ok {
+			description = compactRecallImageDescription(description)
+			if strings.Contains(line, description) {
+				continue
+			}
+			if strings.Contains(line[own:], pending) {
+				placed.lines[index] = line[:own] + strings.Replace(line[own:], pending, ">"+description+"</image>", 1)
+				continue
+			}
+		}
+		placed.lines[index] = line + "\n" + text
+	}
+	if len(rest) > 0 {
+		block := joinSenderDependency(messages[0].Content, rest, "")
+		placed.block = &block
+	}
+	return placed
+}
+
 // last 是最后一轮；没有时返回零值。
 func (turn transcriptTurn) last() transcriptRound {
 	if len(turn.rounds) == 0 {
@@ -299,11 +437,16 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	var transient []llm.Message
 	stableSeen := map[string]bool{}
 	var images []llm.ContentPart
+	var recentImages []llm.Message
 	turn := []llm.Message{messages[current]}
 	chatTurn := false
 	for _, message := range messages[head:current] {
 		if message.Transient {
 			transient = append(transient, message)
+			continue
+		}
+		if message.ContextGroup == transcriptImageGroup {
+			recentImages = append(recentImages, message)
 			continue
 		}
 		if isTranscriptStable(message) {
@@ -356,7 +499,11 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if len(recent) > recentLimit {
 		recent = recent[len(recent)-recentLimit:]
 	}
-	// 触发消息先入列，同秒保留原顺序。没有时间的候选图片块仍留在后面。
+	recentImages, followUp := splitFollowUpImages(recentImages, messages[current].HistoryTime)
+	if followUp != nil {
+		turn = append(turn, *followUp)
+	}
+	// 触发消息先入列，同秒保留原顺序。没有时间的仍留在后面。
 	// 文字、图片标签和原图按同一顺序取出，最后再去重，长图切片不会被打散。
 	numberFrom := -1
 	if messages[current].HistoryTime > 0 && len(turn) > 1 {
@@ -366,7 +513,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			return a > 0 && (b == 0 || a < b)
 		})
 	}
-	// turn 里有时间的已排在前面，没时间的候选图片块在后面。
+	// turn 里有时间的已排在前面，没时间的在后面。
 	lastTimed := -1
 	if chatTurn && messages[current].HistoryTime > 0 {
 		for index, message := range turn {
@@ -524,13 +671,13 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			lines = append(lines, ownLine(llm.Message{}, transcriptReplyText(reply)))
 		}
 	}
-	lines = append(lines, shownLines...)
-	human := renderReplyTurn(lastText, lines, append(shownBackground, recalled...), shownHints)
+	placed := placeTranscriptImages(recentImages, shown, append(lines, shownLines...), len(lines), images)
+	human := renderReplyTurn(lastText, placed.lines, append(shownBackground, recalled...), shownHints)
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
 
-	out := assembleReplyTranscript(messages[:head], stable, transient, human, messages[current+1:])
+	out := assembleReplyTranscript(messages[:head], stable, placed, transient, human, messages[current+1:])
 	next := transcriptTurn{
 		count:   count + len(shownLines) - len(chatted) + len(turn) + 1, // turn 已含触发消息和放回记录的几条，另计本轮回复
 		rounds:  append(rounds, transcriptRound{lines: strings.Join(append(shownLines, lastText), "\n\n")}),
@@ -686,8 +833,8 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 			full := id != "" && strings.Contains(lastText, replyMarkerFor(id))
 			if update := transcriptImageUpdate(line.text, id, old, full); update != "" {
 				updates = append(updates, update)
-			} else if seen && old != line.text && transcriptBody(old) != transcriptBody(line.text) {
-				text := line.text
+			} else if text := transcriptCollapseQuote(line.text, previous.ids); seen && old != line.text && transcriptBody(transcriptCollapseQuote(old, previous.ids)) != transcriptBody(text) {
+				// 引用的原消息已在上下文里时只比本条正文，引用块里的描述补上不算内容更新。
 				if !full {
 					text = transcriptMediaPreview(text, id)
 				}

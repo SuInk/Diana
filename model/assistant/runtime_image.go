@@ -309,7 +309,7 @@ func (r *Runtime) agentCurrentHistoricalImageReference(ctx context.Context, even
 	cancel()
 	lines := make([]string, 0, len(sources))
 	for _, source := range sources {
-		lines = append(lines, agentImageHistoryPromptTextWithDescriptions(source, event.Time, r.historyPromptImageDescriptions(ctx, source)))
+		lines = append(lines, historyMediaPromptTextWithQuote(source, r.historyPromptImageDescriptions(ctx, source), r.historyQuotedMediaDescriptions(ctx, source), true))
 	}
 	// 摘要是给理解用的，不是判断依据。没附原图不等于工具也读不到：chat_history
 	// 和 match_avatar 都按 message_id 自己去取原图。线上出过一次——引用一张图问
@@ -866,8 +866,21 @@ func (r *Runtime) historyImageCachedDescriptions(ctx context.Context, event Mess
 // 稳定缓存，见 stableGroupHistory。
 const historyImageDescriptionPending = "尚无缓存描述"
 
+// 只含这条消息自己带的媒体，引用里的见 historyQuotedMediaDescriptions。
 func (r *Runtime) historyPromptImageDescriptions(ctx context.Context, event MessageEvent) []string {
+	r.enqueueHistoryImageDescriptions(event)
+	event.Quoted = nil
 	return r.historyImageDescriptionsFor(ctx, event, true)
+}
+
+// historyQuotedMediaDescriptions 是被引用那条消息的媒体描述，写进 <quoted_message> 里。
+// 以前和本人发的图混在一起：2026-12-22 生产里三条消息引用同一张截图，描述跟着贴了
+// 三遍，每遍都标成引用者自己发的，模型把截图里的事安到了下一个说话的人头上。
+func (r *Runtime) historyQuotedMediaDescriptions(ctx context.Context, event MessageEvent) []string {
+	if event.Quoted == nil {
+		return nil
+	}
+	return r.historyImageSegmentDescriptions(ctx, event.Quoted.Segments, 0)
 }
 
 func (r *Runtime) historyImageDescriptionsFor(ctx context.Context, event MessageEvent, hideOwnStickers bool) []string {

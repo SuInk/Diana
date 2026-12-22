@@ -320,7 +320,7 @@ func (s *groupPromptSession) rememberAnchor(anchor string) {
 // 3～6 是 v0.9.11 前后试过又退回的形态（表情包一句话标注、同天只写时分秒、雨夹雪格式、
 // 引用不展开），7 起回到 2 的形态，8 起历史和引用里的 @ 提及补上显示名，9 起压短历史
 // 工具调用里过长的参数并把系统报错提示按旁白渲染，10 起历史行补上 message_id 供 send.reply_to 引用。
-const historyRenderVersion = 14
+const historyRenderVersion = 15
 
 // historyReplyCoalesceMaxGapSeconds 是相邻两条机器人纯发言合并回同一次 send 调用的
 // 最大时间间隔。一次 send 拆成多条气泡发出时各段间隔通常在几秒内；超过这个间隔多半是
@@ -480,7 +480,31 @@ func historyJournalDivergence(previous, next []GroupPromptHistoryEntry) int {
 // 补好的媒体描述，并成一个块按 #消息号 标出来源。占位条目自进 journal 起冻结，
 // 迟到的描述只能走这里给模型——它比埋在几百行历史中段更显眼，也不动前缀。
 func (r *Runtime) historyLateImageDescriptions(ctx context.Context, entries []GroupPromptHistoryEntry, eventsByKey map[string]MessageEvent) string {
+	// 引用里的图按原消息的 ID 补。原消息自己那行已有描述或已经补过的，不再补一遍。
+	settled := map[string]bool{}
+	for _, entry := range entries {
+		if id := strings.TrimSpace(eventsByKey[entry.Key].MessageID); id != "" && !historyEntryImagePending(entry) {
+			settled[id] = true
+		}
+	}
 	var blocks []string
+	add := func(id string, lines []string) {
+		if id = strings.TrimSpace(id); id == "" {
+			id = "不可用"
+		} else if settled[id] {
+			return
+		}
+		var resolved []string
+		for _, line := range lines {
+			if !strings.Contains(line, historyImageDescriptionPending) && !historyStickerPendingPattern.MatchString(line) {
+				resolved = append(resolved, line)
+			}
+		}
+		if len(resolved) > 0 {
+			settled[id] = true
+			blocks = append(blocks, "#"+id+"\n"+strings.Join(resolved, "\n"))
+		}
+	}
 	for _, entry := range entries {
 		if !historyEntryImagePending(entry) {
 			continue
@@ -489,21 +513,10 @@ func (r *Runtime) historyLateImageDescriptions(ctx context.Context, entries []Gr
 		if !ok {
 			continue
 		}
-		var resolved []string
-		for _, line := range r.historyPromptImageDescriptions(ctx, item) {
-			if strings.Contains(line, historyImageDescriptionPending) || historyStickerPendingPattern.MatchString(line) {
-				continue
-			}
-			resolved = append(resolved, line)
+		add(item.MessageID, r.historyPromptImageDescriptions(ctx, item))
+		if item.Quoted != nil {
+			add(item.Quoted.MessageID, r.historyQuotedMediaDescriptions(ctx, item))
 		}
-		if len(resolved) == 0 {
-			continue
-		}
-		id := strings.TrimSpace(item.MessageID)
-		if id == "" {
-			id = "不可用"
-		}
-		blocks = append(blocks, "#"+id+"\n"+strings.Join(resolved, "\n"))
 	}
 	if len(blocks) == 0 {
 		return ""
@@ -680,7 +693,7 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 	}
 	text := historyPromptTextAt(item, current.Time, cfg)
 	if direct && historicalMediaCount(item) > 0 {
-		text = historyMediaPromptText(item, r.historyPromptImageDescriptions(ctx, item), !mediaOnly, cfg)
+		text = historyMediaPromptTextWithQuote(item, r.historyPromptImageDescriptions(ctx, item), r.historyQuotedMediaDescriptions(ctx, item), !mediaOnly, cfg)
 	}
 	if strings.TrimSpace(text) != "" {
 		result = append(result, llm.Message{Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityHistory})
