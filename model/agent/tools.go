@@ -2313,3 +2313,13 @@ func (p protectedFiles) existingPaths() []string {
 func errProtectedFile(rel string) error {
 	return fmt.Errorf("%s 是 Diana 的运行时配置或凭据存储，里面可能有 MCP、编码代理的访问令牌、密钥或登录态，工具不提供读写；要查看或修改请在 WebUI 的扩展页或编码代理设置里操作", rel)
 }
+
+// registeredFinalizeFields 记下进程里声明过的 send 附加字段名（rich 等）。模型把字段写成
+// <rich>…</rich> 标签又没被收尾步骤认出时，出站兜底按名字拆掉标签、保留正文。
+var registeredFinalizeFields sync.Map
+
+// IsFinalizeFieldName 报告 name 是否曾被声明成 send 的附加字段。
+func IsFinalizeFieldName(name string) bool {
+	_, ok := registeredFinalizeFields.Load(strings.ToLower(name))
+	return ok
+}

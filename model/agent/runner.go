@@ -51,6 +51,9 @@ func NewRunner(client LLMClient, cfg Config, registry *ToolRegistry) (*Runner, e
 		return nil, errors.New("agent: llm client is required")
 	}
 	cfg = cfg.WithDefaults()
+	for _, field := range cfg.FinalizeFields {
+		registeredFinalizeFields.Store(strings.ToLower(field.Name), struct{}{})
+	}
 	if registry == nil {
 		defaultRegistry, err := NewAgentToolRegistry(context.Background(), cfg)
 		if err != nil {
@@ -556,6 +559,9 @@ run:
 				return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, "silent")
 			}
 			action, ok = llmAction{Action: "final", Content: text}, true
+			if fieldAction, wrapped := r.plainTextFieldAction(text); wrapped {
+				action = fieldAction
+			}
 		} else {
 			action, ok = parseAction(lastText)
 		}
@@ -587,6 +593,7 @@ run:
 			continue
 		}
 		if plainReply {
+			finalizeFields = r.finalizeFieldValues(action)
 			return finish(action.Content, "plain_text")
 		}
 		// all-terminate 规则：同一步里 send 和其他工具一起发来时，若调用方开启了 MidTurnSend，

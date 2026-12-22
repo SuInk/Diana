@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 type stubImageNameTool struct{}
@@ -74,4 +75,27 @@ func TestNormalizeOutgoingMentionsNeverLeaksChatTags(t *testing.T) {
 			}
 		}
 	}
+}
+
+// send 的附加字段写成标签、又被拆成多条气泡时，开闭标签各在一条里也要拆掉，正文保留。
+func TestStripLeakedChatTagsUnwrapsFinalizeFieldTags(t *testing.T) {
+	if _, err := agent.NewRunner(stubLLMForFieldTags{}, agent.Config{FinalizeFields: []agent.FinalizeField{{Name: "rich"}}}, agent.NewToolRegistry()); err != nil {
+		t.Fatal(err)
+	}
+	accept := func(string) bool { return false }
+	for in, want := range map[string]string{
+		"<rich>\n拆开说就三步：": "拆开说就三步：",
+		"一号一套环境\n</rich>": "一号一套环境",
+		"`<rich>` 是字段名":   "`<rich>` 是字段名",
+	} {
+		if got := stripLeakedChatTags(in, accept); got != want {
+			t.Fatalf("stripLeakedChatTags(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+type stubLLMForFieldTags struct{}
+
+func (stubLLMForFieldTags) Generate(context.Context, llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	return &llm.GenerateResponse{}, nil
 }
