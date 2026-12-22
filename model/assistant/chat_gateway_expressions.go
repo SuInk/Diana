@@ -113,6 +113,12 @@ func (p chatGatewayReplyParser) parse(resp *agent.Response, midTurn bool) (*agen
 			delete(parsed.FinalizeFields, stickerOrderFieldName)
 		}
 	}
+	// 分条之前清掉写成标签的参数，那时开闭标签还成对。
+	if clean := agent.StripInternalMarkup(parsed.Text); clean != parsed.Text {
+		copied := *parsed
+		copied.Text = clean
+		parsed = &copied
+	}
 	if isChatGatewayTruncatedMarkupOnly(parsed.Text) {
 		return nil, fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(parsed.Text))
 	}

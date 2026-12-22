@@ -22,7 +22,7 @@ import (
 // leakedChatWrapperTags 是包着正文的标签：拆掉标签，保留里面的文字。
 var leakedChatWrapperTags = map[string]bool{
 	"at": true, "quote": true, "message": true, "send": true, "reply": true,
-	"qqbot-at-user": true, "reported_speech": true,
+	"qqbot-at-user": true, "reported_speech": true, "rich": true,
 }
 
 // leakedChatBlockTags 是提示词里的上下文块、模型的思考和状态、工具调用格式：连内容一起删。
@@ -40,6 +40,7 @@ var leakedChatBlockTags = map[string]bool{
 	"claim_sources": true, "burst_carry": true, "history_and_identity": true,
 	"delivery_and_format": true, "speaker_tools": true, "tools_catalog": true,
 	"unfinished_page": true, "chat_in": true, "verification": true,
+	"reply_to": true, "tool_name": true,
 	"tool_call": true, "tool_calls": true, "function_calls": true, "invoke": true, "parameter": true,
 }
 
@@ -48,12 +49,6 @@ var leakedChatBlockTags = map[string]bool{
 // sticker 是聊天允许的内联表达，由前面的表达清理消费；send 在上面按包装拆。
 func leakedToolCallTag(name string) bool {
 	return name != "react" && name != "sticker" && agent.IsRegisteredToolName(name)
-}
-
-// leakedFinalizeFieldTag 认写成标签的 send 附加字段（<rich>…</rich>）：拆标签留正文。
-// react、sticker 同样是聊天允许的内联表达，留给前面的表达清理消费。
-func leakedFinalizeFieldTag(name string) bool {
-	return name != "react" && name != "sticker" && agent.IsFinalizeFieldName(name)
 }
 
 var leakedChatTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
@@ -113,7 +108,7 @@ func stripLeakedChatTags(text string, acceptable func(string) bool) string {
 		case !closing && name == "quote" && strings.HasPrefix(token, replyMarkerPrefix) && strings.HasSuffix(token, replyMarkerSuffix):
 			builder.WriteString(text[pos:end])
 			pos = end
-		case leakedChatWrapperTags[name] || leakedFinalizeFieldTag(name):
+		case leakedChatWrapperTags[name]:
 			builder.WriteString(text[pos:start])
 			pos, changed = end, true
 		case leakedChatBlockTags[name] || leakedToolCallTag(name):

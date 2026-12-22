@@ -362,3 +362,15 @@ func TestStickerElementDelivery(t *testing.T) {
 		})
 	}
 }
+
+// 参数标签要在分条之前清掉，否则开闭标签落进不同气泡，再也对不上。
+func TestChatGatewayParserStripsInternalMarkupBeforeSplit(t *testing.T) {
+	raw := &agent.Response{Text: "第一段\n\n<args>{\"a\":\n\n1}</args>\n\n第二段<|close|>"}
+	got, err := chatGatewayReplyParser{}.parse(raw, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "第一段" + notificationSplitMarker + "第二段"; got.Text != want {
+		t.Fatalf("text = %q, want %q", got.Text, want)
+	}
+}
