@@ -50,6 +50,48 @@ type subscriptionBackend struct {
 
 type dianaSubscriptionTool struct {
 	backends []subscriptionBackend
+	// kindByID 按订阅 ID 查它属于哪一种，没有这条订阅时返回空。ID 已经能确定种类，
+	// 模型漏填 kind 时不用再退回去让它重试。
+	kindByID func(id string) string
+}
+
+// resolveKind 取这次操作的种类：填了就用填的，没填就按 ID 查。查到的种类在当前会话
+// 不可用时按没查到处理，不透露别人名下有这条订阅。
+func (t *dianaSubscriptionTool) resolveKind(input map[string]any) string {
+	if kind := strings.ToLower(strings.TrimSpace(configToolString(input, "kind"))); kind != "" {
+		return kind
+	}
+	id := strings.TrimSpace(configToolString(input, "id"))
+	if id == "" || t.kindByID == nil {
+		return ""
+	}
+	kind := t.kindByID(id)
+	if _, ok := t.backend(kind); !ok {
+		return ""
+	}
+	return kind
+}
+
+// subscriptionKindByID 按 ID 认出订阅的种类。归属和权限仍由各自的工具检查。
+func (r *Runtime) subscriptionKindByID(id string) string {
+	if r.reminders == nil {
+		return ""
+	}
+	for _, item := range r.reminders.Reminders() {
+		if item.ID != id {
+			continue
+		}
+		switch {
+		case reminderIsRSSWatch(item):
+			return subscriptionKindRSS
+		case reminderIsRepositoryWatch(item):
+			return subscriptionKindGitHub
+		case reminderIsScheduledQuery(item):
+			return subscriptionKindSchedule
+		}
+		return ""
+	}
+	return ""
 }
 
 func newDianaSubscriptionTool(backends ...subscriptionBackend) *dianaSubscriptionTool {
@@ -218,6 +260,7 @@ func (t *dianaSubscriptionTool) Run(ctx context.Context, input map[string]any) (
 	if operation == "list" && kind == "" {
 		return t.listAll(ctx, input)
 	}
+	kind = t.resolveKind(input)
 	if kind == "" {
 		return t.fail("kind 必填：" + operation + " 要先说明操作哪一种订阅，可选 " + strings.Join(t.kinds(), "、") + "。")
 	}
@@ -330,8 +373,7 @@ func (t *dianaSubscriptionTool) CanonicalOperation(input map[string]any) string 
 	if operation == "" {
 		operation = "list"
 	}
-	kind := strings.ToLower(strings.TrimSpace(configToolString(input, "kind")))
-	backend, ok := t.backend(kind)
+	backend, ok := t.backend(t.resolveKind(input))
 	if !ok {
 		return operation
 	}
