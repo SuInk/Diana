@@ -1475,13 +1475,13 @@ let demoWorkspaceNodes: DemoWorkspaceNode[] = [
 
 // 工作区容器：每个会话一个范围目录，路径第一段是范围名。最后一个范围是还没认出会话的旧范围。
 const demoBoxScopes = [
-  { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:100200001", session_label: "群 100200001" },
-  { scope: "s-a07e44c1d9b2f630", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "private:10086", session_label: "私聊 10086" },
+  { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:100200001", session_label: "群 100200001", session_id: "100200001", session_name: "周末摸鱼群（演示）" },
+  { scope: "s-a07e44c1d9b2f630", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "private:10086", session_label: "私聊 10086", session_id: "10086", session_name: "青禾" },
   // 另一台机器人的范围：左上角切到 Telegram 时只剩这一张。
-  { scope: "s-9d4e7b2a61c05f38", bot_id: "bot-telegram", bot_name: "Diana Telegram（演示）", platform: "telegram", session: "group:-1001002003", session_label: "群 -1001002003" },
+  { scope: "s-9d4e7b2a61c05f38", bot_id: "bot-telegram", bot_name: "Diana Telegram（演示）", platform: "telegram", session: "group:-1001002003", session_label: "群 -1001002003", session_id: "-1001002003", session_name: "Telegram 频道讨论（演示）" },
   { scope: "s-00000000c0ffee01" }
 ];
-const demoBoxNodes: DemoWorkspaceNode[] = [
+let demoBoxNodes: DemoWorkspaceNode[] = [
   { path: "s-5f1c2a9be03d7714/outputs", kind: "dir", modified: before(12) },
   { path: "s-5f1c2a9be03d7714/outputs/群活跃度.png", kind: "file", size: 184_220, modified: before(12) },
   { path: "s-5f1c2a9be03d7714/outputs/活跃度统计.csv", kind: "file", size: 2_310, modified: before(13), text: "日期,消息数\n09-20,812\n09-21,1033\n" },
@@ -1509,6 +1509,17 @@ function demoBoxListing(scope: string, rel: string): Response {
     }))
     .sort((a, b) => ((a.kind === "dir") !== (b.kind === "dir") ? (a.kind === "dir" ? -1 : 1) : a.name.toLowerCase().localeCompare(b.name.toLowerCase())));
   return json({ root: `/work/${scope}`, path: rel, exists: true, entries });
+}
+
+/** 和后端一样：base 下一层每个目录里文件的合计，链接不算。 */
+function demoDirSizes(nodes: DemoWorkspaceNode[], base: string): Response {
+  const sizes: Record<string, number> = {};
+  for (const dir of nodes.filter((node) => node.kind === "dir" && !node.symlink && demoWorkspaceParent(node.path) === base)) {
+    sizes[dir.path.split("/").pop()!] = nodes
+      .filter((node) => node.kind === "file" && demoWorkspaceUnder(node.path, dir.path))
+      .reduce((sum, node) => sum + (node.size ?? 0), 0);
+  }
+  return json({ sizes });
 }
 
 function demoWorkspaceParent(path: string): string {
@@ -1937,6 +1948,18 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/workspace/box") {
     return json({ available: true, root: "/work", scopes: demoBoxScopes });
   }
+  if (path === "/api/workspace/box/sizes") {
+    return json({
+      sizes: Object.fromEntries(
+        demoBoxScopes.map(({ scope }) => [scope, demoBoxNodes.filter((node) => demoWorkspaceUnder(node.path, scope)).reduce((sum, node) => sum + (node.size ?? 0), 0)])
+      )
+    });
+  }
+  if (path === "/api/system/workspace/sizes") {
+    const scope = url.searchParams.get("box") ?? "";
+    const rel = (url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+    return scope ? demoDirSizes(demoBoxNodes, rel ? `${scope}/${rel}` : scope) : demoDirSizes(demoWorkspaceNodes, rel);
+  }
   if (path === "/api/system/workspace" && url.searchParams.get("box")) {
     return demoBoxListing(url.searchParams.get("box")!, (url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, ""));
   }
@@ -1996,6 +2019,27 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
 
   if (path === "/api/workspace/files") return json(demoWorkspaceOverview());
+  if (path === "/api/workspace/box/reset" && method === "POST") {
+    demoBoxNodes = demoBoxNodes.filter((node) => !demoWorkspaceUnder(node.path, String(body.scope)));
+    return json({ scope: body.scope });
+  }
+  if (path === "/api/workspace/delete" && method === "POST" && body.box) {
+    const from = `${body.box}/${body.path}`;
+    const trash = `${body.box}/.trash`;
+    const bucket = `${trash}/${new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15)}`;
+    const target = `${bucket}/${body.path}`;
+    demoBoxNodes = demoBoxNodes.map((node) => (demoWorkspaceUnder(node.path, from) ? { ...node, path: target + node.path.slice(from.length) } : node));
+    for (let dir = demoWorkspaceParent(target); dir !== body.box; dir = demoWorkspaceParent(dir)) {
+      if (!demoBoxNodes.some((node) => node.path === dir)) demoBoxNodes.push({ path: dir, kind: "dir", modified: before(0) });
+    }
+    return json({ trash_path: target.slice(String(body.box).length + 1) });
+  }
+  if (path === "/api/workspace/trash/empty" && method === "POST" && url.searchParams.get("box")) {
+    const trash = `${url.searchParams.get("box")}/.trash/`;
+    const files = demoBoxNodes.filter((node) => node.kind === "file" && node.path.startsWith(trash));
+    demoBoxNodes = demoBoxNodes.filter((node) => !node.path.startsWith(trash));
+    return json({ deleted_files: files.length, deleted_bytes: files.reduce((sum, node) => sum + (node.size ?? 0), 0) });
+  }
   if (path === "/api/workspace/delete" && method === "POST") {
     const result = demoWorkspaceDelete(String(body.path ?? "").replace(/^\/+|\/+$/g, ""));
     if (result && "error" in result) return json(result, 400);

@@ -5,122 +5,119 @@
   以前只能 SSH 上去翻。
 
   这一页以前拆成两处：这里只能逐层浏览，设置里的「工作目录」按分区列文件、能删。
-  现在合在一起：上面是分区卡片，一眼看出哪块占得多、多久会被清掉，点卡片跳到对应
-  目录；下面是目录浏览，能预览、下载，删除先进回收站。只有管理员进得来，所以什么都
+  现在合在一起：左上角切换工作区容器和宿主机。容器页用下拉选会话，「全部会话」列出每个
+  群和私聊的目录；宿主机页直接从根目录逐层浏览，进到分区里会写明多久自动清理。都能预览、
+  下载，宿主机上的删除先进回收站。只有管理员进得来，所以什么都
   给看：凭据、运行时文件和指到工作区外面的链接照常能打开，只打标记；删凭据和运行时
   文件要多确认一次。
 -->
 <template>
   <section class="stack">
-    <div class="card">
-      <div class="card-header">
-        <span class="card-sub">Agent 工作区里的文件：各分区的占用和清理规则，点一块进去逐层浏览、预览、下载；删除的先进回收站</span>
+    <div class="workspace-head">
+      <div v-if="boxScopes.length > 0" class="segmented workspace-tabs" role="tablist" aria-label="工作区位置">
+        <button
+          v-for="tab in placeTabs"
+          :key="tab.id"
+          type="button"
+          role="tab"
+          :aria-selected="place === tab.id"
+          :class="{ active: place === tab.id }"
+          @click="switchPlace(tab.id)"
+        >
+          <component :is="tab.icon" :size="15" aria-hidden="true" />
+          {{ tab.label }}
+        </button>
       </div>
-      <div class="card-body stack">
-        <div v-if="rootPath" class="workspace-root">
-          <span class="muted">位置</span>
-          <code class="mono workspace-root-path" :title="rootPath">{{ rootPath }}</code>
-          <button class="btn ghost small" type="button" @click="copyRoot">
-            <Copy :size="13" aria-hidden="true" />
-            复制
-          </button>
-        </div>
-
-        <p v-if="overviewError" class="workspace-error" role="alert">{{ overviewError }}</p>
-        <LoadingSkeleton v-else-if="!overview" kind="users" :count="2" label="正在统计各分区" />
-        <ul v-else-if="areas.length > 0" class="workspace-areas">
-          <li v-for="area in areas" :key="`${area.key}:${area.bot_id ?? ''}`">
-            <button
-              type="button"
-              class="workspace-area"
-              :class="{ active: areaActive(area) }"
-              :aria-current="areaActive(area) ? 'true' : undefined"
-              @click="openArea(area)"
-            >
-              <span class="workspace-area-title">
-                <strong>{{ area.label }}</strong>
-                <span v-if="area.key === 'keep'" class="workspace-area-bot" :title="area.bot_id">{{ area.bot_name || area.bot_id || "未知机器人" }}</span>
-              </span>
-              <span class="workspace-area-size">{{ formatBytes(area.bytes) }}</span>
-              <span class="workspace-area-meta"><BigNumber :value="area.files" /> 个文件 · {{ area.retention }}</span>
-              <!-- 长期保存区有配额：写满之后 Agent 再存会被拒，提前看得到快满了。 -->
-              <span v-if="quotaPercent(area) !== null" class="workspace-quota">
-                <span
-                  class="workspace-quota-bar"
-                  role="img"
-                  :aria-label="`已用 ${formatBytes(area.bytes)}，配额 ${formatBytes(area.quota_bytes)}`"
-                >
-                  <span :class="{ full: (quotaPercent(area) ?? 0) >= 90 }" :style="{ width: `${quotaPercent(area)}%` }"></span>
-                </span>
-                <span class="workspace-quota-text">配额 {{ formatBytes(area.quota_bytes) }}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-
-        <!-- 散落文件和闲置的编码工作区只报告：是谁放的、还要不要，程序判断不了。 -->
-        <div v-if="overview && overview.loose.length > 0" class="workspace-notice">
-          <p>
-            <strong>根目录下有 <BigNumber :value="overview.loose.length" /> 个散落文件</strong>，不属于任何分区、不会自动清理。
-            用不上可以删掉，要留着的建议让 Agent 挪进 outputs/ 或 keep/。
-            <button type="button" class="workspace-link" @click="open('', '')">去根目录看看</button>
-          </p>
-          <p class="workspace-notice-items mono">{{ looseSummary }}</p>
-        </div>
-        <div v-if="overview && overview.orphan_coding.length > 0" class="workspace-notice">
-          <p>
-            <strong><BigNumber :value="overview.orphan_coding.length" /> 个编码工作区闲置</strong>：长期没动，也没有机器人配置引用。
-            里面可能有没推上去的改动，只提示不自动删除，确认没用了再手动删。
-          </p>
-          <ul class="workspace-notice-list">
-            <li v-for="entry in overview.orphan_coding" :key="entry.path">
-              <button type="button" class="workspace-link mono" @click="open(entry.path, '')">{{ entry.path }}</button>
-              <span class="muted">{{ formatBytes(entry.size) }} · 最后改动 {{ formatRelative(entry.modified) }}</span>
-            </li>
-          </ul>
-        </div>
-
-        <!--
-          能起工作区容器的机器上，Agent 的文件都在容器的卷里、每个会话一个目录，宿主工作目录
-          里看不到。这里按会话列出来，点进去在下面浏览；只读，清空让机器人 sh_reset。
-        -->
-        <div v-if="box && boxScopes.length > 0" class="workspace-box">
-          <p class="workspace-box-head">
-            <strong>工作区容器</strong>
-            <span class="muted">Agent 写的文件、截图和命令产物存在容器里，每个群或私聊一个目录；这里能看和下载，不能删</span>
-          </p>
-          <p v-if="!box.available" class="workspace-area-hint muted">容器现在不可用：{{ box.reason || "Docker 没有响应" }}</p>
-          <ul class="workspace-areas">
-            <li v-for="scope in boxScopes" :key="scope.scope">
-              <button
-                type="button"
-                class="workspace-area"
-                :class="{ active: currentBox === scope.scope }"
-                :aria-current="currentBox === scope.scope ? 'true' : undefined"
-                :disabled="!box.available"
-                @click="openBox(scope)"
-              >
-                <span class="workspace-area-title">
-                  <strong class="workspace-box-title" :title="workspaceBoxScopeLabel(scope, !!botScope).title">{{ workspaceBoxScopeLabel(scope, !!botScope).title }}</strong>
-                </span>
-                <span class="workspace-area-meta workspace-box-sub" :class="{ mono: !scope.session }" :title="scope.session ? scope.scope : undefined">{{ workspaceBoxScopeLabel(scope, !!botScope).sub }}</span>
-              </button>
-            </li>
-          </ul>
-        </div>
-        <p v-else-if="boxError" class="workspace-error" role="alert">{{ boxError }}</p>
-      </div>
+      <button class="btn workspace-refresh" type="button" :disabled="loading" @click="refresh">
+        <RefreshCw :size="15" aria-hidden="true" />
+        刷新
+      </button>
     </div>
 
-    <div ref="browserCard" class="card workspace-browser">
+    <p v-if="boxError" class="workspace-error" role="alert">{{ boxError }}</p>
+    <!-- 等知道有没有容器再画，免得先闪一下宿主机再跳到容器。 -->
+    <LoadingSkeleton v-if="!placeReady" kind="users" :count="2" label="正在读取工作区" />
+
+    <div v-if="placeReady" class="card">
       <div class="card-body stack">
+        <!--
+          能起工作区容器的机器上，Agent 的文件都在容器的卷里、每个会话一个目录，宿主工作目录
+          里看不到。这里按会话选。
+        -->
+        <template v-if="place === 'box'">
+          <div class="workspace-box-filter">
+            <AppSelect
+              class="workspace-box-select"
+              :model-value="currentBox"
+              :options="boxOptions"
+              searchable
+              search-placeholder="搜索群聊或私聊"
+              aria-label="按会话查看文件"
+              @update:model-value="(value) => selectBox(String(value))"
+            />
+            <span class="muted">每个群或私聊一个目录；删除先进这个会话的回收站，清空回收站才会腾出空间</span>
+          </div>
+          <p v-if="box && !box.available" class="workspace-area-hint muted">容器现在不可用：{{ box.reason || "Docker 没有响应" }}</p>
+        </template>
+        <div v-else class="workspace-root">
+          <template v-if="listing?.root">
+            <code class="mono workspace-root-path">{{ listing.root }}</code>
+            <button class="btn ghost small" type="button" @click="copyRoot">
+              <Copy :size="13" aria-hidden="true" />
+              复制
+            </button>
+          </template>
+          <span class="muted">{{ hostHint }}</span>
+        </div>
+
+        <div v-if="place === 'box' && !currentBox" class="workspace-table-wrap">
+          <table class="table workspace-table">
+            <thead>
+              <tr>
+                <th>会话</th>
+                <th class="workspace-kind">类型</th>
+                <th class="workspace-size">大小</th>
+                <th class="workspace-actions" aria-label="操作"></th>
+              </tr>
+            </thead>
+            <tbody>
+              <template v-for="(item, index) in boxItems" :key="item.scope">
+                <!-- 左上角选定了机器人就只有它的会话，不用再写一遍。 -->
+                <tr v-if="!botScope && item.bot !== boxItems[index - 1]?.bot" class="workspace-bot-row">
+                  <th colspan="4" scope="colgroup">{{ item.bot }}</th>
+                </tr>
+                <tr>
+                  <td>
+                    <button type="button" class="workspace-entry" :class="{ disabled: !box?.available }" :disabled="!box?.available" @click="selectBox(item.scope)">
+                      <Folder :size="15" aria-hidden="true" class="workspace-entry-icon" />
+                      <span class="workspace-entry-name">{{ item.title }}</span>
+                      <span v-if="item.id" class="muted workspace-session-id">{{ item.id }}</span>
+                    </button>
+                  </td>
+                  <td class="workspace-kind muted">{{ item.kind }}</td>
+                  <td class="workspace-size muted">{{ sizeText(boxSizes, item.scope) }}</td>
+                  <td class="workspace-actions">
+                    <button
+                      class="btn ghost small icon-only danger"
+                      type="button"
+                      :disabled="busy !== '' || !box?.available"
+                      :title="`清空 ${item.title} 的工作区`"
+                      :aria-label="`清空 ${item.title} 的工作区`"
+                      @click="resetBox(item)"
+                    >
+                      <Trash2 :size="14" aria-hidden="true" />
+                    </button>
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <template v-else>
         <div class="workspace-toolbar">
           <nav class="workspace-crumbs" aria-label="当前位置">
-            <button type="button" :disabled="!currentPath && !currentBox" @click="open('', '')">工作区</button>
-            <template v-if="currentBox">
-              <ChevronRight :size="13" aria-hidden="true" class="muted" />
-              <button type="button" :disabled="!currentPath" @click="open('')">容器 · {{ currentBoxTitle }}</button>
-            </template>
+            <button type="button" :disabled="!currentPath" @click="open('')">{{ currentBox ? currentBoxTitle : "宿主机" }}</button>
             <template v-for="crumb in crumbs" :key="crumb.path">
               <ChevronRight :size="13" aria-hidden="true" class="muted" />
               <button type="button" :disabled="crumb.path === currentPath" @click="open(crumb.path)">{{ crumb.name }}</button>
@@ -137,10 +134,6 @@
               <Trash2 :size="13" aria-hidden="true" />
               {{ busy === TRASH_BUSY ? "清空中…" : "清空回收站" }}
             </button>
-            <button class="btn ghost small" type="button" :disabled="loading" @click="refresh">
-              <RefreshCw :size="13" aria-hidden="true" />
-              刷新
-            </button>
           </div>
         </div>
 
@@ -148,11 +141,6 @@
           <strong>{{ areaHintTitle }}</strong>
           <span>{{ listing.area.retention }}</span>
           <span v-if="inTrash" class="muted">回收站里的东西不单条删除，到期自动清理或整个清空。</span>
-        </p>
-
-        <p v-if="currentBox" class="workspace-area-hint">
-          <strong>工作区容器 · {{ currentBoxTitle }}</strong>
-          <span class="muted">这个会话在容器里的目录，只能看和下载；要清空让机器人在这个会话里执行 sh_reset。</span>
         </p>
 
         <p v-if="listing?.external" class="workspace-area-hint muted">这里经符号链接到了工作区外面：可以看和下载，不能删除。</p>
@@ -208,7 +196,7 @@
                     <span v-if="entry.saved_by" class="muted">{{ entry.description ? " · " : "" }}{{ entry.saved_by }} 存的</span>
                   </p>
                 </td>
-                <td class="workspace-size muted">{{ entry.kind === "file" ? formatBytes(entry.size) : "" }}</td>
+                <td class="workspace-size muted">{{ entry.kind === "file" ? formatBytes(entry.size) : entry.kind === "dir" && !entry.symlink ? sizeText(dirSizes, entry.name) : "" }}</td>
                 <td class="workspace-time muted" :title="formatTime(entry.modified)">{{ formatRelative(entry.modified) }}</td>
                 <td class="workspace-actions">
                   <a
@@ -238,6 +226,8 @@
           </table>
         </div>
         <p v-if="listing?.truncated" class="muted workspace-note">目录里的条目太多，只列出前 1000 项。</p>
+        <p v-else-if="!listing && !error" class="muted workspace-note">读取中…</p>
+        </template>
       </div>
     </div>
 
@@ -284,11 +274,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from "vue";
-import BigNumber from "../components/BigNumber.vue";
+import { computed, onActivated, onMounted, ref, watch } from "vue";
 import type { Component } from "vue";
 import {
   ChevronRight,
+  Container,
   Copy,
   Download,
   File,
@@ -299,11 +289,13 @@ import {
   FileVideo,
   Folder,
   FolderOpen,
+  HardDrive,
   Link2Off,
   Lock,
   RefreshCw,
   Trash2
 } from "@lucide/vue";
+import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import EmptyState from "../components/EmptyState.vue";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import Modal from "../components/Modal.vue";
@@ -311,31 +303,29 @@ import {
   deleteWorkspaceFile,
   emptyWorkspaceTrash,
   getWorkspaceBox,
+  getWorkspaceBoxSizes,
+  getWorkspaceDirSizes,
   getWorkspaceOverview,
   listWorkspace,
+  resetWorkspaceBox,
   workspaceFileURL,
-  type WorkspaceArea,
   type WorkspaceBoxOverview,
-  type WorkspaceBoxScope,
   type WorkspaceEntry,
-  type WorkspaceListing,
-  type WorkspaceOverview
+  type WorkspaceListing
 } from "../api";
 import { botScope } from "../lib/bot-scope";
 import { askConfirm } from "../lib/confirm";
 import { formatBytes, formatCompactNumber, formatRelative, formatTime } from "../lib/format";
 import { toastError, toastSuccess } from "../lib/toast";
 import {
-  sortWorkspaceAreas,
-  workspaceAreaTarget,
-  workspaceBoxScopeLabel,
+  workspaceBoxItems,
   workspaceBoxScopesFor,
   workspaceCanDelete,
   workspaceExtension,
   workspaceInTrash,
   workspacePreviewKind,
   workspaceProtectedLabel,
-  workspaceQuotaPercent,
+  type WorkspaceBoxItem,
   type WorkspacePreviewKind
 } from "../lib/workspace-files";
 
@@ -352,28 +342,46 @@ interface Preview {
   clipped: boolean;
 }
 
-const overview = ref<WorkspaceOverview | null>(null);
-const overviewError = ref("");
 const listing = ref<WorkspaceListing | null>(null);
 const currentPath = ref("");
 const loading = ref(false);
 const error = ref("");
 const preview = ref<Preview | null>(null);
 const busy = ref("");
-const browserCard = ref<HTMLElement | null>(null);
 const box = ref<WorkspaceBoxOverview | null>(null);
 const boxError = ref("");
 // 正在浏览的容器范围目录名；空串是宿主工作目录。
 const currentBox = ref("");
 const boxScopes = computed(() => workspaceBoxScopesFor(box.value?.scopes, botScope.value));
 
-const areas = computed(() => sortWorkspaceAreas(overview.value?.areas));
-const rootPath = computed(() => listing.value?.root || overview.value?.root || "");
-const inTrash = computed(() => !currentBox.value && workspaceInTrash(currentPath.value));
-const currentBoxTitle = computed(() => {
-  const scope = box.value?.scopes.find((item) => item.scope === currentBox.value);
-  return scope ? workspaceBoxScopeLabel(scope).title : currentBox.value;
+// 容器和宿主机是两处互不相通的目录，左上角切换，一次只看一处。没手动选过时，有会话目录且
+// 容器可用就先看容器：Agent 的文件都在那里。没有会话目录时只剩宿主机，不显示切换。
+type Place = "box" | "host";
+const placeTabs = [
+  { id: "box" as Place, label: "工作区容器", icon: Container },
+  { id: "host" as Place, label: "宿主机", icon: HardDrive }
+];
+const pickedPlace = ref<Place | "">("");
+const placeReady = computed(() => box.value !== null || boxError.value !== "");
+const place = computed<Place>(() => {
+  if (boxScopes.value.length === 0) return "host";
+  return pickedPlace.value || (box.value?.available ? "box" : "host");
 });
+
+// 按机器人分组，组内群聊和私聊分段，跟事件页的会话筛选一样；认不出会话的旧目录垫底。
+const boxItems = computed(() => workspaceBoxItems(boxScopes.value));
+const boxOptions = computed<AppSelectOption[]>(() => [
+  { value: "", label: "全部会话" },
+  ...boxItems.value.map((item) => ({ value: item.scope, label: item.title, hint: item.id || undefined, group: botScope.value || item.kind === "其他" ? item.kind : `${item.bot} · ${item.kind}`, disabled: !box.value?.available }))
+]);
+
+const hostHint = computed(() =>
+  box.value?.available
+    ? "机器人的工作区容器关闭或不可用时，文件存在这里；Skills 和运行时文件也在这里"
+    : "Agent 的文件存在这台机器上；Skills 和运行时文件也在这里"
+);
+const inTrash = computed(() => workspaceInTrash(currentPath.value));
+const currentBoxTitle = computed(() => boxItems.value.find((item) => item.scope === currentBox.value)?.title ?? currentBox.value);
 const crumbs = computed(() => {
   const parts = currentPath.value ? currentPath.value.split("/") : [];
   return parts.map((name, index) => ({ name, path: parts.slice(0, index + 1).join("/") }));
@@ -384,39 +392,14 @@ const areaHintTitle = computed(() => {
   if (area.key !== "keep" || !area.bot_id) return area.label;
   return `${area.label} · ${area.bot_name || area.bot_id}`;
 });
-const looseSummary = computed(() => {
-  const loose = overview.value?.loose ?? [];
-  const names = loose.slice(0, 5).map((entry) => entry.name);
-  return loose.length > names.length ? `${names.join("、")} 等` : names.join("、");
-});
+// 目录大小在列表之后单独取：null 是还在算，失败当作没有。
+type Sizes = Record<string, number>;
+const dirSizes = ref<Sizes | null>(null);
+const boxSizes = ref<Sizes | null>(null);
 
-function quotaPercent(area: WorkspaceArea): number | null {
-  return area.key === "keep" ? workspaceQuotaPercent(area.bytes, area.quota_bytes) : null;
-}
-
-// 当前目录落在哪张卡片里就把它标出来。「其他目录」点进去是根目录，根目录什么都有，
-// 标它反而误导，就不标。
-function areaActive(area: WorkspaceArea): boolean {
-  if (currentBox.value) return false;
-  const target = workspaceAreaTarget(area);
-  if (!target) return false;
-  return currentPath.value === target || currentPath.value.startsWith(`${target}/`);
-}
-
-async function loadOverview(): Promise<void> {
-  overviewError.value = "";
-  try {
-    const result = await getWorkspaceOverview();
-    // 旧后端或空目录可能把列表省成 null，模板里直接 .length 会炸。
-    overview.value = {
-      ...result,
-      areas: result.areas ?? [],
-      loose: result.loose ?? [],
-      orphan_coding: result.orphan_coding ?? []
-    };
-  } catch (err) {
-    overviewError.value = err instanceof Error ? err.message : "统计各分区失败";
-  }
+function sizeText(sizes: Sizes | null, name: string): string {
+  if (!sizes) return "计算中…";
+  return name in sizes ? formatBytes(sizes[name]) : "—";
 }
 
 async function loadBox(): Promise<void> {
@@ -424,47 +407,83 @@ async function loadBox(): Promise<void> {
   try {
     const result = await getWorkspaceBox();
     box.value = { ...result, scopes: result.scopes ?? [] };
+    // 刷新时先留着上次的数字，算好再换。
+    if (!result.available || !box.value.scopes.length) boxSizes.value = {};
+    else void getWorkspaceBoxSizes().then((sizes) => (boxSizes.value = sizes), () => (boxSizes.value ??= {}));
   } catch (err) {
-    box.value = null;
+    // 刷新失败时留着上次的列表，不把正在看的容器收走。
     boxError.value = err instanceof Error ? err.message : "读取工作区容器失败";
   }
 }
 
 // scope 省略时留在当前所在的地方（宿主工作目录或某个容器范围）。
+// 只认最后一次：切换位置时上一次请求可能还没回来，回来晚了不能把页面拽回去。
+let openSeq = 0;
 async function open(path: string, scope = currentBox.value): Promise<void> {
+  const seq = ++openSeq;
   loading.value = true;
   error.value = "";
   try {
     const result = await listWorkspace(path, scope);
+    if (seq !== openSeq) return;
+    // 换了目录才清掉旧大小；原地刷新时留着上次的数字，算好再换。
+    if (result.path !== currentPath.value || scope !== currentBox.value || !listing.value) dirSizes.value = null;
     listing.value = { ...result, entries: result.entries ?? [] };
+    if (listing.value.entries.some((entry) => entry.kind === "dir" && !entry.symlink)) {
+      void getWorkspaceDirSizes(result.path, scope).then(
+        (sizes) => { if (seq === openSeq) dirSizes.value = sizes; },
+        () => { if (seq === openSeq) dirSizes.value ??= {}; }
+      );
+    }
     currentPath.value = result.path;
     currentBox.value = scope;
   } catch (err) {
-    error.value = err instanceof Error ? err.message : String(err);
+    if (seq === openSeq) error.value = err instanceof Error ? err.message : String(err);
   } finally {
-    loading.value = false;
+    if (seq === openSeq) loading.value = false;
   }
 }
 
-// 点分区卡片时目录浏览在卡片下面，窄屏上往往在屏幕外，跳过去才看得到变化。
-async function openArea(area: WorkspaceArea): Promise<void> {
-  await open(workspaceAreaTarget(area), "");
-  browserCard.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+// 离开容器目录（回到「全部会话」或宿主机），宿主机根目录顺手重读。先清掉旧列表：读取失败时不能把容器的文件当成宿主机的。
+function leaveBox(): void {
+  currentBox.value = "";
+  currentPath.value = "";
+  listing.value = null;
+  void open("", "");
 }
 
-async function openBox(scope: WorkspaceBoxScope): Promise<void> {
-  await open("", scope.scope);
-  browserCard.value?.scrollIntoView({ behavior: "smooth", block: "start" });
+function switchPlace(next: Place): void {
+  if (next === place.value) return;
+  pickedPlace.value = next;
+  error.value = "";
+  if (next === "host") leaveBox();
+}
+
+// 左上角换了机器人，正在看的会话不在列表里了就退出来。
+watch(botScope, () => {
+  if (currentBox.value && !boxScopes.value.some((scope) => scope.scope === currentBox.value)) leaveBox();
+});
+
+// 选中立刻生效并清掉旧列表：读取失败时报的是这个会话的错，不会留着上一个会话的文件。
+function selectBox(scope: string): void {
+  if (scope === currentBox.value) return;
+  if (!scope) {
+    leaveBox();
+    return;
+  }
+  pickedPlace.value = "box";
+  currentBox.value = scope;
+  currentPath.value = "";
+  listing.value = null;
+  void open("", scope);
 }
 
 function refresh(): void {
   void open(currentPath.value);
-  void loadOverview();
   void loadBox();
 }
 
 function canDelete(entry: WorkspaceEntry): boolean {
-  if (currentBox.value) return false;
   return workspaceCanDelete(entry, Boolean(listing.value?.external));
 }
 
@@ -532,7 +551,7 @@ async function removeEntry(entry: WorkspaceEntry): Promise<void> {
   const linkNote = entry.symlink ? "挪走的是链接本身，指向的东西不动。" : "";
   const ok = await askConfirm({
     title: `删除${what}`,
-    message: `「${entry.path}」${entry.kind === "dir" && !entry.symlink ? "连同里面的东西" : ""}会挪进工作区的回收站，在回收站被清理之前还能找回。${linkNote}`,
+    message: `「${entry.path}」${entry.kind === "dir" && !entry.symlink ? "连同里面的东西" : ""}会挪进${currentBox.value ? "这个会话" : "工作区"}的回收站，在回收站被清理之前还能找回。${linkNote}`,
     confirmLabel: "移到回收站",
     danger: true
   });
@@ -551,10 +570,10 @@ async function removeEntry(entry: WorkspaceEntry): Promise<void> {
   }
   busy.value = entry.path;
   try {
-    await deleteWorkspaceFile(entry.path);
+    await deleteWorkspaceFile(entry.path, currentBox.value);
     toastSuccess("已移到回收站");
     if (preview.value?.entry.path === entry.path) preview.value = null;
-    await Promise.all([open(currentPath.value), loadOverview()]);
+    await open(currentPath.value);
   } catch (err) {
     toastError(err instanceof Error ? err.message : "删除失败");
   } finally {
@@ -562,10 +581,41 @@ async function removeEntry(entry: WorkspaceEntry): Promise<void> {
   }
 }
 
+async function trashSummary(scope: string): Promise<string> {
+  if (scope) return `里的全部文件（${formatBytes((await getWorkspaceDirSizes("", scope))[".trash"] ?? 0)}）`;
+  const trash = (await getWorkspaceOverview()).areas.find((area) => area.key === "trash");
+  return trash ? `里的 ${formatCompactNumber(trash.files)} 个文件（${formatBytes(trash.bytes)}）` : "里的全部文件";
+}
+
+async function resetBox(item: WorkspaceBoxItem): Promise<void> {
+  if (busy.value) return;
+  const size = boxSizes.value?.[item.scope];
+  const ok = await askConfirm({
+    title: "清空会话工作区",
+    message: `「${item.title}」（${item.bot}）的工作区${size === undefined ? "" : `共 ${formatBytes(size)}，`}会被永久删除，无法恢复：包括长期保存的文件、回收站和装好的包，正在跑的命令也会停掉。别的会话不受影响。`,
+    confirmLabel: "永久删除",
+    danger: true
+  });
+  if (!ok) return;
+  busy.value = item.scope;
+  try {
+    await resetWorkspaceBox(item.scope);
+    toastSuccess(`已清空「${item.title}」的工作区`);
+    await loadBox();
+  } catch (err) {
+    toastError(err instanceof Error ? err.message : "清空失败");
+  } finally {
+    busy.value = "";
+  }
+}
+
 async function emptyTrash(): Promise<void> {
   if (busy.value) return;
-  const trash = overview.value?.areas.find((area) => area.key === "trash");
-  const size = trash ? `里的 ${formatCompactNumber(trash.files)} 个文件（${formatBytes(trash.bytes)}）` : "里的全部文件";
+  busy.value = TRASH_BUSY;
+  // 永久删除前报一下数量；统计不出来也不拦着清空。
+  const scope = currentBox.value;
+  const size = await trashSummary(scope).catch(() => "里的全部文件");
+  busy.value = "";
   const ok = await askConfirm({
     title: "清空回收站",
     message: `回收站${size}会被永久删除，无法恢复。`,
@@ -575,10 +625,10 @@ async function emptyTrash(): Promise<void> {
   if (!ok) return;
   busy.value = TRASH_BUSY;
   try {
-    const result = await emptyWorkspaceTrash();
+    const result = await emptyWorkspaceTrash(scope);
     toastSuccess(`已清空回收站，释放 ${formatBytes(result.deleted_bytes)}`);
     // 在 .trash/<时间>/ 里面点的清空：那层目录已经没了，回到回收站根目录。
-    await Promise.all([open(inTrash.value ? ".trash" : currentPath.value), loadOverview()]);
+    await open(inTrash.value ? ".trash" : currentPath.value);
   } catch (err) {
     toastError(err instanceof Error ? err.message : "清空回收站失败");
   } finally {
@@ -587,9 +637,10 @@ async function emptyTrash(): Promise<void> {
 }
 
 async function copyRoot(): Promise<void> {
-  if (!rootPath.value) return;
+  const root = listing.value?.root;
+  if (!root) return;
   try {
-    await navigator.clipboard.writeText(rootPath.value);
+    await navigator.clipboard.writeText(root);
     toastSuccess("已复制工作区路径");
   } catch {
     toastError("复制失败，请手动选中路径");
@@ -598,10 +649,9 @@ async function copyRoot(): Promise<void> {
 
 onMounted(() => {
   void open("", "");
-  void loadOverview();
   void loadBox();
 });
-// 切回这一页时 Agent 可能又写了文件，重新列一次当前目录和分区合计。
+// 切回这一页时 Agent 可能又写了文件，重新列一次当前目录和容器会话。
 let mounted = false;
 onActivated(() => {
   if (mounted) refresh();
@@ -610,22 +660,39 @@ onActivated(() => {
 </script>
 
 <style scoped>
-.workspace-browser {
-  scroll-margin-top: calc(var(--topbar-height) + 12px);
-}
-
-.workspace-box {
-  display: grid;
-  gap: 8px;
-}
-
-.workspace-box-head {
+.workspace-head {
   display: flex;
+  align-items: center;
+  gap: 12px;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin: 0;
-  font-size: 13px;
+}
+
+.workspace-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.workspace-refresh {
+  margin-left: auto;
+}
+
+.workspace-box-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 12.5px;
+}
+
+.workspace-box-select {
+  min-width: 180px;
+  max-width: 320px;
+}
+
+.workspace-kind {
+  width: 1%;
+  white-space: nowrap;
 }
 
 .workspace-root {
@@ -645,161 +712,15 @@ onActivated(() => {
   font-size: 12.5px;
 }
 
-.workspace-areas {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.workspace-area {
-  display: grid;
-  gap: 4px;
-  width: 100%;
-  height: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-
-.workspace-area:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-2);
-}
-
-.workspace-area.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.workspace-area-title {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.workspace-area-title strong {
-  flex: none;
-  white-space: nowrap;
-}
-
-/* 会话标签（长 openid 这类）和机器人名可能很长，截在卡片里，完整的看悬停提示。 */
-.workspace-area-title strong.workspace-box-title,
-.workspace-box-sub {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.workspace-area-bot {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.workspace-bot-row th {
+  padding-top: 14px;
   color: var(--text-secondary);
-  font-size: 12.5px;
-}
-
-.workspace-area-size {
-  font-size: 18px;
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  text-align: left;
 }
 
-.workspace-area-meta {
-  color: var(--muted);
+.workspace-session-id {
   font-size: 12px;
-}
-
-.workspace-quota {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.workspace-quota-bar {
-  flex: 1 1 auto;
-  height: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--surface-2);
-}
-
-.workspace-quota-bar span {
-  display: block;
-  height: 100%;
-  min-width: 2px;
-  background: var(--accent);
-}
-
-.workspace-quota-bar span.full {
-  background: var(--warn);
-}
-
-.workspace-quota-text {
-  white-space: nowrap;
-}
-
-.workspace-notice {
-  display: grid;
-  gap: 6px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--warn-soft);
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.workspace-notice p {
-  margin: 0;
-}
-
-.workspace-notice-items {
-  color: var(--text-secondary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.workspace-notice-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12.5px;
-}
-
-.workspace-notice-list li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-
-.workspace-link {
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  cursor: pointer;
-  text-decoration: underline;
-  overflow-wrap: anywhere;
 }
 
 .workspace-toolbar {
@@ -1009,19 +930,7 @@ onActivated(() => {
 }
 
 @media (max-width: 640px) {
-  .workspace-areas {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .workspace-area {
-    padding: 10px 12px;
-  }
-
-  .workspace-area-size {
-    font-size: 16px;
-  }
-
+  .workspace-kind,
   .workspace-time {
     display: none;
   }

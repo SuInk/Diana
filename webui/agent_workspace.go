@@ -49,6 +49,7 @@ type AgentWorkspaceHandler struct {
 	logs    AppLogWriter
 	now     func() time.Time
 	box     agentWorkspaceBoxBackend
+	names   agentWorkspaceNameStore
 }
 
 // agentWorkspaceRuntime 是文件页要用到的运行时能力：按机器人 ID 认出长期区归谁，
@@ -68,14 +69,20 @@ func NewAgentWorkspaceHandler(root func() string, runtime agentWorkspaceRuntime)
 	return &AgentWorkspaceHandler{root: root, runtime: runtime, now: time.Now, box: defaultAgentWorkspaceBox(root)}
 }
 
+// SetNameStore 注入群名和昵称的来源；不设时会话只显示号码。
+func (h *AgentWorkspaceHandler) SetNameStore(store agentWorkspaceNameStore) { h.names = store }
+
 // SetLogStore 注入操作日志写入器：删除和清空回收站都记一笔。
 func (h *AgentWorkspaceHandler) SetLogStore(store AppLogWriter) { h.logs = store }
 
 func (h *AgentWorkspaceHandler) Register(router gin.IRouter) {
 	router.GET("/api/system/workspace", h.list)
 	router.GET("/api/system/workspace/file", h.file)
+	router.GET("/api/system/workspace/sizes", h.dirSizes)
 	router.GET("/api/workspace/files", h.overview)
 	router.GET("/api/workspace/box", h.boxOverview)
+	router.GET("/api/workspace/box/sizes", h.boxSizes)
+	router.POST("/api/workspace/box/reset", h.boxReset)
 	router.POST("/api/workspace/delete", h.delete)
 	router.POST("/api/workspace/trash/empty", h.emptyTrash)
 }
@@ -154,6 +161,34 @@ func (h *AgentWorkspaceHandler) list(c *gin.Context) {
 		listing.Area.BotName = h.botNames()[listing.Area.BotID]
 	}
 	c.JSON(http.StatusOK, listing)
+}
+
+// AgentWorkspaceSizes 是一层目录各自的大小，按目录名（或容器范围名）索引。
+type AgentWorkspaceSizes struct {
+	Sizes map[string]int64 `json:"sizes"`
+}
+
+// dirSizes 算当前目录下每个子目录的大小。和 list 分开：大目录要遍历上万个文件，页面先把
+// 列表显示出来，大小算好再补。
+func (h *AgentWorkspaceHandler) dirSizes(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	rel, ok := workspaceRelPath(c.Query("path"))
+	if !ok {
+		writeError(c, http.StatusBadRequest, errors.New("路径必须在工作区之内"))
+		return
+	}
+	store := agent.HostFileStore(h.config())
+	if scope := strings.TrimSpace(c.Query("box")); scope != "" {
+		if store, ok = h.boxStore(c, scope); !ok {
+			return
+		}
+	}
+	sizes, err := store.DirSizes(c.Request.Context(), filepath.ToSlash(rel))
+	if err != nil {
+		writeWorkspaceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, AgentWorkspaceSizes{Sizes: sizes})
 }
 
 func listAgentWorkspace(root, rel string) (AgentWorkspaceListing, error) {
@@ -357,6 +392,8 @@ func writeWorkspaceFileSecurityHeaders(c *gin.Context, contentType string) {
 
 type workspaceDeleteRequest struct {
 	Path string `json:"path"`
+	// Box 是工作区容器里的范围目录名；空串是宿主工作目录。
+	Box string `json:"box"`
 }
 
 // delete 把文件或目录挪进回收站，长期区索引跟着清掉。凭据和运行时文件也照删（页面上
@@ -373,7 +410,18 @@ func (h *AgentWorkspaceHandler) delete(c *gin.Context) {
 		return
 	}
 	target := filepath.ToSlash(rel)
-	trashPath, err := agent.TrashWorkspacePath(h.config(), target, h.now())
+	scope := strings.TrimSpace(request.Box)
+	var trashPath string
+	var err error
+	if scope != "" {
+		store, ok := h.boxStore(c, scope)
+		if !ok {
+			return
+		}
+		trashPath, err = agent.TrashBoxPath(c.Request.Context(), store, target, h.now())
+	} else {
+		trashPath, err = agent.TrashWorkspacePath(h.config(), target, h.now())
+	}
 	if err != nil {
 		// 回收站内部、长期区根目录、中途经链接出了工作区都是请求本身的问题，照原话回给管理员。
 		status := http.StatusBadRequest
@@ -390,13 +438,21 @@ func (h *AgentWorkspaceHandler) delete(c *gin.Context) {
 		Message:  "工作目录文件移到回收站：" + target,
 		Actor:    requestActor(c),
 		Target:   target,
-		Metadata: map[string]any{"trash_path": trashPath},
+		Metadata: map[string]any{"trash_path": trashPath, "box": scope},
 	})
 	c.JSON(http.StatusOK, gin.H{"trash_path": trashPath})
 }
 
 func (h *AgentWorkspaceHandler) emptyTrash(c *gin.Context) {
-	files, bytes, err := agent.EmptyWorkspaceTrash(h.root())
+	scope := strings.TrimSpace(c.Query("box"))
+	store := agent.HostFileStore(h.config())
+	if scope != "" {
+		var ok bool
+		if store, ok = h.boxStore(c, scope); !ok {
+			return
+		}
+	}
+	files, bytes, err := store.EmptyTrash(c.Request.Context())
 	if err != nil {
 		writeError(c, http.StatusInternalServerError, err)
 		return
@@ -408,7 +464,7 @@ func (h *AgentWorkspaceHandler) emptyTrash(c *gin.Context) {
 		Message:  fmt.Sprintf("清空工作目录回收站：永久删除 %d 个文件", files),
 		Actor:    requestActor(c),
 		Target:   agent.WorkspaceTrashDir,
-		Metadata: map[string]any{"deleted_files": files, "deleted_bytes": bytes},
+		Metadata: map[string]any{"deleted_files": files, "deleted_bytes": bytes, "box": scope},
 	})
 	c.JSON(http.StatusOK, gin.H{"deleted_files": files, "deleted_bytes": bytes})
 }
