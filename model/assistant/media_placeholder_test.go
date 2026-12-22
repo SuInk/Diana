@@ -95,6 +95,26 @@ func TestSanitizeOutgoingPlaceholders(t *testing.T) {
 	}
 }
 
+// 历史里媒体描述的整行标注被模型照抄时整行删掉；正文里提到「图片1」的句子不动。
+func TestSanitizeOutgoingDropsMediaNoteLines(t *testing.T) {
+	for in, want := range map[string]string{
+		"表情包1=你自己发的表情包（画面：猫耳少女憋笑），发出去就算说完了\n我这叫出道即表情": "我这叫出道即表情",
+		"图片1摘要=尚无缓存描述":            "",
+		"好的\n视频关键帧2摘要=一只猫跳上桌\n就这": "好的\n就这",
+		"语音1转写=晚安\n晚安":            "晚安",
+		"文件1摘要=格式：pdf\n收到":        "收到",
+		"你看图片1那张，摘要=重点在右下角":       "你看图片1那张，摘要=重点在右下角",
+		"x=1 的时候图片2=空":            "x=1 的时候图片2=空",
+	} {
+		if got := sanitizeOutgoingPlaceholders(in, PlatformOneBotV11); got != want {
+			t.Errorf("sanitizeOutgoingPlaceholders(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, dropped := sanitizeOutgoingMessagePlaceholders(OutgoingMessage{Text: "图片1摘要=尚无缓存描述"}, PlatformOneBotV11); !dropped {
+		t.Fatal("a message that is only a media note line should not be sent")
+	}
+}
+
 // 带 id 的 <face> 来回一圈：QQ 官方入站的标签经模型照抄后，发出时还原成真表情。
 func TestSanitizeOutgoingFaceRoundTrip(t *testing.T) {
 	ext := base64.StdEncoding.EncodeToString([]byte(`{"text":"[乐]"}`))
