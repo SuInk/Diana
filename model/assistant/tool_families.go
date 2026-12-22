@@ -224,7 +224,8 @@ func recallInputToChat(input map[string]any) map[string]any {
 
 // registerAssistantToolFamilies 把高重叠度的工具折叠为领域工具族，
 // 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
-func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, relationship RelationshipPolicy) {
+// declaring 为 true 时在建给全群看的声明，项目地址按对群友公开的程度写。
+func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, relationship RelationshipPolicy, declaring bool) {
 	if registry == nil {
 		return
 	}
@@ -236,6 +237,6 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, 
 	registry.RegisterFamily(socialToolFamily())
 	registry.RegisterFamily(workToolFamily())
 	modelPublic := modelPublicToMembers(cfg)
-	registry.RegisterFamily(infoToolFamily(modelPublic, repositoryDisclosedTo(cfg, relationship.Owner)))
+	registry.RegisterFamily(infoToolFamily(modelPublic, repositoryDisclosedTo(cfg, relationship.Owner && !declaring)))
 	registry.RegisterFamily(adminToolFamily(modelPublic))
 }

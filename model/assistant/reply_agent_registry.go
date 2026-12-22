@@ -169,6 +169,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			if plugin, ok := pluginValue.(*RepositoryPublishPlugin); ok {
 				if relationship.Owner || r.repositoryPublishToolExposedForEvent(event, settings) {
 					github := newDianaGitHubTool(r, event, plugin, settings)
+					github.sharedDeclaration = isToolDeclarationRun(ctx)
 					extraTools = append(extraTools, github)
 				} else {
 					// 插件开着、只是这个人这个群不够格。不登记的话模型只会被告知
@@ -243,7 +244,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if err != nil {
 			return nil, err
 		}
-		registerAssistantToolFamilies(agentRegistry, cfg, relationship)
+		registerAssistantToolFamilies(agentRegistry, cfg, relationship, isToolDeclarationRun(ctx))
 		agentRegistry.DenyTools(deniedTools...)
 	}
 	attachCapabilityRegistry(pluginTools, agentRegistry)

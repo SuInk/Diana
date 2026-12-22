@@ -900,7 +900,9 @@ run:
 				// 而换哪个名字都一样没权限。
 				repair := fmt.Sprintf("工具 %q 不存在。可用工具：\n%s", action.Tool, r.registry.Descriptions())
 				if r.registry.PolicyDenied(action.Tool) {
-					repair = r.registry.denialError(action.Tool).Error()
+					// 统一声明里有、这个人用不了的工具：按这次调用的结果回，和别的工具失败一样配对。
+					messages = appendToolRepair(messages, resp, lastText, r.registry.denialError(action.Tool).Error())
+					continue run
 				}
 				messages = append(messages, llm.Message{
 					Role:    llm.RoleUser,

@@ -335,6 +335,14 @@ func (r *Runtime) repoPluginBundleSkills(event MessageEvent) []agent.SkillMetada
 	return skills
 }
 
+// bundleRunning 报告这个会话的插件进程是不是已经在跑。
+func (p *RepoPlugin) bundleRunning(scope string) bool {
+	p.bundleMu.Lock()
+	defer p.bundleMu.Unlock()
+	session := p.bundleSessions[scope]
+	return session != nil && session.active.Load()
+}
+
 func (r *Runtime) registerRepoPluginBundles(ctx context.Context, registry *agent.ToolRegistry, cfg agent.Config, event MessageEvent) error {
 	if r.plugins == nil {
 		return nil
@@ -358,6 +366,9 @@ func (r *Runtime) registerRepoPluginBundles(ctx context.Context, registry *agent
 			registry.RegisterPluginBundleCatalog(plugin.manifest.ID, loaded, []agent.Tool{tool}, warnings)
 			registry.Register(tool)
 			skills = append(skills, loaded...)
+			continue
+		}
+		if isToolDeclarationRun(ctx) && !plugin.bundleRunning(event.ProfileID+"\x00"+event.GroupID) {
 			continue
 		}
 		session, scripts, err := plugin.bundleRuntime(ctx, event.ProfileID+"\x00"+event.GroupID, cfg, settings)

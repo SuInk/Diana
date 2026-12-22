@@ -298,6 +298,9 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 		} else if _, rich := child.(ToolResultPartsTool); rich && child.Name() != "read" {
 			return deny(errors.New("rich-result tools must run outside codemode"))
 		}
+		if err := r.registry.familyActionDenied(action.Tool, action.Input); err != nil {
+			return deny(err)
+		}
 		if typed, ok := child.(ToolInputSchema); ok {
 			action.Input = coerceToolInputArrays(typed.InputSchema(), action.Input)
 			if err := validateToolInput(typed.InputSchema(), action.Input); err != nil {

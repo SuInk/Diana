@@ -4621,8 +4621,11 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	r.mu.RLock()
 	describesHistoryImages := r.llmStore != nil
 	r.mu.RUnlock()
+	var lateTools []agent.Tool
 	if describesHistoryImages && r.recallImageDescriptionStore() != nil {
-		registry.Register(newDianaImageFixTool(r, event))
+		imageFix := newDianaImageFixTool(r, event)
+		registry.Register(imageFix)
+		lateTools = append(lateTools, imageFix)
 	}
 	registeredSticker, hasSticker := registry.Get(dianaStickerToolName)
 	stickerTool, _ := registeredSticker.(*dianaStickerTool)
@@ -4634,7 +4637,8 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	}
 	if finalizeFilesFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
 		// 只有能上传文件的平台才给 files：其他平台模型看得到也只能失败。
-		if offersFileAttachments(event) || relationship.toolScope().Owner {
+		// 群里的主聊天对所有人发同一份 send 定义，主人看得到的参数群友也看得到。
+		if offersFileAttachments(event) || relationship.toolScope().Owner || event.Kind == EventKindGroup && chatGatewayActive(ctx) {
 			agentCfg.FinalizeFilesEnabled = true
 		}
 	}
@@ -4652,10 +4656,14 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	// 工具里各自发起的模型调用有自己的用途，不该被记成主回复。
 	agentClient := newRuntimeAgentLLMProvider(r, withDefaultLLMUsagePurpose(ctx, PurposeReply))
 	// 光在提示词里叮嘱不透露不够：工具在手，被追问两句模型还是会去查。
+	runtimeModel := newDianaRuntimeModelTool(agentClient, event)
 	if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
-		registry.Register(newDianaRuntimeModelTool(agentClient, event))
+		registry.Register(runtimeModel)
 	}
 	gatewayMode := chatGatewayActive(ctx)
+	if gatewayMode && !subtaskAgentRawResult(ctx) {
+		r.declareGroupTools(ctx, cfg, event, registry, append(lateTools, runtimeModel)...)
+	}
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
 		if richReply != nil && offersTelegramRichReply(cfg, event) {

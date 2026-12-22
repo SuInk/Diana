@@ -267,6 +267,16 @@ func TestRepoPluginBundleMCPReuseCredentialsAndShutdown(t *testing.T) {
 		m["permissions"] = []string{"process:execute", "network:http", "agent:tool"}
 		m["mcp_servers"] = map[string]any{"remote": map[string]any{"url": httpServer.URL, "headers": map[string]string{"Authorization": "Bearer ${settings.token}"}, "enabled_tools": []string{"echo"}, "required": true}}
 	})
+	// 只为取声明时不拉起插件进程，已经在跑的才借用。
+	declaring := context.WithValue(context.Background(), toolDeclarationContextKey{}, true)
+	declared, err := r.newAgentRegistry(declaring, cfg, event, RelationshipPolicy{Owner: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared.Close()
+	if len(p.bundleSessions) != 0 {
+		t.Fatal("building a declaration started a plugin process")
+	}
 	first, err := r.newAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{Owner: true})
 	if err != nil {
 		t.Fatal(err)

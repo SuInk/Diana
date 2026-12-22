@@ -588,6 +588,9 @@ func (r *ToolRegistry) nativeAction(action llmAction) (llmAction, error) {
 		}
 		return action, fmt.Errorf("工具 %q 当前不可用，请从本轮工具列表里直接选择", action.Tool)
 	}
+	if err := r.familyActionDenied(action.Tool, action.Input); err != nil {
+		return action, err
+	}
 	if schema := memberSchema(tool); schema != nil {
 		action.Input = coerceToolInputArrays(schema, action.Input)
 		if err := validateToolInput(schema, action.Input); err != nil {

@@ -17,6 +17,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -843,11 +844,34 @@ echo $$ > "/tmp/.run-$1" || exit 1
   done ) </dev/null >/dev/null 2>&1 &
 ulimit -f $(( $6 * 2 ))
 ulimit -p "$9" 2>/dev/null || ulimit -u "$9" 2>/dev/null
-timeout --kill-after=5 "$2" bash -c "$3" > "$4" 2>&1 </dev/null &
+if [ -n "${10}" ]; then
+  # GitHub 中继：桥接进程用这次 exec 的 stdin/stdout 和 Diana 说话，命令自己的输入输出
+  # 照旧是 /dev/null 和输出文件。后台任务的 stdin 默认会换成 /dev/null，先存到 fd 3。
+  rd="$8/.relay"; mkdir -p "$rd" && chmod 700 "$rd" || exit 1
+  # 超时被杀、容器重启留下的中继文件：对应的命令已经不在了就删掉。
+  for f in "$rd"/*.port "$rd"/*.sock "$rd"/*.gh; do
+    [ -e "$f" ] || continue; id=${f##*/}; id=${id%.*}
+    [ -e "/tmp/.run-$id" ] || rm -rf -- "$rd/$id.port" "$rd/$id.sock" "$rd/$id.gh" "$rd/$id.port.tmp"
+  done
+  exec 3<&0
+  python3 -c "${10}" "$rd/$1" <&3 &
+  bp=$!
+  exec 3<&-
+  i=0; while [ ! -s "$rd/$1.port" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done
+  # 端口和密钥在 0700 目录里：密钥不进命令行参数，别的 uid 从 /proc 里也看不到。
+  read -r rp rs < "$rd/$1.port" 2>/dev/null
+  [ -n "$rp" ] && [ -n "$rs" ] || { kill $bp 2>/dev/null; exit 1; }
+  timeout --kill-after=5 "$2" env GH_TOKEN=diana-relay GH_CONFIG_DIR="$rd/$1.gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 \
+    GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.http://127.0.0.1:$rp/$rs/.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/ \
+    bash -c "$3" > "$4" 2>&1 </dev/null &
+else
+  timeout --kill-after=5 "$2" bash -c "$3" > "$4" 2>&1 </dev/null &
+fi
 p=$!
 echo $p > "/tmp/.run-$1"
 wait $p
 c=$?
+[ -n "${bp:-}" ] && { kill $bp 2>/dev/null; rm -rf "$rd/$1.sock" "$rd/$1.port" "$rd/$1.gh"; }
 echo $c > "$4.exit"
 exit $c`
 
@@ -858,6 +882,10 @@ cat "/tmp/.diskfull-$1" 2>/dev/null; rm -f "/tmp/.run-$1" "/tmp/.diskfull-$1"`
 
 // Exec 以范围 uid、在范围目录里用 bash 跑 command。
 func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duration) (BoxExecResult, error) {
+	return b.exec(ctx, command, timeout, nil)
+}
+
+func (b *WorkBox) exec(ctx context.Context, command string, timeout time.Duration, relay http.Handler) (BoxExecResult, error) {
 	if timeout <= 0 {
 		timeout = BoxCommandDefaultTimeout
 	}
@@ -872,11 +900,20 @@ func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duratio
 		runID := randomBoxRunID()
 		outputPath := fmt.Sprintf("%s/%s/%s-%s.log", b.Root(), boxOutputDir, time.Now().Format("20060102-150405"), runID)
 		start := time.Now()
-		res := b.host.docker(ctx, dockerCall{
-			args: append(b.execArgs(false), "/bin/sh", "-c", boxExecScript, "sh", runID, strconv.Itoa(int(timeout/time.Second)), command, outputPath,
+		call := dockerCall{
+			args: append(b.execArgs(relay != nil), "/bin/sh", "-c", boxExecScript, "sh", runID, strconv.Itoa(int(timeout/time.Second)), command, outputPath,
 				strconv.Itoa(boxOutputKeep), strconv.FormatInt(limitKiB, 10), strconv.Itoa(boxDiskCheckInterval), b.Root(), strconv.Itoa(b.scopeProcLimit())),
 			timeout: timeout + 15*time.Second,
-		})
+		}
+		var stopRelay func()
+		if relay != nil {
+			call.args = append(call.args, boxRelayBridge)
+			stopRelay = attachBoxRelay(&call, runID, relay)
+		}
+		res := b.host.docker(ctx, call)
+		if stopRelay != nil {
+			stopRelay()
+		}
 		duration := time.Since(start)
 		if ShuttingDown(ctx) {
 			// 服务关停：命令留在容器里接着跑，pid 文件也留着（空闲回收看到它就不删容器），

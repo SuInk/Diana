@@ -118,7 +118,13 @@ func (t *boxCommandTool) Run(ctx context.Context, input map[string]any) (string,
 	}
 	botID := firstNonEmpty(t.event.ProfileID, t.runtime.effectiveConfigForEvent(t.event).ID)
 	command := configToolString(input, "command")
-	output, err := agent.RunBoxCommandForBot(ctx, workBox, command, time.Duration(intFromAny(input["timeout"]))*time.Second, botID)
+	timeout := time.Duration(intFromAny(input["timeout"])) * time.Second
+	var output string
+	if relay := t.runtime.githubRelayForEvent(t.event, t.owner); relay != nil {
+		output, err = agent.RunBoxCommandWithRelay(ctx, workBox, command, timeout, botID, relay)
+	} else {
+		output, err = agent.RunBoxCommandForBot(ctx, workBox, command, timeout, botID)
+	}
 	var detached *agent.BoxRunDetachedError
 	if errors.As(err, &detached) {
 		// 服务关停时命令没杀，登记进检查点，重启后续跑的那一轮接上它，见 turn_checkpoint.go。

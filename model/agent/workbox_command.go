@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,8 +21,8 @@ var boxShellPrelude string
 // BoxCommandDescription 是 run_command 在 work box 里的说明，对所有人同一份。工具目录里
 // 只放得下开头一百来字，所以「当前目录就是工作区、存的文件就在这里」写在最前面：模型
 // 常在同一段脚本里先存附件再跑命令，还没看到保存结果就要写路径。
-const BoxCommandDescription = `会话专属 Linux 容器 bash，只通公网，无凭据、root 或 apt。cwd 持久且限容量，和 download、write 共用工作区。处理聊天附件先用 download(message_id=原消息ID)，等返回 path 后再用 bash 转码、裁剪或压缩，路径加引号。系统只读，依赖装在 .home，系统工具用 pixi global install，临时 Python 包用 uv run --no-project --with 包名 python，项目用 uv add/uv run，CLI 用 uvx。
-公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据、克隆私库或运行未审脚本。可用 curl、python3、node、chromium、ffmpeg、imagemagick。多文件批处理、数据计算后绘图、转码和复杂合成优先在这里完成并检查结果。长文本存 .md。成品按相对路径用 send(files) 直接发（若可用），无需再渲染。
+const BoxCommandDescription = `会话专属 Linux 容器 bash，只通公网，无 root 或 apt。cwd 持久且限容量，和 download、write 共用工作区。处理聊天附件先用 download(message_id=原消息ID)，等返回 path 后再用 bash 转码、裁剪或压缩，路径加引号。系统只读，依赖装在 .home，系统工具用 pixi global install，临时 Python 包用 uv run --no-project --with 包名 python，项目用 uv add/uv run，CLI 用 uvx。
+公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据或运行未审脚本。gh 和 github.com 的 git 由 Diana 按发言者的 GitHub 授权代为认证（GitHub 插件开着时），不用登录或令牌，可直接 git push、gh pr create、gh api；被拒会返回原因。可用 curl、python3、node、chromium、ffmpeg、imagemagick、gh。多文件批处理、数据计算后绘图、转码和复杂合成优先在这里完成并检查结果。长文本存 .md。成品按相对路径用 send(files) 直接发（若可用），无需再渲染。
 群内工作区共享。删除指定文件直接执行 rm -- "路径"。当前 shell 的 rm 已自动移入 .trash 并输出恢复路径，勿自行搬入回收站或用脚本永久删除。主人要长期保存附件用 download(keep=true)，已有文件用 mkdir -p "$DIANA_KEEP" 后 cp -n 到该目录。
 不用来搜网页、计时、提醒或后台驻留；job 轮询外部状态可用 sleep 等待。`
 
@@ -42,6 +43,10 @@ func RunBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time
 
 // RunBoxCommandForBot 只给交互式命令加回收站保护，不影响后台探测和容器维护。
 func RunBoxCommandForBot(ctx context.Context, b *WorkBox, command string, timeout time.Duration, botID string) (string, error) {
+	return runBoxCommand(ctx, b, command, timeout, botID, nil)
+}
+
+func runBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time.Duration, botID string, relay http.Handler) (string, error) {
 	if command == "" {
 		return "", errors.New("command is required")
 	}
@@ -50,7 +55,7 @@ func RunBoxCommandForBot(ctx context.Context, b *WorkBox, command string, timeou
 		// KeepAreaPath 只含安全的目录字符，不把原始 ID 拼进脚本。
 		prelude += "export DIANA_KEEP=\"$DIANA_ROOT/" + area + "\"\n"
 	}
-	res, err := b.Exec(ctx, prelude+scopeLegacyWorkPaths(command, b.Root()), timeout)
+	res, err := b.exec(ctx, prelude+scopeLegacyWorkPaths(command, b.Root()), timeout, relay)
 	if err != nil {
 		return "", err
 	}
