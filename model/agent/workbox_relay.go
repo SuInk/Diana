@@ -151,7 +151,10 @@ func attachBoxRelay(call *dockerCall, _ string, relay http.Handler) func() {
 		done:   make(chan struct{}),
 	}
 	// io.Pipe 要等 docker 开始读才写得进去，不能在这里同步写。
-	go func() { _ = mux.writeRaw([]byte(secret + "\n")) }()
+	go func() {
+		defer recoverGoroutinePanic("box_relay_secret")
+		_ = mux.writeRaw([]byte(secret + "\n"))
+	}()
 	server := &http.Server{
 		Handler:           boxRelaySecretGate(secret, relay),
 		ReadHeaderTimeout: 30 * time.Second,
@@ -162,10 +165,14 @@ func attachBoxRelay(call *dockerCall, _ string, relay http.Handler) func() {
 			return ctx
 		},
 	}
-	go func() { _ = server.Serve(mux) }()
+	go func() {
+		defer recoverGoroutinePanic("box_relay_serve")
+		_ = server.Serve(mux)
+	}()
 	readDone := make(chan struct{})
 	go func() {
 		defer close(readDone)
+		defer recoverGoroutinePanic("box_relay_read")
 		mux.readLoop(bufio.NewReader(outReader))
 		// 帧坏了提前退出时也要把 stdout 读空，否则 docker exec 的输出复制卡住，命令收不了尾。
 		_, _ = io.Copy(io.Discard, outReader)
