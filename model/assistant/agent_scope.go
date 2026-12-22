@@ -45,7 +45,7 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 	// 本机跑第三方程序，工具摘不摘都已经发生了。别的标准模式机器人已经拉起来的底座
 	// 照样借用（MCP 工具由 applyAgentSafeMode 摘掉）；全是安全模式时 MCP 进程一个不起。
 	safe := cfg.agentSafeMode()
-	base, err := r.agentExtensionBase(ctx, agentCfg, mayOpen && !safe)
+	base, err := r.agentExtensionBase(ctx, agentCfg, mayOpen && !safe && !isToolDeclarationRun(ctx))
 	if err != nil {
 		return nil, err
 	}

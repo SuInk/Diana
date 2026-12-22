@@ -73,10 +73,12 @@ var (
 
 type dianaGitHubTool struct {
 	trustedWebOwner bool
-	runtime         *Runtime
-	event           MessageEvent
-	plugin          *RepositoryPublishPlugin
-	settings        SettingValues
+	// sharedDeclaration 为 true 时说明写给全群看，不带主人的仓库清单。
+	sharedDeclaration bool
+	runtime           *Runtime
+	event             MessageEvent
+	plugin            *RepositoryPublishPlugin
+	settings          SettingValues
 	// mu 保护下面三个按调用记账的字段。同一个工具实例会被并发 Run（消息重投、群里多人
 	// 同时打确认码），不加锁 map 并发写会直接让进程崩掉。
 	mu sync.Mutex
@@ -364,6 +366,10 @@ func (t *dianaGitHubTool) Description() string {
 		if starEnabled {
 			star = "\nStar 仅主人可用：operation=star、repository=owner/repo 直接点。使用该仓库当前配置的 GitHub 账号。"
 		}
+		if t.sharedDeclaration {
+			// 全群看同一份说明，仓库清单（可能有私有仓库）不能写在这里。
+			return description + star + "\n写操作按发言者的授权执行，公开仓库照常可读。用户只说仓库简称时 repository 直接填简称，会按发言者可操作的仓库匹配。"
+		}
 		if len(repositories) == 0 {
 			return description + star + "\n你是主人：写操作不受仓库白名单限制，按用户给的 owner/repo 直接执行。"
 		}
@@ -387,6 +393,35 @@ func (t *dianaGitHubTool) accessPrompt() string {
 	}
 	return "【GitHub 授权】当前会话有写入授权的仓库：" + strings.Join(repositories, "、") +
 		"。写操作仅限清单内，用户给简称时按清单填 repository，不要反问；读操作不受清单限制。"
+}
+
+// resolveRepository 规范化仓库名。只给了简称时，在当前发言者本人可操作的仓库里找唯一的
+// 同名仓库；对不上时把这份清单写进报错。群里的工具说明对所有人相同，清单只能在这里按身份给。
+func (t *dianaGitHubTool) resolveRepository(raw string) (string, error) {
+	repository, err := normalizeGitHubRepository(raw)
+	name := strings.TrimSpace(raw)
+	if err == nil || name == "" || strings.Contains(name, "/") {
+		return repository, err
+	}
+	owner := t.trustedWebOwner || t.runtime.effectiveConfigForEvent(t.event).IsManagerEvent(t.event)
+	reachable := repositoryPublishEventRepositories(t.event, owner, t.settings)
+	var matched []string
+	for _, candidate := range reachable {
+		account, repo, _ := strings.Cut(candidate, "/")
+		if strings.EqualFold(account, name) || strings.EqualFold(repo, name) {
+			matched = append(matched, candidate)
+		}
+	}
+	if len(matched) == 1 {
+		return matched[0], nil
+	}
+	if len(matched) > 1 {
+		return "", fmt.Errorf("简称 %q 对得上多个仓库：%s，请用 owner/repo 指定", name, strings.Join(matched, "、"))
+	}
+	if len(reachable) > 0 {
+		return "", fmt.Errorf("%w。当前发言者可操作的仓库：%s", err, strings.Join(reachable, "、"))
+	}
+	return "", err
 }
 
 // InputSchema 声明参数契约。写操作要走确认码写在 user_confirmed_write 的字段说明里
@@ -467,7 +502,7 @@ func (t *dianaGitHubTool) runOperation(ctx context.Context, operation string, in
 	if operation == "repo_search" {
 		return t.finish(ctx, t.searchRepositories(ctx, input))
 	}
-	repository, err := normalizeGitHubRepository(configToolString(input, "repository"))
+	repository, err := t.resolveRepository(configToolString(input, "repository"))
 	if err != nil {
 		return t.finish(ctx, result.fail("invalid_repository", err.Error()))
 	}

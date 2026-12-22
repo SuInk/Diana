@@ -195,6 +195,8 @@ type ToolRegistry struct {
 	extensionOverrides map[string]bool
 	// families 是登记在这份注册表上的工具族，见 tool_family.go。
 	families []ToolFamily
+	// declared 是对外声明的工具清单，见 tool_declaration.go。
+	declared []llm.ToolDefinition
 	// disabled 记着被配置整体关掉的工具和操作，见 tool_disable.go。
 	disabled       toolDisableState
 	activeViews    int
@@ -1006,7 +1008,7 @@ func (r *ToolRegistry) Definitions() []llm.ToolDefinition {
 		}
 		definitions = append(definitions, ToolDefinitionFor(tool))
 	}
-	return definitions
+	return r.withDeclared(definitions)
 }
 
 // FreeformInputTool 是可以让模型直接写原始文本（不包进 JSON 字符串）的工具，见

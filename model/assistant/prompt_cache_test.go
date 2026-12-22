@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -301,9 +302,9 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 	}
 }
 
-// 工具按当前权限给全，不同权限会产生不同的工具前缀。同一发言者再次说话时
-// 工具列表和稳定的系统消息仍要保持逐字一致。
-func TestReplyPrefixStableWithinToolScope(t *testing.T) {
+// 主人和群友在同一个群里交替说话时，工具声明和稳定的系统消息必须逐字一致；声明一样
+// 不等于能用，群友自己的工具表里仍然没有主人的工具。
+func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	workDir := t.TempDir()
 	cfg := standardModeBotConfig()
@@ -344,8 +345,8 @@ func TestReplyPrefixStableWithinToolScope(t *testing.T) {
 	member, memberReq := prefix("20002", "m1")
 	owner, ownerReq := prefix("10001", "m2")
 	secondMember, _ := prefix("20002", "m3")
-	if firstOwner != owner || member != secondMember {
-		t.Fatal("each speaker's tool and system prefix must remain stable across turns")
+	if firstOwner != owner || member != secondMember || owner != member {
+		t.Fatalf("tool and system prefix must be identical across speakers and turns:\n%s\n%s", owner, member)
 	}
 	for _, prefix := range []string{owner, member} {
 		if strings.Contains(prefix, "<tools_catalog>") || strings.Contains(prefix, "- write: ") {
@@ -355,17 +356,83 @@ func TestReplyPrefixStableWithinToolScope(t *testing.T) {
 	if strings.Contains(member, promptTaskRepositoryWatch) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
-	for _, tc := range []struct {
-		req   llm.GenerateRequest
-		owner bool
-	}{{ownerReq, true}, {memberReq, false}} {
+	for _, req := range []llm.GenerateRequest{ownerReq, memberReq} {
 		names := map[string]bool{}
-		for _, def := range tc.req.Tools {
+		for _, def := range req.Tools {
 			names[def.Name] = true
 		}
-		if names["write"] != tc.owner || names["edit"] != tc.owner || !names[dianaSocialFamilyName] || !names[dianaCronFamilyName] {
-			t.Fatalf("unexpected tool scope for owner=%v: %v", tc.owner, names)
+		for _, name := range []string{"write", "edit", hostAccessToolName, dianaAdminFamilyName, dianaSocialFamilyName, dianaCronFamilyName} {
+			if !names[name] {
+				t.Fatalf("shared declaration lacks %s: %v", name, names)
+			}
 		}
+	}
+}
+
+// 声明里看得到的主人工具，群友的工具表里取不到、按没权限回话；管理员看得到但只归主人
+// 本人的（增减管理员）同样取不到。声明里不带主人的 GitHub 仓库名。
+func TestGroupToolDeclarationKeepsExecutionPermissions(t *testing.T) {
+	plugins := NewDefaultPluginManager()
+	if _, err := plugins.UpdateSettings(repositoryPublishPluginID, map[string]any{repositoryPublishSettingAllowlist: "acme/private-demo"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := standardModeBotConfig()
+	cfg.OwnerID, cfg.BotAccount, cfg.Platform = "10001", "10000", PlatformOneBotV11
+	cfg.AdminIDs = []string{"10002"}
+	r := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
+	defer r.closeAgentRegistryCache()
+	build := func(user string) (*agent.ToolRegistry, string) {
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: user, SelfID: "10000", SenderName: "用户" + user, Platform: PlatformOneBotV11}
+		current := r.ProfileConfig("")
+		registry, err := r.newReplyAgentRegistry(context.Background(), current, event, r.relationshipPolicy(context.Background(), event), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = registry.Close() })
+		r.declareGroupTools(context.Background(), current, event, registry)
+		raw, err := json.Marshal(registry.Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return registry, string(raw)
+	}
+	owner, ownerDefs := build("10001")
+	admin, adminDefs := build("10002")
+	member, memberDefs := build("20002")
+	if ownerDefs != adminDefs || ownerDefs != memberDefs {
+		t.Fatalf("definitions differ:\nowner %s\nadmin %s\nmember %s", ownerDefs, adminDefs, memberDefs)
+	}
+	if strings.Contains(memberDefs, "private-demo") || strings.Contains(memberDefs, "10001") {
+		t.Fatalf("shared declaration leaks owner data: %s", memberDefs)
+	}
+	for _, name := range []string{hostAccessToolName, "write", "edit", pluginManageToolName, botAdminsToolName, dianaUsageToolName} {
+		if _, ok := owner.Get(name); !ok {
+			t.Fatalf("owner lost %s", name)
+		}
+		if _, ok := member.Get(name); ok || !member.PolicyDenied(name) {
+			t.Fatalf("member must be denied %s (ok=%v)", name, ok)
+		}
+	}
+	if _, ok := admin.Get(botAdminsToolName); ok || !admin.PolicyDenied(botAdminsToolName) {
+		t.Fatal("admins must not gain the owner-only admin list tool")
+	}
+}
+
+// 只说仓库简称时按发言者本人可操作的仓库匹配，没授权的人得不到主人的清单。
+func TestGitHubRepositoryShortNameFollowsSpeaker(t *testing.T) {
+	r := NewRuntime(BotConfig{OwnerID: "10001", Platform: PlatformOneBotV11}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	resolve := func(user, name string) (string, error) {
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: user, Platform: PlatformOneBotV11}
+		return newDianaGitHubTool(r, event, &RepositoryPublishPlugin{}, SettingValues{repositoryPublishSettingAllowlist: "acme/demo, acme/site"}).resolveRepository(name)
+	}
+	if got, err := resolve("10001", "Demo"); err != nil || got != "acme/demo" {
+		t.Fatalf("owner short name = %q, %v", got, err)
+	}
+	if _, err := resolve("10001", "acme"); err == nil || !strings.Contains(err.Error(), "acme/site") {
+		t.Fatalf("ambiguous short name must list the choices: %v", err)
+	}
+	if got, err := resolve("20002", "demo"); err == nil || strings.Contains(err.Error(), "acme") {
+		t.Fatalf("a member must not learn the owner's repositories: %q %v", got, err)
 	}
 }
 

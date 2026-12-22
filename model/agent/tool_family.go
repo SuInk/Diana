@@ -628,6 +628,9 @@ func (r *ToolRegistry) resolveFamilyCall(name string, input map[string]any) (str
 	}
 	member, memberInput, err := tool.(*toolFamilyTool).resolve(input)
 	if err != nil {
+		if denied := r.familyActionDenied(name, input); denied != nil {
+			return name, input, denied
+		}
 		return name, input, err
 	}
 	return member.Name(), memberInput, nil

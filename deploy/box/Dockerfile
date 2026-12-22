@@ -12,7 +12,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02d
 # 写出站规则）；box 本身 cap-drop ALL，跑不了它。
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash ca-certificates curl wget git jq file procps less nano tree unzip zip xz-utils \
+      bash ca-certificates curl wget git gh jq file procps less nano tree unzip zip xz-utils \
       ripgrep fd-find sqlite3 bc \
       python3 python3-pip python3-venv python3-pil python3-numpy python3-requests \
       ffmpeg imagemagick poppler-utils qrencode \
