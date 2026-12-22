@@ -169,6 +169,11 @@ var (
 	// outgoingImageToolTagPattern 匹配写歪的图片工具标签：<image operation=… prompt=…>…</image>，
 	// 或只有开头的 <image operation=…>。带 message_id 的入站图片标签同样不该发出去。
 	outgoingImageToolTagPattern = regexp.MustCompile(`(?s)<image(?:\s[^<>]*)?>.*?</image>|<image(?:\s[^<>]*)?/?>`)
+	// outgoingMediaNoteLinePattern 匹配历史里媒体描述那种整行标注：「图片1摘要=…」「视频关键帧2摘要=…」
+	// 「语音1转写=…」「文件1摘要=…」，以及旧写法「表情包1=你自己发的表情包…」。这些行挂在发言者
+	// 那行下面，机器人自己那行也有，模型照着自己的历史接话会原样抄出来（2026-12-22 线上）。
+	// 只认行首的「类别+序号+=」，正文里提到「图片1」的普通句子不动。
+	outgoingMediaNoteLinePattern = regexp.MustCompile(`(?m)^[ \t]*(?:图片|视频关键帧|表情包|语音|文件)[0-9]+(?:摘要|转写)?=.*(?:\n|$)`)
 )
 
 // outgoingFace 把一个 <face> 标签换成平台的真表情：带 id 时 OneBot 写 face 段，QQ 官方还原成
@@ -209,10 +214,16 @@ var qqFaceIDValid = regexp.MustCompile(`^\d{1,6}$`)
 // sanitizeOutgoingPlaceholders 去掉回复里照抄的入站占位标签。QQ（OneBot、QQ 官方）上带 id
 // 的 <face> 换成真表情（见 outgoingFace），其余平台和没有 id 的直接删。普通方括号文字不动。
 func sanitizeOutgoingPlaceholders(text, platform string) string {
-	if !strings.Contains(text, "<") {
-		return text
-	}
 	original := text
+	if strings.Contains(text, "=") {
+		text = outgoingMediaNoteLinePattern.ReplaceAllString(text, "")
+	}
+	if !strings.Contains(text, "<") {
+		if text == original {
+			return text
+		}
+		return collapseSanitizedLines(text)
+	}
 	text = agent.StripThinkBlocks(text)
 	text = outgoingFaceTagPattern.ReplaceAllStringFunc(text, func(tag string) string {
 		return outgoingFace(tag, platform)
@@ -223,7 +234,12 @@ func sanitizeOutgoingPlaceholders(text, platform string) string {
 	if text == original {
 		return text
 	}
-	// 标签删掉后两侧常留下多余空格，只收拢行内的，换行保留。
+	return collapseSanitizedLines(text)
+}
+
+// collapseSanitizedLines 收拢删掉标签或标注行后留下的空白：标签两侧常留下多余空格，
+// 只收拢行内的；删空的行去掉，其余换行保留。
+func collapseSanitizedLines(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimSpace(multiSpacePattern.ReplaceAllString(line, " "))
