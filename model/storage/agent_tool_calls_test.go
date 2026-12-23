@@ -82,3 +82,28 @@ func TestListSessionSubtasksJoinsInboundEvents(t *testing.T) {
 		t.Fatalf("loaded=%#v err=%v", loaded, err)
 	}
 }
+
+// 老库的 agent_tool_calls 没有 output 列，升级后补上；按 ID 读仍限定在本会话。
+func TestAgentToolCallOutputMigratesAndReadsByID(t *testing.T) {
+	store := subtaskStore(t)
+	ctx := context.Background()
+	if _, err := store.db.Exec(`ALTER TABLE agent_tool_calls DROP COLUMN output`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrateAgentToolCalls(); err != nil {
+		t.Fatal(err)
+	}
+	for _, session := range []string{"group:10001", "group:10002"} {
+		if err := store.RecordAgentToolCall(ctx, assistant.AgentToolCallRecord{Session: session, Tool: "web_search", Output: "正文 " + session}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mine, err := store.ListAgentToolCalls(ctx, assistant.AgentToolCallQuery{Session: "group:10001", Limit: 10})
+	if err != nil || len(mine) != 1 || mine[0].Output != "正文 group:10001" {
+		t.Fatalf("mine=%#v err=%v", mine, err)
+	}
+	other, err := store.ListAgentToolCalls(ctx, assistant.AgentToolCallQuery{Session: "group:10002", ID: mine[0].ID, Limit: 10})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("other=%#v err=%v", other, err)
+	}
+}

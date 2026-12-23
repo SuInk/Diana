@@ -17,7 +17,9 @@ import (
 // 工具调用不跨轮（续接前缀只留 send，见 append_context.go），模型下一轮看不到自己
 // 上一轮调过什么。群友追问「刚才那张图是按什么画的」「你搜的什么」，或者模型自己要
 // 接着改上一张图时，只能凭回复正文猜。所以每次实际执行的工具调用都按会话落库，
-// 由 search 的 tools 按需查（见 tool_calls_tool.go）：参数和成败照实给，结果不存——要现在的数据就重新调。
+// 由 search 的 tools 按需查（见 tool_calls_tool.go）：参数和成败照实给。
+// 搜索和网页读取连结果一起存：2026-12-23 群友追问时，上一轮搜到的正文已经不在上下文里，
+// 模型没有重查，凭印象把计算机说成工科方向。其他工具的结果不存，要现在的数据就重新调。
 
 // AgentToolCallRecord 是一次实际执行过的工具调用。
 type AgentToolCallRecord struct {
@@ -30,17 +32,21 @@ type AgentToolCallRecord struct {
 	UserID    string `json:"user_id,omitempty"`
 	Tool      string `json:"tool"`
 	// Input 是脱敏后的参数 JSON，和调试追踪里记的同一份。
-	Input      string    `json:"input,omitempty"`
-	Error      string    `json:"error,omitempty"`
+	Input string `json:"input,omitempty"`
+	Error string `json:"error,omitempty"`
+	// Output 是脱敏后的结果正文，只有搜索和网页读取会存（见 toolCallOutputKept）。
+	Output     string    `json:"output,omitempty"`
 	DurationMS int64     `json:"duration_ms"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// AgentToolCallQuery 按会话倒序翻页查工具调用；BeforeID 是上一页最后一条的 ID。
+// AgentToolCallQuery 按会话倒序翻页查工具调用；BeforeID 是上一页最后一条的 ID，
+// ID 非零时只取这一条，仍然限定在同一会话里。
 type AgentToolCallQuery struct {
 	Session   string
 	ProfileID string
 	Tool      string
+	ID        int64
 	BeforeID  int64
 	Limit     int
 }
@@ -83,6 +89,11 @@ func toolCallLogSkipped(tool string) bool {
 	return false
 }
 
+// toolCallOutputKept 只留公开网页内容。命令、文件、平台接口的结果可能带私人信息，不存。
+func toolCallOutputKept(tool string) bool {
+	return tool == agent.WebSearchToolName || tool == sandboxedBrowserToolName
+}
+
 func (r *Runtime) agentToolCallStore() AgentToolCallStore {
 	if r == nil {
 		return nil
@@ -93,13 +104,19 @@ func (r *Runtime) agentToolCallStore() AgentToolCallStore {
 	return store
 }
 
-// recordAgentToolCall 记下一次执行完的工具调用。input 已经过和调试追踪相同的脱敏。
+// recordAgentToolCall 记下一次执行完的工具调用。input、output 已经过和调试追踪相同的脱敏。
 // 失败只记日志，不影响这一轮回复。
-func (r *Runtime) recordAgentToolCall(ctx context.Context, event MessageEvent, runEvent agent.RunEvent, input map[string]any, runError string) {
+func (r *Runtime) recordAgentToolCall(ctx context.Context, event MessageEvent, runEvent agent.RunEvent, input map[string]any, output, runError string) {
 	if runEvent.Phase != agent.RunPhaseToolCompleted || toolCallLogSkipped(strings.TrimSpace(runEvent.Tool)) {
 		return
 	}
-	r.storeAgentToolCall(ctx, event, strings.TrimSpace(runEvent.Tool), input, runError, runEvent.DurationMS)
+	tool := strings.TrimSpace(runEvent.Tool)
+	if runError != "" || !toolCallOutputKept(tool) || !r.claimSourceRecallEnabled(event) {
+		output = ""
+	} else if tool == agent.WebSearchToolName {
+		output = agent.WebSearchOutputText(output)
+	}
+	r.storeAgentToolCall(ctx, event, tool, input, output, runError, runEvent.DurationMS)
 }
 
 // recordSend 记下一次实际发出的 send。send 不走工具执行，没有完成事件，所以在文字真正
@@ -114,10 +131,10 @@ func (r *Runtime) recordSend(ctx context.Context, event MessageEvent, rich bool,
 	if rich {
 		mode = "rich"
 	}
-	r.storeAgentToolCall(ctx, event, "send", map[string]any{"mode": mode, "chars": len([]rune(text))}, "", 0)
+	r.storeAgentToolCall(ctx, event, "send", map[string]any{"mode": mode, "chars": len([]rune(text))}, "", "", 0)
 }
 
-func (r *Runtime) storeAgentToolCall(ctx context.Context, event MessageEvent, tool string, input map[string]any, runError string, durationMS int64) {
+func (r *Runtime) storeAgentToolCall(ctx context.Context, event MessageEvent, tool string, input map[string]any, output, runError string, durationMS int64) {
 	store := r.agentToolCallStore()
 	if store == nil {
 		return
@@ -128,6 +145,7 @@ func (r *Runtime) storeAgentToolCall(ctx context.Context, event MessageEvent, to
 		MessageID:  strings.TrimSpace(event.MessageID),
 		UserID:     strings.TrimSpace(event.UserID),
 		Tool:       tool,
+		Output:     strings.TrimSpace(output),
 		Error:      strings.TrimSpace(runError),
 		DurationMS: durationMS,
 		CreatedAt:  time.Now(),

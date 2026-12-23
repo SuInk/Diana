@@ -221,6 +221,12 @@ func (r *Runner) searchOutputForModel(output string) string {
 	if !r.cfg.PlainTextReplyMode {
 		return webSearchOutputForModel(output)
 	}
+	return WebSearchOutputText(output)
+}
+
+// WebSearchOutputText 把搜索结果的原始 JSON 排成标题、链接、摘要的纯文本，去掉来源
+// 尝试、预算这些模型用不上的字段；不是正常结果时按原样或精简 JSON 返回。
+func WebSearchOutputText(output string) string {
 	var result webSearchResult
 	if json.Unmarshal([]byte(output), &result) != nil || result.Status != "ok" {
 		return output

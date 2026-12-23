@@ -169,7 +169,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 			}
 			toolInput, toolOutput = r.maskSecretsForTrace(ctx, toolInput, toolOutput)
 			traceInput, _ = r.maskSecretsForTrace(ctx, traceInput, "")
-			r.recordAgentToolCall(ctx, event, runEvent, toolInput, runError)
+			r.recordAgentToolCall(ctx, event, runEvent, toolInput, toolOutput, runError)
 			traceMetadata := map[string]any{
 				"phase":           "agent_" + string(runEvent.Phase),
 				"trace_id":        runEvent.TraceID,

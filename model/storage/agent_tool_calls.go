@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS agent_tool_calls (
   tool TEXT NOT NULL,
   input TEXT NOT NULL DEFAULT '',
   error TEXT NOT NULL DEFAULT '',
+  output TEXT NOT NULL DEFAULT '',
   duration_ms INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -41,6 +42,16 @@ CREATE INDEX IF NOT EXISTS idx_agent_tool_calls_created ON agent_tool_calls(crea
 func (s *SQLiteStore) migrateAgentToolCalls() error {
 	if _, err := s.db.Exec(agentToolCallsSchema); err != nil {
 		return fmt.Errorf("create agent tool calls schema: %w", err)
+	}
+	// 2026-12 加：搜索和网页读取的结果，search 的 tools 要能回查。
+	hasOutput, err := s.hasColumn("agent_tool_calls", "output")
+	if err != nil {
+		return err
+	}
+	if !hasOutput {
+		if _, err := s.db.Exec(`ALTER TABLE agent_tool_calls ADD COLUMN output TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add agent tool call output: %w", err)
+		}
 	}
 	// 2026-11 加：后台任务要做什么（生图提示词、调研目标），tasks 工具要给模型看。
 	has, err := s.hasColumn("inbound_event_subtasks", "request")
@@ -85,10 +96,10 @@ func (s *SQLiteStore) RecordAgentToolCall(ctx context.Context, record assistant.
 		createdAt = time.Now()
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO agent_tool_calls (session, profile_id, event_id, message_id, user_id, tool, input, error, duration_ms, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+INSERT INTO agent_tool_calls (session, profile_id, event_id, message_id, user_id, tool, input, error, output, duration_ms, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session, strings.TrimSpace(record.ProfileID), strings.TrimSpace(record.EventID), strings.TrimSpace(record.MessageID),
-		strings.TrimSpace(record.UserID), tool, record.Input, strings.TrimSpace(record.Error), record.DurationMS, createdAt.UTC().UnixNano())
+		strings.TrimSpace(record.UserID), tool, record.Input, strings.TrimSpace(record.Error), record.Output, record.DurationMS, createdAt.UTC().UnixNano())
 	if err != nil {
 		return fmt.Errorf("record agent tool call: %w", err)
 	}
@@ -107,13 +118,17 @@ func (s *SQLiteStore) ListAgentToolCalls(ctx context.Context, query assistant.Ag
 		where = append(where, "tool = ?")
 		args = append(args, tool)
 	}
+	if query.ID > 0 {
+		where = append(where, "id = ?")
+		args = append(args, query.ID)
+	}
 	if query.BeforeID > 0 {
 		where = append(where, "id < ?")
 		args = append(args, query.BeforeID)
 	}
 	args = append(args, max(query.Limit, 1))
 	rows, err := s.db.QueryContext(ctx, `
-SELECT id, session, profile_id, event_id, message_id, user_id, tool, input, error, duration_ms, created_at
+SELECT id, session, profile_id, event_id, message_id, user_id, tool, input, error, output, duration_ms, created_at
 FROM agent_tool_calls
 WHERE `+strings.Join(where, " AND ")+`
 ORDER BY id DESC
@@ -127,7 +142,7 @@ LIMIT ?`, args...)
 		var record assistant.AgentToolCallRecord
 		var createdAt int64
 		if err := rows.Scan(&record.ID, &record.Session, &record.ProfileID, &record.EventID, &record.MessageID, &record.UserID,
-			&record.Tool, &record.Input, &record.Error, &record.DurationMS, &createdAt); err != nil {
+			&record.Tool, &record.Input, &record.Error, &record.Output, &record.DurationMS, &createdAt); err != nil {
 			return nil, fmt.Errorf("scan agent tool call: %w", err)
 		}
 		record.CreatedAt = time.Unix(0, createdAt).UTC()

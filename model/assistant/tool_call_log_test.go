@@ -44,7 +44,7 @@ func (s *taskLookupStore) ListAgentToolCalls(_ context.Context, query AgentToolC
 	var out []AgentToolCallRecord
 	for index := len(s.calls) - 1; index >= 0 && len(out) < query.Limit; index-- {
 		record := s.calls[index]
-		if record.Session != query.Session || record.ProfileID != query.ProfileID || (query.Tool != "" && record.Tool != query.Tool) || (query.BeforeID > 0 && record.ID >= query.BeforeID) {
+		if record.Session != query.Session || record.ProfileID != query.ProfileID || (query.Tool != "" && record.Tool != query.Tool) || (query.BeforeID > 0 && record.ID >= query.BeforeID) || (query.ID > 0 && record.ID != query.ID) {
 			continue
 		}
 		out = append(out, record)
@@ -101,12 +101,12 @@ func TestAgentToolCallsAreRecordedAndListedPerSession(t *testing.T) {
 		return agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: tool, ToolInput: input, Error: err, DurationMS: 5}
 	}
 	ctx := context.Background()
-	runtime.recordAgentToolCall(ctx, group, completed(dianaImageToolName, map[string]any{"operation": "edit", "prompt": "腿画肉感一点"}, ""), map[string]any{"operation": "edit", "prompt": "腿画肉感一点"}, "")
-	runtime.recordAgentToolCall(ctx, group, completed(agent.FinalizeToolName, nil, ""), nil, "")
-	runtime.recordAgentToolCall(ctx, group, completed(agent.CodeModeToolName, map[string]any{"code": "x"}, ""), map[string]any{"code": "x"}, "")
-	runtime.recordAgentToolCall(ctx, group, agent.RunEvent{Phase: agent.RunPhaseToolStarted, Tool: agent.WebSearchToolName}, nil, "")
-	runtime.recordAgentToolCall(ctx, group, completed(agent.WebSearchToolName, map[string]any{"query": "ti-84 evo"}, "timeout"), map[string]any{"query": "ti-84 evo"}, "timeout")
-	runtime.recordAgentToolCall(ctx, other, completed(agent.WebSearchToolName, map[string]any{"query": "别的群"}, ""), map[string]any{"query": "别的群"}, "")
+	runtime.recordAgentToolCall(ctx, group, completed(dianaImageToolName, map[string]any{"operation": "edit", "prompt": "腿画肉感一点"}, ""), map[string]any{"operation": "edit", "prompt": "腿画肉感一点"}, "", "")
+	runtime.recordAgentToolCall(ctx, group, completed(agent.FinalizeToolName, nil, ""), nil, "", "")
+	runtime.recordAgentToolCall(ctx, group, completed(agent.CodeModeToolName, map[string]any{"code": "x"}, ""), map[string]any{"code": "x"}, "", "")
+	runtime.recordAgentToolCall(ctx, group, agent.RunEvent{Phase: agent.RunPhaseToolStarted, Tool: agent.WebSearchToolName}, nil, "", "")
+	runtime.recordAgentToolCall(ctx, group, completed(agent.WebSearchToolName, map[string]any{"query": "ti-84 evo"}, "timeout"), map[string]any{"query": "ti-84 evo"}, "", "timeout")
+	runtime.recordAgentToolCall(ctx, other, completed(agent.WebSearchToolName, map[string]any{"query": "别的群"}, ""), map[string]any{"query": "别的群"}, "", "")
 
 	result := listToolCalls(t, runtime, group, map[string]any{})
 	if len(result.Calls) != 2 {
@@ -178,7 +178,7 @@ func TestToolCallInputHiddenFromSpeakersWhoCannotUseTheTool(t *testing.T) {
 	owner := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "owner", MessageID: "m1"}
 	member := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", MessageID: "m2"}
 	input := map[string]any{"path": "notes/secret.md", "content": "私人笔记"}
-	runtime.recordAgentToolCall(context.Background(), owner, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: "write", ToolInput: input}, input, "")
+	runtime.recordAgentToolCall(context.Background(), owner, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: "write", ToolInput: input}, input, "", "")
 
 	seen := listToolCalls(t, runtime, member, map[string]any{})
 	if len(seen.Calls) != 1 || !seen.Calls[0].InputHidden || seen.Calls[0].Input != nil {
@@ -251,5 +251,59 @@ func TestTasksAllKindSkipsSchedulesWithoutReminderStore(t *testing.T) {
 	}
 	if _, err := newDianaTasksTool(runtime, event).Run(context.Background(), map[string]any{"before": 3}); err == nil {
 		t.Fatal("before without a paged kind should fail")
+	}
+}
+
+// 2026-12-23 生产：上一轮搜到的正文追问时已经看不到，模型凭印象答错。搜索和网页读取的
+// 结果要能查回来、长的能续读；命令这类结果不存；开关关掉后不存也不给。
+func TestSearchAndPageOutputsCanBeReadBack(t *testing.T) {
+	store := &taskLookupStore{}
+	plugins := NewDefaultPluginManager()
+	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, plugins, nil, nil, nil, nil)
+	runtime.SetMessageHistoryStore(store)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "owner", MessageID: "m1"}
+	ctx := context.Background()
+	record := func(tool, output string) {
+		runtime.recordAgentToolCall(ctx, event, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: tool}, nil, output, "")
+	}
+	record(agent.WebSearchToolName, `{"status":"ok","results":[{"title":"招生页","url":"https://official.example/a?x=1&y=2","snippet":"理科开设计算机科学方向"}],"budget":{"max_queries":10}}`)
+	page := strings.Repeat("正", toolCallsOutputBudget+5)
+	record(sandboxedBrowserToolName, page)
+	record("bash", "私人输出")
+
+	raw, err := newDianaToolCallsTool(runtime, event).Run(ctx, map[string]any{"tool": agent.WebSearchToolName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, "https://official.example/a?x=1&y=2") || !strings.Contains(raw, "理科开设计算机科学方向") || strings.Contains(raw, "max_queries") {
+		t.Fatalf("search output=%s", raw)
+	}
+	all := listToolCalls(t, runtime, event, map[string]any{}).Calls
+	if len(all) != 3 || all[0].Output != "" {
+		t.Fatalf("all=%#v", all)
+	}
+	if got := all[1]; len([]rune(got.Output)) != toolCallsOutputPreview || got.OutputChars != len([]rune(page)) || got.NextOffset != toolCallsOutputPreview {
+		t.Fatalf("preview chars=%d total=%d next=%d", len([]rune(got.Output)), got.OutputChars, got.NextOffset)
+	}
+	full := listToolCalls(t, runtime, event, map[string]any{"id": all[1].ID}).Calls
+	if len(full) != 1 || full[0].NextOffset != toolCallsOutputBudget {
+		t.Fatalf("full=%d", len(full))
+	}
+	rest := listToolCalls(t, runtime, event, map[string]any{"id": all[1].ID, "offset": full[0].NextOffset}).Calls
+	if len(rest) != 1 || full[0].Output+rest[0].Output != page || rest[0].NextOffset != 0 {
+		t.Fatalf("续读没有接上")
+	}
+
+	if _, err := plugins.UpdateSettings(webSearchPluginID, map[string]any{webSearchSettingSourceRecall: false}); err != nil {
+		t.Fatal(err)
+	}
+	record(sandboxedBrowserToolName, "关掉以后")
+	if last := store.calls[len(store.calls)-1]; last.Output != "" {
+		t.Fatalf("关掉后仍在保存: %q", last.Output)
+	}
+	for _, call := range listToolCalls(t, runtime, event, map[string]any{}).Calls {
+		if call.Output != "" {
+			t.Fatalf("关掉后仍给出结果: %#v", call)
+		}
 	}
 }

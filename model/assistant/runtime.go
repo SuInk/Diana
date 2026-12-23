@@ -686,11 +686,8 @@ type Runtime struct {
 	semanticIndexBreaker semanticQueryBreaker
 	chatInLastReplyAt    map[string]time.Time
 	// groupReplies 记录各群最近发出的回复，见 relevance_only_window.go。
-	groupReplies map[string]groupReplyTimes
-	// recentClaimSources 记录最近几轮联网结论实际引用的来源。人设默认不罗列链接，
-	// 但有人追问「链接呢」时必须能原样给出，而不是重新搜一遍或者编一个。
-	recentClaimSources map[string][]claimSourceRecord
-	contextSummaries   map[string]string
+	groupReplies     map[string]groupReplyTimes
+	contextSummaries map[string]string
 	// contextSummaryMarks 记录每个会话已经被折进压缩摘要的最后一条历史时间。
 	// 存储层不会因为内存历史被压缩而删掉原文，没有水位就会出现同一批历史既以
 	// 摘要、又以完整原文进入同一个请求。
@@ -1090,7 +1087,6 @@ func NewRuntime(cfg BotConfig, channel Channel, plugins *PluginManager, llmStore
 		semanticRefCache:        map[string]SemanticReferenceCacheRecord{},
 		chatInLastReplyAt:       map[string]time.Time{},
 		groupReplies:            map[string]groupReplyTimes{},
-		recentClaimSources:      map[string][]claimSourceRecord{},
 		contextSummaries:        map[string]string{},
 		contextSummaryMarks:     map[string]int64{},
 		activeReminders:         map[string]struct{}{},
@@ -4853,7 +4849,6 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	}
 	promptSession.touchTools(resp.Steps)
 	r.rememberAgentRunProgress(event, resp)
-	r.rememberClaimSources(event, resp.Sources)
 	replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
 	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
 	finalizeReactionFromContext(ctx).set(resp.FinalizeFields[reactionFinalizeFieldName], resp.FinalizeFields[reactionTargetFinalizeFieldName])
