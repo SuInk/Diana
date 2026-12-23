@@ -95,6 +95,11 @@ func CleanupMediaDownloadCache() error {
 	return nil
 }
 
+// mediaDownloadStatusError 是对方返回的非 2xx 状态码。
+type mediaDownloadStatusError struct{ code int }
+
+func (e *mediaDownloadStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
+
 type cachedMediaDownload struct {
 	path, contentType string
 }
@@ -130,19 +135,30 @@ func holdMediaDownloadCache(dir string) func() {
 // Trust domains get separate source indices, while identical verified bytes
 // share storage. A trusted adapter URL must not bypass public HTTP policy.
 func acquireMediaDownload(ctx context.Context, client *http.Client, source, name, digest, scope string, maxBytes int64) (string, string, func(), error) {
+	return acquireMediaDownloadWithHeaders(ctx, client, source, name, digest, scope, nil, maxBytes)
+}
+
+// acquireMediaDownloadWithHeaders 下载时附带请求头。防盗链站点会按请求头给出不同内容
+// （正图或占位图），所以带请求头的下载单独记缓存。
+func acquireMediaDownloadWithHeaders(ctx context.Context, client *http.Client, source, name, digest, scope string, headers http.Header, maxBytes int64) (string, string, func(), error) {
 	dir, err := mediaDownloadCacheDir()
 	if err != nil {
 		return "", "", func() {}, err
 	}
 	release := holdMediaDownloadCache(dir)
 	urlKey := scope + ":url:" + source
+	if len(headers) > 0 {
+		var encoded strings.Builder
+		_ = headers.Write(&encoded) // 按名字排序输出，同一组请求头得到同一个键
+		urlKey += "\n" + encoded.String()
+	}
 	key := urlKey
 	if digest != "" {
 		key = scope + ":md5:" + digest
 	}
 	loadURL := func(ctx context.Context) (cachedMediaDownload, error) {
 		return fetchMediaDownload(ctx, dir, urlKey, maxBytes, func() (cachedMediaDownload, error) {
-			return streamMediaDownload(ctx, client, dir, source, name, maxBytes)
+			return streamMediaDownload(ctx, client, dir, source, name, headers, maxBytes)
 		})
 	}
 	var result cachedMediaDownload
@@ -218,7 +234,7 @@ func fetchMediaDownload(ctx context.Context, dir, key string, maxBytes int64, lo
 	}
 }
 
-func streamMediaDownload(ctx context.Context, client *http.Client, dir, source, name string, maxBytes int64) (cachedMediaDownload, error) {
+func streamMediaDownload(ctx context.Context, client *http.Client, dir, source, name string, headers http.Header, maxBytes int64) (cachedMediaDownload, error) {
 	if maxBytes <= 0 {
 		return cachedMediaDownload{}, fmt.Errorf("invalid media size limit")
 	}
@@ -227,13 +243,16 @@ func streamMediaDownload(ctx context.Context, client *http.Client, dir, source, 
 		return cachedMediaDownload{}, err
 	}
 	req.Header.Set("User-Agent", "Diana/0.1")
+	for name, values := range headers {
+		req.Header[name] = values
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return cachedMediaDownload{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return cachedMediaDownload{}, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return cachedMediaDownload{}, &mediaDownloadStatusError{code: resp.StatusCode}
 	}
 	if resp.ContentLength > maxBytes {
 		return cachedMediaDownload{}, fmt.Errorf("media exceeds file parser limit: %d > %d bytes", resp.ContentLength, maxBytes)

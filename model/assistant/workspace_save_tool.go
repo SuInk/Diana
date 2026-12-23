@@ -15,6 +15,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -60,7 +61,7 @@ func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceTo
 // （#811）。message_id 也能取机器人自己发出的生成图。默认目录 downloads/ 7 天、
 // outputs/ 30 天清理；keep/ 长期区每台机器人上限 2 GB，超了 Run 会拒绝。
 func (t *dianaSaveToWorkspaceTool) Description() string {
-	return "把原文件保存到工作区，三选一：聊天图片、贴纸或附件用 download(message_id=原消息ID)，公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源，写法同 view_avatar 的 avatar_source)。" +
+	return "把原文件取进工作区，每次一个来源：聊天图片、贴纸或附件用 download(message_id=原消息ID)，MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源，写法同 view_avatar 的 avatar_source)，公网直链用 download(url=直链)，会处理防盗链；普通文件也可用 curl。" +
 		"返回 path、size（字节）、mime。按返回的 path 用 read 查看、bash 加工或 send(files) 发送原件（as=document）。群成员限本群附件、公网直链和头像，文件在本群共享。"
 }
 
@@ -69,6 +70,7 @@ func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
 		"message_id":  toolStringParam("聊天附件的原消息 ID，从 quote id 或媒体标签取，不能用文件名代替"),
 		"media_index": toolIntParam("仅与 message_id 同用，第几个附件，从 1 起，只有一个可省略", 1, 64),
 		"url":         toolStringParam("公开的 HTTP(S) 文件直链"),
+		"headers":     agent.DownloadHeadersParam(),
 		"media_id":    toolStringParam("仅主人，MCP 结果里的 media_id"),
 		"avatar":      toolStringParam("平台头像：" + avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `（当前群）、` + avatarSourceGroupPrefix + `<群号>、` + avatarSourceMemberPrefix + `<用户ID>`),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
@@ -172,7 +174,7 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 	case saveSourceChat:
 		payload, err = t.runtime.workspaceChatMedia(ctx, t.event, messageID, intFromAny(input["media_index"]))
 	case saveSourceURL:
-		payload, err = fetchWorkspaceURL(ctx, rawURL)
+		payload, err = fetchPublicFile(ctx, rawURL, agent.DownloadHeadersFromInput(input["headers"]), false, agent.WorkspaceFileMaxBytes)
 	case saveSourceMCP:
 		payload, err = workspaceMCPMedia(mediaID)
 	case saveSourceAvatar:
@@ -392,26 +394,58 @@ func avatarFileLabel(source string) string {
 
 // fetchWorkspaceURL 下载公网文件。复用下载缓存：同一个地址不重复下载，客户端是
 // 挡内网地址的那一个，大小超限在读的过程中就截住。
-func fetchWorkspaceURL(ctx context.Context, raw string) (workspaceMediaPayload, error) {
+func fetchWorkspaceURL(ctx context.Context, raw string, headers map[string]string, maxBytes int64) (workspaceMediaPayload, error) {
 	source := normalizedHTTPURL(raw)
 	if source == "" {
 		return workspaceMediaPayload{}, fmt.Errorf("url 必须是 http(s) 公网地址")
+	}
+	requestHeaders, err := publicDownloadHeaders(headers)
+	if err != nil {
+		return workspaceMediaPayload{}, err
 	}
 	parsed, _ := url.Parse(source)
 	name := ""
 	if parsed != nil {
 		name = path.Base(parsed.Path)
 	}
-	cached, _, release, err := acquireMediaDownload(ctx, netguard.NewPublicDownloadClient(), source, name, "", "public", agent.WorkspaceFileMaxBytes)
+	cached, _, release, err := acquireMediaDownloadWithHeaders(ctx, netguard.NewPublicDownloadClient(), source, name, "", "public", requestHeaders, maxBytes)
 	defer release()
 	if err != nil {
-		return workspaceMediaPayload{}, fmt.Errorf("下载失败：%s", describeVideoContextError(err, agent.WorkspaceFileMaxBytes))
+		return workspaceMediaPayload{}, &publicFileError{reason: "下载失败：" + describeVideoContextError(err, maxBytes), err: err}
 	}
-	data, err := readBoundedFile(cached, agent.WorkspaceFileMaxBytes)
+	data, err := readBoundedFile(cached, maxBytes)
 	if err != nil {
 		return workspaceMediaPayload{}, err
 	}
 	return workspaceMediaPayload{data: data, name: name, kind: "file"}, nil
+}
+
+// publicFileError 对外只说整理过的原因，原始错误留给调用方判断要不要重试。
+type publicFileError struct {
+	reason string
+	err    error
+}
+
+func (e *publicFileError) Error() string { return e.reason }
+func (e *publicFileError) Unwrap() error { return e.err }
+
+// publicDownloadHeaders 只放行 agent.DownloadHeaderNames 里的请求头，凭据头直接报错。
+func publicDownloadHeaders(headers map[string]string) (http.Header, error) {
+	if len(headers) == 0 {
+		return nil, nil
+	}
+	out := http.Header{}
+	for name, value := range headers {
+		name = http.CanonicalHeaderKey(name)
+		if !slices.Contains(agent.DownloadHeaderNames, name) {
+			return nil, fmt.Errorf("headers 只支持 %s", strings.Join(agent.DownloadHeaderNames, "、"))
+		}
+		if strings.ContainsAny(value, "\r\n\x00") {
+			return nil, fmt.Errorf("headers 的 %s 不能换行", name)
+		}
+		out.Set(name, value)
+	}
+	return out, nil
 }
 
 func readBoundedFile(path string, limit int64) ([]byte, error) {
@@ -458,7 +492,7 @@ func chatMediaRefs(event MessageEvent) []chatMediaRef {
 	return refs
 }
 
-const chatSaveIDHint = "download 需要一个来源。聊天附件用 download(message_id=原消息ID)，从 quote id 或媒体标签取实际 ID；公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)。不要编造链接或 ID。"
+const chatSaveIDHint = "download 需要一个来源。聊天附件用 download(message_id=原消息ID)，从 quote id 或媒体标签取实际 ID；MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源)，公网直链用 download(url=直链)。不要编造链接或 ID。"
 
 // workspaceChatMedia 取某条消息的第 index 个媒体的原始字节：当前会话，或私聊里 scope=all
 // 检索到、请求者能读的群和私聊（群里仍只能存本群的，见下面的检查）。

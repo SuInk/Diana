@@ -313,13 +313,15 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	def.Description += "已知工作区成品路径且只要原样发送时，直接用 send(files)；几百行的代码、文章、配置用 files 的 content 打包成文件，不塞进 messages。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "按工作区路径或聊天消息 ID 发送最多 10 个文件或图片，也可用 content、paths、draft_id 加 filename 打包成文件，每项单独一条。图片 as=photo，原文件 as=document；多个相关文件先打包",
+		"description": "按工作区路径、聊天消息 ID 或公网直链发送最多 10 个文件或图片，或用 content、paths、draft_id 加 filename 打包成文件，每项单独一条。图片 as=photo，原文件 as=document；相关文件先打包",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"path":            toolStringParam("工作区相对路径；每项只填 path、message_id、content、paths、draft_id 之一"),
+				"path":            toolStringParam("工作区相对路径；每项只填 path、message_id、url、content、paths、draft_id 之一"),
 				"message_id":      toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
+				"url":             toolStringParam("公开的 HTTP(S) 图片或文件直链，下载后直接发出，不用先存工作区"),
+				"headers":         DownloadHeadersParam(),
 				"media_index":     map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
 				"as":              toolEnumParam("auto（默认）/photo/document；markdown 把 message_id 指的聊天文本附件转成 .md", "auto", "photo", "document", "markdown"),
 				"content":         toolStringParam("完整文件内容（UTF-8 文本），打包成 filename 发出"),
@@ -354,12 +356,20 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 	for _, item := range items {
 		switch typed := item.(type) {
 		case string:
-			if path := strings.TrimSpace(typed); path != "" {
+			if path := strings.TrimSpace(typed); isHTTPLink(path) {
+				out = append(out, FinalizeFile{URL: path})
+			} else if path != "" {
 				out = append(out, FinalizeFile{Path: path})
 			}
 		case map[string]any:
 			path, _ := typed["path"].(string)
 			path = strings.TrimSpace(path)
+			link, _ := typed["url"].(string)
+			link = strings.TrimSpace(link)
+			// 直链填进 path 的按 url 取，不当成工作区里不存在的文件。
+			if link == "" && isHTTPLink(path) {
+				path, link = "", path
+			}
 			var messageID string
 			switch id := typed["message_id"].(type) {
 			case string:
@@ -388,10 +398,13 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 			fromGroup, _ := typed["from_group_id"].(string)
 			fromProfile, _ := typed["from_profile_id"].(string)
 			fromUser, _ := typed["from_user_id"].(string)
-			file := FinalizeFile{Path: path, MessageID: messageID, Content: content, Paths: paths, DraftID: strings.TrimSpace(draftID), Filename: strings.TrimSpace(filename), Preview: preview,
+			file := FinalizeFile{Path: path, MessageID: messageID, URL: link, Content: content, Paths: paths, DraftID: strings.TrimSpace(draftID), Filename: strings.TrimSpace(filename), Preview: preview,
 				FromGroupID: strings.TrimSpace(fromGroup), FromProfileID: strings.TrimSpace(fromProfile), FromUserID: strings.TrimSpace(fromUser)}
 			if !file.HasSource() {
 				continue
+			}
+			if link != "" {
+				file.Headers = DownloadHeadersFromInput(typed["headers"])
 			}
 			as, _ := typed["as"].(string)
 			as = strings.ToLower(strings.TrimSpace(as))

@@ -17,10 +17,10 @@
 - **命令**：`bash -c`，以范围 uid 运行，工作目录是范围目录（工具结果里的 `cwd`），stdout 和 stderr 合并。超时默认 180 秒，最长 30 分钟；到点由容器里的 GNU `timeout` 杀掉整个进程组（退出码 124 报超时；137 是被 SIGKILL，耗时到了超时时间的算超时，没到的比如内存超限不算），调用被取消时 Diana 按记下的进程组号杀掉；服务重启、更新时不杀，命令留在容器里跑完，退出码写进日志旁的 `.exit` 文件，重启后续跑的那一轮接上它的日志和退出码（见 [重启与在途轮次](restart-in-flight-turns.md)）。完整输出直接写进范围目录的 `.output/`，只留最新 20 份，还在跑的命令的那份不删；Diana 只读回尾部窗口，照工具结果的统一规则按整行分页，放不下时写明一共多少行、给了哪几行、全文路径和续读方式。
 - **工作区就在容器里**：容器可用、这台机器人的「工作区容器」不是「关闭」时，范围目录就是这个会话的工作区：
   - `read`、`write`、`edit` 读写这里。能用工作区 `bash` 时，列目录、搜索、整理和解压交给它。没有工作区命令权限时，按原权限提供 `list_files`、`grep`、`find_files`、`manage_files` 和 `extract_archive`。
-  - 下载只选一个来源。聊天附件用 `download(message_id="42")`，公网文件用 `download(url="https://example.org/image.webp")`，MCP 产物用 `download(media_id="…")`。等返回 `path`、`size`（字节）、`mime` 后，按实际路径使用文件。下载的附件、生图和 SVG 落盘、子任务产物、`browser_screenshot` 截图、代码模式放不下的完整输出也都存在这里。
+  - 下载只选一个来源。聊天附件用 `download(message_id="42")`，MCP 产物用 `download(media_id="…")`，平台头像用 `download(avatar="…")`。公网文件用 `download(url="https://example.org/image.webp")`，走全局网络代理，防盗链的处理和下面 `send` 的 `url` 一样；普通文件或批量下载有 `bash` 时也可以用 `curl`（容器出网不走全局代理）。等返回 `path`、`size`（字节）、`mime` 后，按实际路径使用文件。下载的附件、生图和 SVG 落盘、子任务产物、`browser_screenshot` 截图、代码模式放不下的完整输出也都存在这里。
   - `send` 的 `files`、`render`、`send_attachment`、`view_image`、动态配图从这里取文件。
 
-  批处理、数据计算后绘图、转码和复杂合成优先用可用的 `bash`，按工作区相对路径读写。已生成的图片或文件可用 `send(files=[{"path":"outputs/chart.png","as":"photo"}])` 直接交付。要发原文件用 `as="document"`。数据已知的常规图表直接用 `render`，已有源码文件需要渲染时传 `source_type="path"` 和 `source`。
+  批处理、数据计算后绘图、转码和复杂合成优先用可用的 `bash`，按工作区相对路径读写。已生成的图片或文件可用 `send(files=[{"path":"outputs/chart.png","as":"photo"}])` 直接交付。只是把网上的图片或文件发出去，用 `send(files=[{"url":"https://example.org/image.webp","as":"photo"}])`，不用先存；遇到防盗链会自动补来源页 `Referer` 和浏览器 `User-Agent` 重试一次，也可以在 `headers` 里自己填，`Cookie`、`Authorization` 不接受。要发原文件用 `as="document"`。数据已知的常规图表直接用 `render`，已有源码文件需要渲染时传 `source_type="path"` 和 `source`。
 
   「仅主人」和「所有人」只决定谁能跑 `bash`：群成员不能跑命令时，存的文件也进本群的范围目录，本群的人共用，别的群和私聊看不到，不再需要旧版按文件登记的群访问记录。
 
