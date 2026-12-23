@@ -226,6 +226,16 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 					"reason": "结合上下文确认卖烤冷面是群友开玩笑起哄，当场已辟谣"
 				},
 				{
+					"action": "forget",
+					"subject_user_id": "u2",
+					"key": "fact.never.existed",
+					"kind": "fact",
+					"topic": "工作",
+					"confidence": 0.97,
+					"importance": 0.6,
+					"visibility": "session"
+				},
+				{
 					"action": "public_wiki",
 					"key": "wiki.group.mc_server",
 					"kind": "fact",
@@ -301,6 +311,15 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 	}
 	if record.SummaryNote == "" {
 		t.Fatalf("expected summary note: %#v", record)
+	}
+	var forgotten []string
+	for _, change := range record.MemoryChanges {
+		if change.Action == "forgotten" {
+			forgotten = append(forgotten, change.Key)
+		}
+	}
+	if len(forgotten) != 1 || forgotten[0] != "fact.job.quit" {
+		t.Fatalf("账本只该记真正失效的记忆: %v", forgotten)
 	}
 	if got, ok, _ := userMem.GetUserMemory(context.Background(), "bot-main", "u1"); ok && len(got.Portrait) != 0 {
 		t.Fatalf("dream must not auto-promote portrait: %#v", got)

@@ -623,3 +623,78 @@ func TestEpisodeCorrectionReusesFullKeyAcrossSources(t *testing.T) {
 		t.Fatalf("已遗忘的经历被复活: %#v", stale)
 	}
 }
+
+// 门控和做梦发来的 forget 不知道记忆存在哪个范围，推断来源还会被降成 session。
+// 跨群可见的记忆也要能删掉，同时不碰别的群的 session 记忆、别的机器人和别的人。
+func TestForgetReachesUserScopedMemoryFromAnotherGroup(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "forget-scope.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	apply := func(session, user, message string, at int64, candidate assistant.MemoryCandidate) []assistant.StructuredMemoryItem {
+		t.Helper()
+		candidate.Key, candidate.Kind, candidate.Topic = "profile.school", assistant.MemoryKindFact, "学校"
+		candidate.Confidence, candidate.Importance = 0.95, 0.6
+		items, err := store.ApplyMemoryCandidates(ctx, assistant.MemoryWriteRequest{
+			SubjectUserID: user, Session: session, EventKind: assistant.EventKindGroup,
+			SourceMessageID: message, SourceEventTime: time.Unix(at, 0), Candidates: []assistant.MemoryCandidate{candidate},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	remember := func(session, user, message string, visibility assistant.MemoryVisibility) string {
+		t.Helper()
+		items := apply(session, user, message, 100, assistant.MemoryCandidate{
+			Action: assistant.MemoryActionUpsert, Content: "在甲校读书", SourceType: assistant.MemorySourceExplicit, Visibility: visibility,
+		})
+		if len(items) != 1 || items[0].Visibility != visibility {
+			t.Fatalf("remember = %#v", items)
+		}
+		return items[0].ID
+	}
+	shared := remember("bot-a:group:1", "alice", "m1", assistant.MemoryVisibilityUser)
+	local := remember("bot-a:group:2", "alice", "m2", assistant.MemoryVisibilitySession)
+	kept := []string{
+		remember("bot-a:group:3", "alice", "m3", assistant.MemoryVisibilitySession),
+		remember("bot-b:group:2", "alice", "m4", assistant.MemoryVisibilityUser),
+		remember("bot-a:group:2", "bob", "m5", assistant.MemoryVisibilityUser),
+	}
+
+	forget := assistant.MemoryCandidate{
+		Action: assistant.MemoryActionForget, SourceType: assistant.MemorySourceInferred, Visibility: assistant.MemoryVisibilitySession,
+	}
+	forgotten := apply("bot-a:group:2", "alice", "m6", 200, forget)
+	if len(forgotten) != 2 || forgotten[0].ID != local || forgotten[1].ID != shared {
+		t.Fatalf("forgotten = %#v", forgotten)
+	}
+	for _, item := range forgotten {
+		if item.Status != assistant.MemoryStatusForgotten {
+			t.Fatalf("status = %#v", item)
+		}
+	}
+	if again := apply("bot-a:group:2", "alice", "m7", 300, forget); len(again) != 0 {
+		t.Fatalf("没有可删的记忆时不该报告已遗忘: %#v", again)
+	}
+	status := func(id string) string {
+		t.Helper()
+		var value string
+		if err := store.db.QueryRowContext(ctx, `SELECT status FROM memory_items WHERE id = ?`, id).Scan(&value); err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	for _, id := range []string{shared, local} {
+		if got := status(id); got != string(assistant.MemoryStatusForgotten) {
+			t.Fatalf("%s 仍在生效: %s", id, got)
+		}
+	}
+	for _, id := range kept {
+		if got := status(id); got != string(assistant.MemoryStatusActive) {
+			t.Fatalf("误删了别处的记忆 %s: %s", id, got)
+		}
+	}
+}

@@ -192,3 +192,21 @@ func TestMemoryGateOnlyAcceptsEvidenceFromIndexedSpeaker(t *testing.T) {
 		t.Fatal("私聊出站消息不能作为对方的自述")
 	}
 }
+
+// 账本只记真正失效的记忆：没找到对应条目的 forget 不能写成已遗忘。
+func TestMemoryGateLedgerRecordsOnlyAppliedForgets(t *testing.T) {
+	runtime, memory, _ := batchMemoryRuntime(t, `{"memories":[
+		{"key":"profile.school","action":"forget","kind":"fact","topic":"学校","source_type":"explicit","confidence":0.95,"importance":0.6},
+		{"key":"profile.missing","action":"forget","kind":"fact","topic":"学校","source_type":"explicit","confidence":0.95,"importance":0.6}
+	]}`)
+	memory.items = []StructuredMemoryItem{{ID: "school", SubjectUserID: "user", Key: "profile.school", Kind: MemoryKindFact, Content: "Alice 在甲校"}}
+	store := &testLedgerMemoryStore{testStructuredMemoryStore: memory}
+	runtime.SetStructuredMemoryStore(store)
+	if err := runtime.processEventMemoryJobs(context.Background(), store, []MemoryJobPayload{batchPayload("m1", "那是别人的，记错了", 100)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.ledgers) != 1 || len(store.ledgers[0].MemoryChanges) != 1 ||
+		store.ledgers[0].MemoryChanges[0].Action != "forgotten" || store.ledgers[0].MemoryChanges[0].Key != "profile.school" {
+		t.Fatalf("ledger = %#v", store.ledgers)
+	}
+}

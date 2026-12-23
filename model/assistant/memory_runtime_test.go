@@ -530,6 +530,14 @@ func (s *testStructuredMemoryStore) ApplyMemoryCandidates(_ context.Context, req
 		if candidate.Action == MemoryActionUpsert {
 			written = append(written, StructuredMemoryItem{Key: candidate.Key, Kind: candidate.Kind, Status: MemoryStatusActive})
 		}
+		if candidate.Action == MemoryActionForget {
+			for _, item := range s.items {
+				if item.SubjectUserID == request.SubjectUserID && item.Key == candidate.Key {
+					item.Status = MemoryStatusForgotten
+					written = append(written, item)
+				}
+			}
+		}
 	}
 	return written, nil
 }

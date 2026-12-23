@@ -734,10 +734,12 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 				return fmt.Errorf("apply memory candidates: %w", err)
 			}
 			var forgottenNeedles []string
+			forgottenKeys := map[string]bool{}
 			for _, item := range written {
 				if item.Status != MemoryStatusForgotten {
 					continue
 				}
+				forgottenKeys[normalizeLedgerKeyHint(item.Key)] = true
 				if content := strings.TrimSpace(item.Content); content != "" {
 					forgottenNeedles = append(forgottenNeedles, content)
 				}
@@ -754,6 +756,11 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 				prev, hadPrev := existingByComposite[targetSubject+"\x00"+normalizeLedgerKeyHint(candidate.Key)]
 				action := "added"
 				if candidate.Action == MemoryActionForget {
+					// 账本只记真正失效的，没找到对应记忆的不算已遗忘。
+					if !forgottenKeys[normalizeLedgerKeyHint(candidate.Key)] {
+						log.Printf("diana memory forget matched nothing: session=%s key=%s", session, candidate.Key)
+						continue
+					}
 					action = "forgotten"
 				} else if hadPrev {
 					action = "updated"
