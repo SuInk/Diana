@@ -63,7 +63,7 @@ func (p *WebSearchPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          webSearchPluginID,
 		Name:        "联网搜索",
-		Version:     "0.3.6",
+		Version:     "0.3.7",
 		Description: "为对话提供可并行查询的实时网页搜索。来源与凭据在提供商页管理，开关、首选与后备来源、结果上限和链接策略在机器人配置的联网搜索里设置。",
 		Official:    true,
 		BuiltIn:     true,
@@ -172,8 +172,8 @@ func (p *WebSearchPlugin) Manifest() PluginManifest {
 			},
 			{
 				Key:         webSearchSettingSourceRecall,
-				Label:       "来源链接回溯",
-				Description: "把结论引用过的来源链接留到之后几轮，有人追问链接呢时可以原样给出。关闭后不再记录也不再注入，追问链接需要重新检索。",
+				Label:       "保留搜索结果供回查",
+				Description: "把联网搜索和网页读取的结果随工具记录存下来，之后有人追问内容或链接时可以查回原文，不会每轮塞进上下文。关闭后不再保存，已存的也不再给出，追问时需要重新检索。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},

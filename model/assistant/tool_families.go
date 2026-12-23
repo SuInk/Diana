@@ -188,7 +188,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "tools",
 				Tool:    dianaToolCallsToolName,
-				Summary: "查当前会话之前实际调过的工具（参数、成败，不含结果；send 只记 rich 还是 messages 和字数）；确认上轮搜没搜、画没画、用没用 rich 时先查",
+				Summary: "查当前会话之前实际调过的工具（参数、成败，联网搜索和网页读取带当时的结果，传 id 续读全文；send 只记 rich 还是 messages 和字数）；确认上轮搜没搜、搜到什么、画没画、用没用 rich 时先查",
 			},
 		},
 		// 老对话和 codemode 脚本里的 search.read、search.recall 仍然可用。

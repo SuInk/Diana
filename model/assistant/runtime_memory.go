@@ -37,7 +37,7 @@ func (r *Runtime) SetNotebookStore(store NotebookStore) {
 	r.notebook = store
 }
 
-// claimSourceRecallEnabled 决定是否把结论引用的来源留到之后几轮供追问使用。
+// claimSourceRecallEnabled 决定搜索和网页读取的结果要不要留下来，供之后几轮用 search 的 tools 回查。
 func (r *Runtime) claimSourceRecallEnabled(event MessageEvent) bool {
 	settings, enabled := r.webSearchPluginSettings(event)
 	if !enabled {
