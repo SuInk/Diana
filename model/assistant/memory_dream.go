@@ -9,10 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/SuInk/diana/model/llm"
 	"github.com/google/uuid"
@@ -616,7 +618,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 	var existingPrompt []promptMemory
 	addExisting := func(items []StructuredMemoryItem) {
 		for _, item := range items {
-			composite := strings.TrimSpace(item.SubjectUserID) + "\x00" + item.Key
+			composite := strings.TrimSpace(item.SubjectUserID) + "\x00" + normalizeLedgerKeyHint(item.Key)
 			if _, seen := existingByKey[composite]; seen {
 				continue
 			}
@@ -940,6 +942,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 	}
 
 	sourceEventTime := memoryEventTime(sample)
+	forgottenKeys := map[string]bool{}
 	for subjectID, candidates := range bySubject {
 		for offset := 0; offset < len(candidates); offset += 12 {
 			end := min(offset+12, len(candidates))
@@ -961,6 +964,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				if item.Status != MemoryStatusForgotten {
 					continue
 				}
+				forgottenKeys[subjectID+"\x00"+normalizeLedgerKeyHint(item.Key)] = true
 				if content := strings.TrimSpace(item.Content); content != "" {
 					forgottenNeedles = append(forgottenNeedles, content)
 				}
@@ -970,6 +974,15 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 			}
 		}
 	}
+
+	// 账本只记真正失效的，没找到对应记忆的不算已遗忘。
+	memChanges = slices.DeleteFunc(memChanges, func(change MemoryLedgerMemoryChange) bool {
+		if change.Action != "forgotten" || forgottenKeys[change.SubjectUserID+"\x00"+normalizeLedgerKeyHint(change.Key)] {
+			return false
+		}
+		log.Printf("diana dream forget matched nothing: session=%s key=%s", session, change.Key)
+		return true
+	})
 
 	// 2. 写入阶段摘要与 thread 便签，并处理 rollup 归档。
 	var summaryCandidates []MemoryCandidate
@@ -1210,6 +1223,9 @@ func firstMemoryVisibility(vis MemoryVisibility, fallback MemoryVisibility) Memo
 	}
 }
 
+// normalizeLedgerKeyHint 把模型给的键对齐到落库后的写法：小写，- _ 和空白都归成点号。
 func normalizeLedgerKeyHint(key string) string {
-	return strings.ToLower(strings.TrimSpace(key))
+	return strings.Join(strings.FieldsFunc(strings.ToLower(key), func(r rune) bool {
+		return r == '.' || r == '-' || r == '_' || unicode.IsSpace(r)
+	}), ".")
 }

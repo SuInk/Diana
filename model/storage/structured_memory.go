@@ -599,6 +599,14 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 				key = normalizeMemoryKey(key) + "." + shortMemoryHash(firstNonEmptyMemory(request.SourceMessageID, sourceTime.Format(time.RFC3339Nano)))
 			}
 		}
+		if candidate.Action == assistant.MemoryActionForget {
+			forgotten, err := forgetActiveMemories(ctx, tx, request.Session, subjectUserID, key, sourceTime, now)
+			if err != nil {
+				return nil, err
+			}
+			written = append(written, forgotten...)
+			continue
+		}
 		sourceMessageID := memorySourceMessageID(request, candidate, sourceTime)
 		if processed, found, err := findMemoryBySourceAndKey(ctx, tx, request.Session, sourceMessageID, subjectUserID, key); err != nil {
 			return nil, err
@@ -611,7 +619,7 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 		if err != nil {
 			return nil, err
 		}
-		// Older user memories used a global key. Keep update/forget working only
+		// Older user memories used a global key. Keep updates working only
 		// for their original namespace, never for a same-ID user elsewhere.
 		if !found && candidate.Visibility == assistant.MemoryVisibilityUser && memorySessionNamespace(request.Session) != "" {
 			legacy, exists, err := findActiveMemory(ctx, tx, "user:"+subjectUserID, subjectUserID, key)
@@ -630,21 +638,6 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 			(sourceTime.Before(active.SourceEventTime) || sourceTime.Before(active.LastVerifiedAt)) {
 			continue
 		}
-		if candidate.Action == assistant.MemoryActionForget {
-			if !found {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `
-UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE id = ? AND status = 'active'
-`, now.Unix(), active.ID); err != nil {
-				return nil, err
-			}
-			active.Status = assistant.MemoryStatusForgotten
-			active.UpdatedAt = now
-			written = append(written, active)
-			continue
-		}
-
 		expiresAt := memoryCandidateExpiry(candidate, sourceTime)
 		if found && equivalentMemoryContent(active.Content, candidate.Content) {
 			if _, err := tx.ExecContext(ctx, `
@@ -1284,6 +1277,48 @@ func findActiveMemory(ctx context.Context, tx *sql.Tx, scopeKey string, subjectU
 	return scanMemoryRow(tx.QueryRowContext(ctx, structuredMemorySelect+`
 WHERE scope_key = ? AND subject_user_id = ? AND memory_key = ? AND status = 'active'
 LIMIT 1`, scopeKey, strings.TrimSpace(subjectUserID), key))
+}
+
+// forgetActiveMemories 让这个人名下键为 key 的记忆失效，返回真正失效的条目。
+//
+// 不看候选自带的可见范围：门控和做梦看到的 existing_memories 不带 visibility，而
+// 推断来源的候选写入前一律降成 session，照着它去找永远碰不到跨群可见的那条——
+// 模型以为删了，记忆还在生效。所以本会话和本机器人名下的跨会话范围都找一遍，
+// 别的群的 session 记忆和别的机器人的记忆不动。
+func forgetActiveMemories(ctx context.Context, tx *sql.Tx, session, subjectUserID, key string, sourceTime, now time.Time) ([]assistant.StructuredMemoryItem, error) {
+	namespace := memorySessionNamespace(session)
+	scopes := []string{session}
+	if subjectUserID != "" {
+		scopes = append(scopes, namespace+"user:"+subjectUserID)
+		if namespace != "" {
+			scopes = append(scopes, "user:"+subjectUserID)
+		}
+	}
+	var forgotten []assistant.StructuredMemoryItem
+	for index, scope := range scopes {
+		active, found, err := findActiveMemory(ctx, tx, scope, subjectUserID, key)
+		if err != nil {
+			return nil, err
+		}
+		// 最后一档是命名空间出现前的旧键，只认来源同属本机器人的，不碰别处同号的人。
+		if !found || (index == 2 && memorySessionNamespace(active.SourceSession) != namespace) {
+			continue
+		}
+		// 迟到的撤销不能删掉更晚的更正。
+		if active.Kind == assistant.MemoryKindEpisode &&
+			(sourceTime.Before(active.SourceEventTime) || sourceTime.Before(active.LastVerifiedAt)) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE id = ? AND status = 'active'
+`, now.Unix(), active.ID); err != nil {
+			return nil, err
+		}
+		active.Status = assistant.MemoryStatusForgotten
+		active.UpdatedAt = now
+		forgotten = append(forgotten, active)
+	}
+	return forgotten, nil
 }
 
 func findMemoryByID(ctx context.Context, tx *sql.Tx, id string) (assistant.StructuredMemoryItem, bool, error) {
