@@ -632,7 +632,13 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		seen[entry.text] = true
 	}
-	lastText = transcriptCollapseQuote(lastText, ids)
+	// 当前消息的引用始终带着作者和原文：只剩 ID 时模型要自己往上翻，2026-12-23 生产里主人
+	// 引用别人问公司内网的话，机器人把内网当成了主人的。存进历史的那份照旧折叠。
+	// 原消息已在上下文里才截短，不在时这里是唯一一份，留全文。
+	currentText := lastText
+	if lastText = transcriptCollapseQuote(lastText, ids); lastText != currentText {
+		currentText = transcriptTrimQuotes(currentText)
+	}
 	// 同轮补充也已写进这一轮的「最后消息」。它的正文包在 <same_turn_supplement> 里，
 	// 行首取不到 ID，只能按事件键认。
 	for _, message := range turn {
@@ -672,7 +678,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 	}
 	placed := placeTranscriptImages(recentImages, shown, append(lines, shownLines...), len(lines), images)
-	human := renderReplyTurn(lastText, placed.lines, append(shownBackground, recalled...), shownHints)
+	human := renderReplyTurn(currentText, placed.lines, append(shownBackground, recalled...), shownHints)
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
@@ -934,6 +940,30 @@ func transcriptCollapseQuote(line string, present map[string]bool) string {
 		}
 	}
 	return transcriptQuotedPattern.ReplaceAllString(line, "")
+}
+
+// transcriptQuoteLimit 是当前消息里一段引用原文最多留多少字，更长的截断。
+const transcriptQuoteLimit = 512
+
+// transcriptTrimQuotes 截短过长的引用原文，作者那行和标签保留，不留半截的标签。
+func transcriptTrimQuotes(text string) string {
+	return transcriptQuotedPattern.ReplaceAllStringFunc(text, func(block string) string {
+		end := "\n</" + quotedMessageTag + ">"
+		body := []rune(strings.TrimSuffix(block, end))
+		if len(body) <= transcriptQuoteLimit {
+			return block
+		}
+		cut := string(body[:transcriptQuoteLimit])
+		if open := strings.LastIndex(cut, "<"); open > strings.LastIndex(cut, ">") {
+			cut = cut[:open]
+		}
+		for _, tag := range []string{"image", "sticker"} {
+			if open := strings.LastIndex(cut, "<"+tag+" "); open > strings.LastIndex(cut, "</"+tag+">") {
+				cut = cut[:open]
+			}
+		}
+		return strings.TrimRight(cut, "\n ") + "…" + end
+	})
 }
 
 // transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一），

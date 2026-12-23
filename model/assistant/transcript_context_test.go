@@ -536,7 +536,7 @@ func TestBuildTranscriptContextSkipsPreviousLastMessageAndOwnReply(t *testing.T)
 	}
 }
 
-// 被引用的消息已经在上下文里时，引用只留 <quote id/>，不再附原文；不在的照常附上。
+// 当前消息的引用始终附作者和原文；聊天记录里的引用，原消息已在上下文里时只留 <quote id/>。
 func TestBuildTranscriptContextCollapsesQuoteOfPresentMessage(t *testing.T) {
 	quoted := func(id, text string) string {
 		return "<quote id='" + id + "'/>" + text + "\n<quoted_message>\n小雪（50003）: 很长的一段原文\n</quoted_message>"
@@ -557,8 +557,11 @@ func TestBuildTranscriptContextCollapsesQuoteOfPresentMessage(t *testing.T) {
 	if !strings.Contains(got, "雨天（50002）: <quote id='m9'/>窗口外的\n<quoted_message>") {
 		t.Fatalf("引用的消息不在上下文里要附原文: %q", got)
 	}
-	if !strings.Contains(got, "雨夹雪（50004）: <quote id='m1'/>我也是") || strings.Count(got, "<quoted_message>") != 1 {
-		t.Fatalf("引用的消息已在上下文里不再附原文: %q", got)
+	if !strings.Contains(got, "雨夹雪（50004）: "+quoted("m1", "我也是")) {
+		t.Fatalf("当前消息的引用要带作者和原文: %q", got)
+	}
+	if stored := build.turn.last().lines; !strings.HasSuffix(stored, "雨夹雪（50004）: <quote id='m1'/>我也是") {
+		t.Fatalf("存进历史后不再附原文: %q", stored)
 	}
 	if !build.turn.seen["[12-10 02:35:00 #m2] 雨天（50002）: "+quoted("m9", "窗口外的")] {
 		t.Fatalf("已发记录按原文记，下一轮才认得出: %#v", build.turn.seen)
@@ -1075,5 +1078,38 @@ func TestBuildTranscriptContextKeepsChatTurnInTimeOrder(t *testing.T) {
 	}, transcriptOwnLine, &build.turn, 39, transcriptRoundsBudget).messages
 	if got := next[len(next)-1].Content; strings.Contains(got, "补录") || strings.Contains(got, "内容更新") || strings.Count(got, "闭眼点菜") != 1 || strings.Count(got, "#m_5]") != 1 {
 		t.Fatalf("上一轮说过的话不应再贴一遍:\n%s", got)
+	}
+}
+
+// 当前消息引用长消息时截短原文，作者和标签完整，不留半截的图片标签。
+func TestTranscriptTrimQuotesKeepsTagsWhole(t *testing.T) {
+	short := "<quote id='m1'/>好\n<quoted_message>\n小雪（50003）: 短的\n</quoted_message>"
+	if got := transcriptTrimQuotes(short); got != short {
+		t.Fatalf("短引用不改：%q", got)
+	}
+	long := "<quote id='m1'/>好\n<quoted_message>\n小雪（50003）: " + strings.Repeat("长", 460) + "\n<image message_id=m1>" + strings.Repeat("图", 300) + "</image>\n</quoted_message>\n后文"
+	got := transcriptTrimQuotes(long)
+	if strings.Contains(got, "<image") || !strings.Contains(got, "小雪（50003）: 长") || !strings.HasSuffix(got, "长…\n</quoted_message>\n后文") {
+		t.Fatalf("截断结果不对：%q", got)
+	}
+}
+
+// 被引用的长消息已在上下文里才截短；不在时引用块是唯一一份，要留全文。
+func TestBuildTranscriptContextTrimsOnlyPresentQuotes(t *testing.T) {
+	long := strings.Repeat("长", 800) + "结尾"
+	for _, present := range []bool{true, false} {
+		previous := &transcriptTurn{rounds: []transcriptRound{{lines: "上一轮", reply: "回复"}}, ids: map[string]bool{}}
+		if present {
+			previous.ids["m1"] = true
+		}
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: "人设"},
+			{Role: llm.RoleUser, Content: "[2026-12-10 02:37:06（UTC+08:00） 星期四 #m3] 雨夹雪（50004）: <quote id='m1'/>总结一下\n<quoted_message>\n小雪（50003）: " + long + "\n</quoted_message>"},
+		}
+		build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+		got := build.messages[len(build.messages)-1].Content
+		if !strings.Contains(got, "小雪（50003）: 长") || strings.Contains(got, "结尾") == present {
+			t.Fatalf("present=%v: %q", present, got)
+		}
 	}
 }

@@ -6,9 +6,11 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -242,5 +244,84 @@ func TestDefaultTwitterFeedHandleOnlyMatchesDefaultHost(t *testing.T) {
 	}
 	if got := defaultTwitterFeedHandle("https://fx.example.com/2/profile/someone/statuses"); got != "" {
 		t.Fatalf("自建实例不该被接管：%q", got)
+	}
+}
+
+// 生产 12-23：转推带着原帖 2012 年的时间，把订阅进度拖了回去。下一轮换成不含转推的
+// x.com 主页，两周前的旧帖被当成新的推了出来。已经被拖回去的订阅也要能自己恢复。
+func TestTwitterOldRepostDoesNotRewindProgress(t *testing.T) {
+	base := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	id := func(at time.Time) string { return strconv.FormatInt((at.UnixMilli()-1288834974657)<<22, 10) }
+	latest, older := base, base.AddDate(0, 0, -7)
+	ancient := time.Date(2012, 10, 5, 0, 0, 0, 0, time.UTC)
+	if got := xSnowflakeTime(id(latest)); !got.Equal(latest) {
+		t.Fatalf("xSnowflakeTime = %v, want %v", got, latest)
+	}
+	fx := func(at time.Time, text, author, repostedBy string) string {
+		item := fmt.Sprintf(`{"id":%q,"url":"https://x.com/%s/status/%s","text":%q,"created_timestamp":%d,"author":{"screen_name":%q}`, id(at), author, id(at), text, at.Unix(), author)
+		if repostedBy != "" {
+			item += fmt.Sprintf(`,"reposted_by":{"screen_name":%q}`, repostedBy)
+		}
+		return item + "}"
+	}
+	page := func(posts ...time.Time) []byte {
+		var entries []string
+		for _, at := range posts {
+			entries = append(entries, fmt.Sprintf(`{"entry_id":"tweet-%s","content":{"itemContent":{"tweet_results":{"result":{"__typename":"Tweet","rest_id":%q,"core":{"user_results":{"result":{"core":{"name":"demo","screen_name":"demo"}}}},"details":{"full_text":"post %s","created_at_ms":%d}}}}}}`, id(at), id(at), at.Format("01-02"), at.UnixMilli()))
+		}
+		return []byte(`{"data":{"user_result_by_screen_name":{"result":{"profile_user_originals_timeline":{"timeline":{"instructions":[{"__typename":"TimelineAddEntries","entries":[` + strings.Join(entries, ",") + `]}]}}}}}}`)
+	}
+	var pageBody []byte
+	original := captureXOriginalsTimeline
+	t.Cleanup(func() { captureXOriginalsTimeline = original })
+	captureXOriginalsTimeline = func(context.Context, string) ([]byte, error) {
+		if pageBody == nil {
+			return nil, errors.New("读不到主页")
+		}
+		return pageBody, nil
+	}
+	fxBody := `{"code":200,"results":[` + fx(ancient, "ancient repost", "someone", "demo") + "," + fx(latest, "post 12-15", "demo", "") + `]}`
+	// 每轮换新插件实例，绕开 feed 缓存。
+	check := func(source *ReminderFeedSource) string {
+		t.Helper()
+		plugin := newXAPITestPlugin(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(fxBody)) })
+		runtime := NewRuntime(BotConfig{}, &recordingChannel{}, NewPluginManager(plugin), nil, nil, nil, func() (LLMProvider, error) { return nil, errors.New("must not call LLM") })
+		notice, err := runtime.checkRSSWatchSource(context.Background(), Reminder{}, source, plugin, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return notice
+	}
+	feedURL, _ := twitterFeedURL("demo")
+	source := ReminderFeedSource{FeedURL: feedURL, LastItemID: id(latest), LastPublishedAt: latest}
+
+	if notice := check(&source); !strings.Contains(notice, "ancient repost") {
+		t.Fatalf("新转推照常推一次：%q", notice)
+	}
+	if !source.LastPublishedAt.Equal(latest) {
+		t.Fatalf("进度被原帖时间拖回 %v", source.LastPublishedAt)
+	}
+	pageBody = page(latest, older)
+	if notice := check(&source); notice != "" {
+		t.Fatalf("旧帖被重推：%q", notice)
+	}
+
+	rewound := ReminderFeedSource{FeedURL: feedURL, LastItemID: id(ancient), LastPublishedAt: ancient, SeenItemIDs: []string{id(latest), id(ancient)}}
+	if notice := check(&rewound); notice != "" || !rewound.LastPublishedAt.Equal(latest) {
+		t.Fatalf("已倒退的进度没有恢复：%q %+v", notice, rewound)
+	}
+	newer := base.AddDate(0, 0, 1)
+	pageBody = page(newer, latest, older)
+	if notice := check(&rewound); !strings.Contains(notice, "post 12-16") || strings.Contains(notice, "post 12-08") {
+		t.Fatalf("恢复后只推真正的新帖：%q", notice)
+	}
+}
+
+// 源站写错的未来时间不能让之后的新内容都被当成旧的。
+func TestRSSWatchProgressIgnoresFutureTime(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	source := ReminderFeedSource{FeedURL: "https://example.com/feed", LastPublishedAt: now.AddDate(1, 0, 0)}
+	if got := rssWatchProgressTime(source, now); !got.Equal(now) {
+		t.Fatalf("progress = %v", got)
 	}
 }
