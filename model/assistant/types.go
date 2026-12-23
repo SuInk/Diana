@@ -2213,6 +2213,22 @@ func (s ProfileSet) WithProfileEnabled(id string, enabled bool) (ProfileSet, boo
 	return s, false
 }
 
+// WithSystemPrompt 只改一台机器人的人设正文，其余配置原样保留。留空时按默认人设补齐。
+func (s ProfileSet) WithSystemPrompt(id, systemPrompt string) (ProfileSet, bool) {
+	id = strings.TrimSpace(id)
+	profiles := make([]BotConfig, len(s.Profiles))
+	copy(profiles, s.Profiles)
+	for i := range profiles {
+		if strings.TrimSpace(profiles[i].ID) != id {
+			continue
+		}
+		profiles[i].SystemPrompt = systemPrompt
+		s.Profiles = profiles
+		return s.WithDefaults(), true
+	}
+	return s, false
+}
+
 // WithAgentBrowser 只改一台机器人的交互式浏览器接入参数。
 //
 // 单独开一条路而不是让界面回存整份配置：交互式浏览器的入口在扩展页，那一页没有、

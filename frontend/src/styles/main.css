@@ -7408,6 +7408,9 @@ a.nav-action {
   color: var(--muted);
 }
 
+.soul-editor .soul-document-bar { flex-wrap: wrap; }
+.soul-document-actions { margin-left: auto; gap: 6px; }
+
 .soul-document-state {
   display: inline-flex;
   align-items: center;

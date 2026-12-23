@@ -6,10 +6,6 @@
         <span class="card-sub">{{ subtitle }}</span>
       </div>
       <div class="cluster">
-        <button v-if="previous !== null" class="btn small" type="button" title="退回替换前的那一版" @click="undo">
-          <Undo2 :size="14" aria-hidden="true" />
-          撤销
-        </button>
         <button class="btn small" type="button" :disabled="!generatable" @click="emit('generate')">
           <Sparkles :size="14" aria-hidden="true" />
           {{ modelValue.trim() ? "AI 改写" : "AI 写一份" }}
@@ -41,7 +37,7 @@
         <form v-if="saverOpen" class="soul-saver" @submit.prevent="storeCurrent">
           <input ref="saverInput" v-model.trim="saverName" class="input" maxlength="40" placeholder="名字，例如 值班助理" @keydown.esc="saverOpen = false" />
           <button class="btn primary small" type="submit" :disabled="busy || !saverName">
-            {{ saverTarget ? "覆盖" : "保存" }}
+            {{ saverTarget ? "覆盖" : "存入库" }}
           </button>
         </form>
 
@@ -81,6 +77,20 @@
           <span class="soul-document-count" :class="{ 'warn-text': length > SOUL_WARN_CHARS && length <= SOUL_MAX_CHARS, 'err-text': length > SOUL_MAX_CHARS }">
             {{ length }} / {{ SOUL_MAX_CHARS }}
           </span>
+          <div class="cluster soul-document-actions">
+            <button class="btn small ghost" type="button" :disabled="!history.past.length" title="撤销（Ctrl/⌘ + Z）" @click="undo">
+              <Undo2 :size="14" aria-hidden="true" />
+              撤销
+            </button>
+            <button class="btn small ghost" type="button" :disabled="!history.future.length" title="重做（Ctrl/⌘ + Shift + Z）" @click="redo">
+              <Redo2 :size="14" aria-hidden="true" />
+              重做
+            </button>
+            <button v-if="savable" class="btn primary small" type="button" :disabled="!dirty || saving" :title="dirty ? '只保存人设，其他配置不动' : '人设没有未保存的修改'" @click="emit('save')">
+              <Save :size="14" aria-hidden="true" />
+              保存人设
+            </button>
+          </div>
         </div>
         <textarea
           :id="inputId"
@@ -90,7 +100,9 @@
           spellcheck="false"
           :placeholder="placeholder"
           aria-label="人设正文"
-          @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
+          @input="onInput"
+          @keydown="onKeydown"
+          @blur="history.typedAt = null"
         ></textarea>
         <p class="hint">名字可以写成 <code v-pre>{{name}}</code>，运行时替换为配置里的“机器人名称”，改名后自动跟随。</p>
         <p v-if="length > SOUL_MAX_CHARS" class="hint err-text">超过 {{ SOUL_MAX_CHARS }} 字存不进人设库，也会挤占工具规则和聊天记录的上下文。</p>
@@ -116,12 +128,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
-import { BookOpen, Check, Download, FilePlus, Save, Sparkles, Trash2, Undo2, Upload, X } from "@lucide/vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { BookOpen, Check, Download, FilePlus, Redo2, Save, Sparkles, Trash2, Undo2, Upload, X } from "@lucide/vue";
 import { deletePersona, importCharacterCard, importPersonaSource, listPersonas, savePersona, type Persona, type WorldBookNode } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import { BLANK_SOUL_TITLE, blankSoul, matchingPersona, soulFileName, soulLength, soulTitle, SOUL_MAX_CHARS, SOUL_WARN_CHARS, unusedPersonaName } from "../lib/soul-library";
+import { changeEnd, createTextHistory, recordText, redoText, undoText } from "../lib/text-history";
 
 // SOUL.md 编辑器：左边人设库，右边正文。
 //
@@ -139,27 +152,39 @@ const props = withDefaults(
     inputId?: string;
     /** AI 写需要有能用的文本模型，没有时按钮置灰。 */
     generatable?: boolean;
+    /** 正在编辑哪台机器人；换了就清空撤销记录，免得退回到别人的人设。 */
+    historyKey?: string;
+    /** 能不能单独保存人设；新建中的机器人还没有存档，只能走页头的「保存配置」。 */
+    savable?: boolean;
+    /** 人设正文有没有未保存的修改。 */
+    dirty?: boolean;
+    saving?: boolean;
   }>(),
   {
     fallbackName: "",
     subtitle: "她是谁、在乎什么、怎么说话。替换名字变量后放在系统提示词最前面，群可以单独覆盖。",
     placeholder: "## 基本设定\n\n你是 {{name}}，现在正在和人聊天……",
     inputId: "soul-md",
-    generatable: true
+    generatable: true,
+    historyKey: "",
+    savable: false,
+    dirty: false,
+    saving: false
   }
 );
 
 const emit = defineEmits<{
   "update:modelValue": [value: string];
   generate: [];
+  save: [];
   "world-book": [nodes: WorldBookNode[]];
 }>();
 
 const personas = ref<Persona[]>([]);
 const loaded = ref(false);
 const busy = ref(false);
-// 替换正文之前的那一版。只留一步：够找回误点，多了反而让人搞不清退到了哪。
-const previous = ref<string | null>(null);
+// 打字、套用人设、AI 改写都记在这一条线上，撤销和重做可以连着退、连着进。
+const history = ref(createTextHistory(props.modelValue));
 
 const builtinPersonas = computed(() => personas.value.filter((persona) => persona.builtin));
 const userPersonas = computed(() => personas.value.filter((persona) => !persona.builtin));
@@ -183,26 +208,74 @@ async function load(): Promise<void> {
   }
 }
 
-// replace 换掉整份正文并记下上一版。AI 写的结果也走这里，撤销才是同一个按钮。
+// 正文被外面换掉（换机器人、放弃修改）时记录从头开始。保存后回填的正文只会差首尾空白，
+// 那时留着记录，保存完照样能退。
+watch(
+  () => [props.historyKey, props.modelValue] as const,
+  ([key, text], [previousKey]) => {
+    if (key === previousKey && text === history.value.current) return;
+    if (key === previousKey && text.trim() === history.value.current.trim()) {
+      history.value.current = text;
+      return;
+    }
+    history.value = createTextHistory(text);
+  }
+);
+
+// replace 换掉整份正文，单独记一步。AI 写的结果也走这里，撤销才是同一个按钮。
 function replace(text: string): void {
-  previous.value = props.modelValue;
+  recordText(history.value, text);
   emit("update:modelValue", text);
 }
 
+function onInput(event: Event): void {
+  const text = (event.target as HTMLTextAreaElement).value;
+  recordText(history.value, text, Date.now());
+  emit("update:modelValue", text);
+}
+
+// 接管输入框自带的撤销快捷键：整份替换之后浏览器那份记录就断了，两套混用会退错。
+function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return;
+  const key = event.key.toLowerCase();
+  if (key === "z") {
+    event.preventDefault();
+    if (event.shiftKey) redo();
+    else undo();
+  } else if (key === "y" && event.ctrlKey && !event.shiftKey) {
+    event.preventDefault();
+    redo();
+  }
+}
+
 function undo(): void {
-  if (previous.value === null) return;
-  emit("update:modelValue", previous.value);
-  previous.value = null;
+  const before = history.value.current;
+  step(before, undoText(history.value));
+}
+
+function redo(): void {
+  const before = history.value.current;
+  step(before, redoText(history.value));
+}
+
+function step(before: string, text: string | null): void {
+  if (text === null) return;
+  emit("update:modelValue", text);
+  const caret = changeEnd(before, text);
+  void nextTick(() => {
+    textarea.value?.focus({ preventScroll: true });
+    textarea.value?.setSelectionRange(caret, caret);
+  });
 }
 
 async function apply(persona: Persona): Promise<void> {
   const next = persona.system_prompt ?? "";
   if (next.trim() === props.modelValue.trim()) return;
-  // 正文是自己写的、库里又没有这一份时，替换前问一句：撤销只能退一步。
+  // 正文是自己写的、库里又没有这一份时，替换前问一句。
   if (props.modelValue.trim() && !activePersona.value) {
     const ok = await askConfirm({
       title: `换成 ${persona.name}？`,
-      message: "当前正文还没存进人设库。换掉之后可以点「撤销」退回一次。",
+      message: "当前正文还没存进人设库。换掉之后可以点「撤销」退回来。",
       confirmLabel: "换"
     });
     if (!ok) return;
@@ -217,7 +290,7 @@ async function createBlank(): Promise<void> {
   if (props.modelValue.trim() && !activePersona.value) {
     const ok = await askConfirm({
       title: "换成空白模板？",
-      message: "当前正文还没存进人设库。换掉之后可以点「撤销」退回一次。",
+      message: "当前正文还没存进人设库。换掉之后可以点「撤销」退回来。",
       confirmLabel: "换"
     });
     if (!ok) return;

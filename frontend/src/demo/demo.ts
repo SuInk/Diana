@@ -2701,6 +2701,11 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json(assistantConfig);
   }
   if (path === "/api/assistant/config/message-relays") { assistantConfig.message_relays = Array.isArray(body.relays) ? body.relays : []; return json(assistantConfig); }
+  if (path === "/api/assistant/config/system-prompt") {
+    const profiles = (assistantConfig.profiles ?? []).map((profile) => profile.id === body.profile_id ? { ...profile, system_prompt: String(body.system_prompt ?? "").trim() } : profile);
+    assistantConfig = { ...assistantConfig, profiles };
+    return json(assistantConfig);
+  }
   if (path === "/api/assistant/config/profile-enabled") {
     const profiles = [...(assistantConfig.profiles ?? [])];
     const index = profiles.findIndex((profile) => profile.id === body.profile_id);
