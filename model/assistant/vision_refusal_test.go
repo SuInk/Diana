@@ -156,7 +156,7 @@ func TestClassifyImageDescriptionFailureDistinguishesDelivery(t *testing.T) {
 	cases := map[error]string{
 		fmt.Errorf("%w: data:image/png", errVisionImageUnavailable): imageFailureUnavailable,
 		fmt.Errorf("%w: 未收到图片内容", errVisionImageNotDelivered):       imageFailureNotDelivered,
-		context.DeadlineExceeded: imageFailureTimeout,
+		context.DeadlineExceeded:                       imageFailureTimeout,
 		newVisionNotDeliveredError("blind", "未收到图片内容"): imageFailureNotDelivered,
 		// 上游报错不是超时：以前一律归成超时，回复会说「等下再看」。
 		errors.New("llm stream failed: Upstream request failed"): imageFailureError,
