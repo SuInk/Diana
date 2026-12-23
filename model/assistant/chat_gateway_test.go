@@ -1201,7 +1201,7 @@ func TestChatGatewayCalendarIsLocalAndTransient(t *testing.T) {
 			t.Fatalf("calendar = %#v", calendar)
 		}
 		build := buildTranscriptContext([]llm.Message{calendar, {Role: llm.RoleUser, Content: "哪天？"}}, nil, nil, 10, 10000)
-		if len(build.messages) != 2 || build.messages[0].Content != calendar.Content || strings.Contains(build.turn.last().lines, "<calendar>") {
+		if len(build.messages) != 2 || build.messages[0].Content != calendar.Content || strings.Contains(strings.Join(build.turn.lines, "\n"), "<calendar>") {
 			t.Fatalf("日历只应出现在本轮请求里: %#v", build.messages)
 		}
 	}

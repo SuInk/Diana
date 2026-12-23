@@ -579,6 +579,7 @@ func (r *Runtime) currentReplyMessage(ctx context.Context, in *replyContextInput
 	currentMessage = in.appendImageGrounding(ctx, &event, currentMessage)
 	currentMessage.Priority = llm.MessagePriorityCurrent
 	currentMessage.HistoryTime = event.Time
+	currentMessage.SourceKey = messageHistoryDedupeKey(event)
 	out.event = event
 	return currentMessage, calendar, nil
 }

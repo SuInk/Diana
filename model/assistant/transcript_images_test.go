@@ -79,7 +79,7 @@ func TestTranscriptImagesStayWithTheirMessage(t *testing.T) {
 	if last := build.messages[len(build.messages)-1]; llmMessageHasImagePart(last) || !strings.HasSuffix(strings.TrimSpace(flattenTurn([]llm.Message{last})), "给我找张图") {
 		t.Fatalf("当前消息应排在最后且不带别人的图: %#v", last)
 	}
-	if strings.Contains(build.turn.last().lines, "原图附在") {
+	if strings.Contains(strings.Join(build.turn.lines, "\n"), "原图附在") {
 		t.Fatal("本轮的附图说明不应写进累积的聊天记录")
 	}
 }
@@ -97,7 +97,7 @@ func TestTranscriptImagesOutsideNewLinesPrecedeCurrent(t *testing.T) {
 		image("k-old", "data:old"), image("k-same", "data:same"),
 		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: "当前", Parts: []llm.ContentPart{{Type: llm.ContentPartText, Text: "当前"}, {Type: llm.ContentPartImageURL, ImageURL: "data:same"}}},
 	}
-	text := flattenTurn(buildTranscriptContext(messages, transcriptOwnLine, nil, 39, transcriptRoundsBudget).messages)
+	text := flattenTurn(buildTranscriptContext(messages, transcriptOwnLine, nil, 39, transcriptBudget(BotConfig{})).messages)
 	assertOrder(t, text, "你好", recentContextImagesTag, "图：k-old", "[IMG]", "</recent_context_images>", "# "+replyLastTitle, "当前", "[IMG]")
 	if strings.Contains(text, "k-same") || strings.Count(text, "[IMG]") != 2 {
 		t.Fatalf("重复的图没有去掉:\n%s", text)

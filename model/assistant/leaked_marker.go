@@ -99,11 +99,30 @@ func stripLeakedHistoryPrefixes(text string) string {
 	return strings.TrimSpace(builder.String())
 }
 
+// 历史里机器人自己的行，时间后面是「Diana（10000）[you] 回复 晴天（50001）#12: 」。照抄时
+// 只去掉时间的话，回复对象的账号和消息号会跟着正文发出去。[you] 只由运行时写，见
+// identityMarkerNeutralizer。
+var leakedOwnSpeakerPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`(?m:^)[^\n\[\]:：\x60]{1,80}\[you\](?:[ \t]*回复[ \t][^\n]{0,120}?#[^\s:：]+)?[ \t]*[:：][ \t]*`)
+
+func stripLeakedOwnSpeaker(text string) string {
+	if !strings.Contains(text, historySenderTagBot) {
+		return text
+	}
+	return leakedOwnSpeakerPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return ""
+	})
+}
+
 func stripLeakedControlMarkers(text string) string {
 	if !strings.ContainsAny(text, "[【<") {
 		return text
 	}
 	text = stripLeakedHistoryPrefixes(text)
+	text = stripLeakedOwnSpeaker(text)
 	text = unwrapWrappedReply(text)
 	var builder strings.Builder
 	last := 0

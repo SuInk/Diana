@@ -1979,7 +1979,7 @@
               <div class="field">
                 <label for="bot-recentmessages">最近消息条数</label>
                 <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" />
-                <span class="hint">可填 5–200 条，包含触发本轮回复的消息。总量仍受上下文上限约束。</span>
+                <span class="hint">可填 5–200 条。按每条约 100 token 折算成总量，满了才重新整理，短消息多时实际会带更多条。总量仍受上下文上限约束。</span>
               </div>
               <div class="field wide">
                 <ReplyContextChart :profile="form.id || ''" />
