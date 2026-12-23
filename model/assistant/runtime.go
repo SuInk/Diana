@@ -8557,7 +8557,8 @@ func (r *Runtime) checkRSSWatchSource(ctx context.Context, item Reminder, source
 	if direct {
 		limit = 0
 	}
-	change, err := plugin.checkWithItemLimit(ctx, source.FeedURL, source.LastItemID, source.LastPublishedAt, settings, limit)
+	progress := rssWatchProgressTime(*source, time.Now())
+	change, err := plugin.checkWithItemLimit(ctx, source.FeedURL, source.LastItemID, progress, settings, limit)
 	if err != nil {
 		return "", err
 	}
@@ -8573,8 +8574,9 @@ func (r *Runtime) checkRSSWatchSource(ctx context.Context, item Reminder, source
 		if change.Snapshot.ItemID != "" {
 			source.LastItemID = change.Snapshot.ItemID
 		}
-		if !change.Snapshot.PublishedAt.IsZero() {
-			source.LastPublishedAt = change.Snapshot.PublishedAt
+		source.LastPublishedAt = progress
+		if published := change.Snapshot.PublishedAt; published.After(progress) {
+			source.LastPublishedAt = published
 		}
 	}
 	if len(change.Items) == 0 {

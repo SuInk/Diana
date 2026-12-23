@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -134,4 +135,47 @@ func rememberRSSWatchItems(seen []string, items []rssWatchItem, snapshotID strin
 		out = out[len(out)-rssWatchSeenItemLimit:]
 	}
 	return out
+}
+
+// latestRSSPublishedAt 取这批条目里最晚的发布时间。排第一的不一定最晚：FxTwitter 的转推
+// 排在前面，时间却是原帖的。
+func latestRSSPublishedAt(items []rssWatchItem) time.Time {
+	var latest time.Time
+	for _, item := range items {
+		if item.PublishedAt.After(latest) {
+			latest = item.PublishedAt
+		}
+	}
+	return latest
+}
+
+// rssWatchProgressTime 是这个来源已经处理到的时间。游标那条不在时间线里时，靠它分新旧，
+// 所以只进不退：2026-12-23 生产里一条转推带着原帖 2012 年的时间把它拖了回去，下一次换成
+// 不含转推的来源，两周前的旧帖全被当成新的推了出来。
+//
+// 已经被拖回去的 X 订阅按处理过的推文 ID 找回来（ID 里带发布时间）。源站写错的未来时间
+// 按现在算，免得之后的新内容都被当成旧的。
+func rssWatchProgressTime(source ReminderFeedSource, now time.Time) time.Time {
+	progress := source.LastPublishedAt
+	if defaultTwitterFeedHandle(source.FeedURL) != "" {
+		for _, id := range append(slices.Clone(source.SeenItemIDs), source.LastItemID) {
+			if posted := xSnowflakeTime(id); posted.After(progress) {
+				progress = posted
+			}
+		}
+	}
+	if progress.After(now) {
+		return now.UTC()
+	}
+	return progress
+}
+
+// xSnowflakeTime 取推文 ID 里的发布时间，认不出返回零值。
+func xSnowflakeTime(id string) time.Time {
+	value, err := strconv.ParseInt(strings.TrimSpace(id), 10, 64)
+	// 2010-11 之前的 ID 是顺序号，不带时间。
+	if err != nil || value < 1<<40 {
+		return time.Time{}
+	}
+	return time.UnixMilli(value>>22 + 1288834974657).UTC()
 }

@@ -236,7 +236,7 @@ func (p *RSSWatchPlugin) snapshot(ctx context.Context, feedURL string, settings 
 		return rssWatchSnapshot{}, feed.Title, nil
 	}
 	latest := feed.Items[0]
-	return rssWatchSnapshot{ItemID: latest.ID, PublishedAt: latest.PublishedAt}, feed.Title, nil
+	return rssWatchSnapshot{ItemID: latest.ID, PublishedAt: latestRSSPublishedAt(feed.Items)}, feed.Title, nil
 }
 
 func (p *RSSWatchPlugin) check(ctx context.Context, feedURL, cursor string, publishedAt time.Time, settings SettingValues) (rssWatchChange, error) {
@@ -254,7 +254,7 @@ func (p *RSSWatchPlugin) checkWithItemLimit(ctx context.Context, feedURL, cursor
 		return change, nil
 	}
 	latest := feed.Items[0]
-	change.Snapshot = rssWatchSnapshot{ItemID: latest.ID, PublishedAt: latest.PublishedAt}
+	change.Snapshot = rssWatchSnapshot{ItemID: latest.ID, PublishedAt: latestRSSPublishedAt(feed.Items)}
 	for index, item := range feed.Items {
 		if cursor != "" && item.ID == cursor {
 			change.Items = append(change.Items, feed.Items[:index]...)
