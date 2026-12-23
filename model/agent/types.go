@@ -207,6 +207,10 @@ type FinalizeFile struct {
 	MessageID  string `json:"message_id,omitempty"`
 	MediaIndex int    `json:"media_index,omitempty"`
 	As         string `json:"as,omitempty"`
+	// URL 是公网文件直链，由 Diana 下载后直接发出，不进工作区。Headers 是下载时附带的
+	// 请求头，防盗链的图床要看 Referer 或 User-Agent。
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 	// Content、Paths、DraftID 是另外三种来源，都要带 Filename：把正文直接打包成文件、
 	// 几个工作区文本文件按顺序接成一个、本轮工具返回的正文版本。
 	Content  string   `json:"content,omitempty"`
@@ -236,6 +240,9 @@ func (f FinalizeFile) Sources() []string {
 	}
 	if strings.TrimSpace(f.MessageID) != "" {
 		sources = append(sources, "message_id")
+	}
+	if strings.TrimSpace(f.URL) != "" {
+		sources = append(sources, "url")
 	}
 	if f.Content != "" {
 		sources = append(sources, "content")

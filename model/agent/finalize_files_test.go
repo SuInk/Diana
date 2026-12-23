@@ -46,7 +46,7 @@ func TestFinalizeFilesRoundTripAndSchemaToggle(t *testing.T) {
 	props, _ := enabled.Parameters["properties"].(map[string]any)
 	files, _ := props["files"].(map[string]any)
 	description, _ := files["description"].(string)
-	if strings.Contains(disabled.Description, "send(files)") || !strings.Contains(enabled.Description, "直接用 send(files)") || !strings.Contains(description, "按工作区路径或聊天消息 ID 发送") || !strings.Contains(description, "as=photo") {
+	if strings.Contains(disabled.Description, "send(files)") || !strings.Contains(enabled.Description, "直接用 send(files)") || !strings.Contains(description, "按工作区路径、聊天消息 ID 或公网直链发送") || !strings.Contains(description, "as=photo") {
 		t.Fatalf("missing direct file delivery guidance: %q", description)
 	}
 
@@ -201,5 +201,25 @@ func TestParseFinalizeFilesMessageID(t *testing.T) {
 		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("第 %d 项 got %+v want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// 公网直链用 url；直链误填进 path 或直接给字符串也按 url 取，headers 只跟着 url 走。
+func TestParseFinalizeFilesURL(t *testing.T) {
+	const link = "https://example.com/a.png"
+	got := parseFinalizeFiles([]any{
+		map[string]any{"url": link, "as": "photo", "headers": map[string]any{"Referer": "https://example.com/", "Origin": ""}},
+		map[string]any{"path": link},
+		link,
+		map[string]any{"path": "outputs/a.png", "headers": map[string]any{"Referer": "https://example.com/"}},
+	})
+	want := []FinalizeFile{
+		{URL: link, As: "photo", Headers: map[string]string{"Referer": "https://example.com/"}},
+		{URL: link},
+		{URL: link},
+		{Path: "outputs/a.png"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
 	}
 }

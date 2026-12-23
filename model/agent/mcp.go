@@ -369,12 +369,13 @@ func discoverMCPRuntimeTools(ctx context.Context, name string, server mcpServerC
 		}
 		modelName := uniqueMCPModelToolName(name, raw.Name, usedNames)
 		out = append(out, &MCPTool{
-			client:     client,
-			serverName: name,
-			rawName:    raw.Name,
-			modelName:  modelName,
-			title:      client.redactor.text(raw.Title),
-			readOnly:   raw.ReadOnly,
+			client:      client,
+			serverName:  name,
+			rawName:     raw.Name,
+			modelName:   modelName,
+			title:       client.redactor.text(raw.Title),
+			readOnly:    raw.ReadOnly,
+			destructive: raw.Destructive,
 			// 工具描述和 schema 是服务端自己写的，会原样进模型的工具列表；回显了
 			// 令牌的服务在这里就被截住。
 			description:  client.redactor.text(raw.Description),
@@ -407,6 +408,7 @@ type mcpToolInfo struct {
 	Name         string
 	Title        string
 	ReadOnly     bool
+	Destructive  bool
 	Description  string
 	InputSchema  json.RawMessage
 	OutputSchema json.RawMessage
@@ -419,6 +421,7 @@ type MCPTool struct {
 	modelName    string
 	title        string
 	readOnly     bool
+	destructive  bool
 	description  string
 	instructions string
 	inputSchema  json.RawMessage
@@ -438,6 +441,8 @@ func (t *MCPTool) Description() string {
 	}
 	if t.readOnly {
 		header += " [只读]"
+	} else if t.destructive {
+		header += " [破坏性操作]"
 	}
 	text := fmt.Sprintf("%s。%s", header, description)
 	if inst := strings.TrimSpace(t.instructions); inst != "" && !strings.Contains(description, inst) {
@@ -936,17 +941,20 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]mcpToolInfo, error) {
 				outSchema, _ = json.Marshal(tool.OutputSchema)
 			}
 			title := strings.TrimSpace(tool.Title)
-			var readOnly bool
+			var readOnly, destructive bool
 			if tool.Annotations != nil {
 				if title == "" {
 					title = strings.TrimSpace(tool.Annotations.Title)
 				}
 				readOnly = tool.Annotations.ReadOnlyHint
+				// 协议里没写就当 true，但多数服务根本不填；只认明写的，免得每个工具都挂上标记。
+				destructive = !readOnly && tool.Annotations.DestructiveHint != nil && *tool.Annotations.DestructiveHint
 			}
 			all = append(all, mcpToolInfo{
 				Name:         tool.Name,
 				Title:        title,
 				ReadOnly:     readOnly,
+				Destructive:  destructive,
 				Description:  tool.Description,
 				InputSchema:  schema,
 				OutputSchema: outSchema,

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -49,6 +51,10 @@ func (r *Runtime) reviewReplyFiles(hooks *agent.RunHooks, event MessageEvent, ow
 				if !c.CanContinue {
 					return agent.FinishDecision{}, errReplyAttachment
 				}
+				var linkErr *finalizeURLError
+				if errors.As(err, &linkErr) {
+					return agent.FinishDecision{Feedback: "这次文字和文件都没发出：" + linkErr.Error() + "。无法取得时请如实说明，不能声称已发送。"}, nil
+				}
 				return agent.FinishDecision{Feedback: "附件无法读取或不符合发送要求，这次文字和文件都没发出。核对本会话工具返回的路径和文件类型，MCP 返回的媒体可用对应的 media_id 发送。不要重复已经执行的操作。无法取得附件时请如实说明，不能声称已发送。"}, nil
 			}
 			holder.prepared = prepared
@@ -58,6 +64,32 @@ func (r *Runtime) reviewReplyFiles(hooks *agent.RunHooks, event MessageEvent, ow
 		}
 		return agent.FinishDecision{}, nil
 	}
+}
+
+// finalizeURLError 是公网直链取不到或内容不对。原因只涉及模型自己填的地址，可以原样告诉它。
+type finalizeURLError struct{ err error }
+
+func (e *finalizeURLError) Error() string { return "url " + e.err.Error() }
+func (e *finalizeURLError) Unwrap() error { return e.err }
+
+// finalizeURLFile 下载公网直链，返回文件名和内容。走和 download(url) 同一个挡内网的下载。
+func finalizeURLFile(ctx context.Context, item agent.FinalizeFile, maxBytes int64) (string, []byte, error) {
+	link, _ := url.Parse(item.URL)
+	// 防盗链和失效的图片地址常以 200 返回一张网页，自动模式下不能把它当文件发出去。
+	wantsImage := item.As == "photo" || (item.As != "document" && link != nil && isFinalizeAutoPhotoExt(path.Ext(link.Path)))
+	payload, err := fetchPublicFile(ctx, item.URL, item.Headers, wantsImage, maxBytes)
+	if err != nil {
+		return "", nil, &finalizeURLError{fmt.Errorf("%w，换一个直链", err)}
+	}
+	mediaType := agent.SniffMediaType(payload.data)
+	if wantsImage && !strings.HasPrefix(mediaType, "image/") {
+		return "", nil, &finalizeURLError{fmt.Errorf("返回的是 %s，不是图片，换一个直链", mediaType)}
+	}
+	name, err := fileDeliveryName(agent.CorrectFileExtension(workspaceFileName(payload, time.Now()), mediaType))
+	if err != nil {
+		return "", nil, &finalizeURLError{err}
+	}
+	return name, payload.data, nil
 }
 
 type preparedFinalizePhoto struct {
@@ -132,7 +164,7 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 	store := r.workspaceFiles(event)
 	for index, item := range items {
 		if sources := item.Sources(); len(sources) > 1 {
-			return preparedFinalizeFiles{}, fmt.Errorf("files 第 %d 项同时填了 %s：每项只填 path、message_id、content、paths、draft_id 之一；发聊天记录里的原件只填 message_id，不要再填 path", index+1, strings.Join(sources, "、"))
+			return preparedFinalizeFiles{}, fmt.Errorf("files 第 %d 项同时填了 %s：每项只填 path、message_id、url、content、paths、draft_id 之一；发聊天记录里的原件只填 message_id，不要再填 path", index+1, strings.Join(sources, "、"))
 		}
 		if item.Content != "" || len(item.Paths) > 0 || item.DraftID != "" || item.As == "markdown" {
 			doc, preview, err := r.prepareComposedFile(ctx, event, owner, item, maxBytes)
@@ -169,6 +201,12 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
 			}
 			data = payload.data
+		} else if link := strings.TrimSpace(item.URL); link != "" {
+			rawPath = "url"
+			var err error
+			if name, data, err = finalizeURLFile(ctx, item, maxBytes); err != nil {
+				return preparedFinalizeFiles{}, err
+			}
 		} else {
 			rawPath = strings.TrimSpace(item.Path)
 			if rawPath == "" {
