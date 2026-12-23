@@ -365,6 +365,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.POST(base+"/config/delete", h.deleteProfile)
 	router.POST(base+"/config/message-relays", h.setMessageRelays)
 	router.POST(base+"/config/profile-enabled", h.setProfileEnabled)
+	router.POST(base+"/config/system-prompt", h.setProfileSystemPrompt)
 	router.POST(base+"/config/profiles-enabled", h.setAllProfilesEnabled)
 	h.registerWeixinRoutes(router, base)
 	router.GET(base+"/agent-defaults", h.agentDefaults)
@@ -784,6 +785,41 @@ func (h *BotHandler) setMessageRelays(c *gin.Context) {
 	}
 	recordRequestOperation(c, h.logs, "message_relays_update", "消息互通链路已更新", "", map[string]any{"relays": len(next.MessageRelays)})
 	c.JSON(http.StatusOK, assistant.PayloadFromProfileSet(next, botProfileScope(c)))
+}
+
+type profileSystemPromptPayload struct {
+	ProfileID string `json:"profile_id"`
+	// 指针区分「清空人设」和「漏传字段」，后者不能把已有人设抹掉。
+	SystemPrompt *string `json:"system_prompt"`
+}
+
+// setProfileSystemPrompt 只保存一台机器人的人设正文，不碰其他配置。
+func (h *BotHandler) setProfileSystemPrompt(c *gin.Context) {
+	var payload profileSystemPromptPayload
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		h.writeError(c, http.StatusBadRequest, "persona_save", err, "", nil)
+		return
+	}
+	if payload.SystemPrompt == nil {
+		h.writeError(c, http.StatusBadRequest, "persona_save", fmt.Errorf("system_prompt is required"), payload.ProfileID, nil)
+		return
+	}
+	next, ok := h.profiles.Profiles().WithSystemPrompt(payload.ProfileID, *payload.SystemPrompt)
+	if !ok {
+		h.writeError(c, http.StatusNotFound, "persona_save", fmt.Errorf("profile %q not found", payload.ProfileID), payload.ProfileID, nil)
+		return
+	}
+	current, _ := next.ConfigForProfile(payload.ProfileID)
+	if err := h.applyProfileSet(next); err != nil && !errors.Is(err, assistant.ErrBotDisabled) {
+		h.writeError(c, http.StatusBadRequest, "persona_save", err, botLogTarget(current), botLogMetadata(current))
+		return
+	}
+	if err := h.profiles.SaveProfiles(next); err != nil {
+		h.writeError(c, http.StatusInternalServerError, "persona_save", err, botLogTarget(current), botLogMetadata(current))
+		return
+	}
+	recordRequestOperation(c, h.logs, "persona_save", "机器人人设已保存", current.ID, botLogMetadata(current))
+	c.JSON(http.StatusOK, assistant.PayloadFromProfileSet(next, current.ID))
 }
 
 type profileEnabledPayload struct {

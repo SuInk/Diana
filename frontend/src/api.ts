@@ -2094,6 +2094,14 @@ export function saveMessageRelays(relays: MessageRelayPair[]): Promise<BotProfil
   });
 }
 
+/** 只保存人设正文，其他配置不动。 */
+export function saveProfileSystemPrompt(profileID: string, systemPrompt: string): Promise<BotProfileConfig> {
+  return requestJSON<BotProfileConfig>("/api/assistant/config/system-prompt", {
+    method: "POST",
+    body: JSON.stringify({ profile_id: profileID, system_prompt: systemPrompt })
+  });
+}
+
 export function saveProfileEnabled(profileID: string, enabled: boolean): Promise<BotProfileConfig> {
   return requestJSON<BotProfileConfig>("/api/assistant/config/profile-enabled", {
     method: "POST",

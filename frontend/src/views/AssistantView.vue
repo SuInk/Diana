@@ -1609,6 +1609,11 @@
             ref="soulEditor"
             :model-value="form.system_prompt ?? ''"
             :fallback-name="personaDisplayName"
+            :history-key="form.id ?? ''"
+            :savable="!creating && !!form.id"
+            :dirty="personaDirty"
+            :saving="busy"
+            @save="savePersonaOnly"
             @update:model-value="value => { if (form) form.system_prompt = value; }"
             @generate="openPersonaComposer"
             @world-book="nodes => { worldBookNodes = nodes; }"
@@ -2365,7 +2370,7 @@
           </div>
           <span class="hint">默认用对话那一档的提供商和模型；也可以单独指定一个更会写文案的来起草。</span>
         </div>
-        <p class="muted" style="margin: 0; font-size: 12.5px">生成的是一张标准角色卡，正文由它拼成，会填进「基础人设」；保存配置后才生效，不满意可以撤销。</p>
+        <p class="muted" style="margin: 0; font-size: 12.5px">生成的是一张标准角色卡，正文由它拼成，会填进「基础人设」；保存后才生效，不满意可以撤销。</p>
       </div>
       <template #footer>
         <button class="btn small" type="button" :disabled="personaBusy" @click="closePersonaComposer">取消</button>
@@ -2444,6 +2449,7 @@ import {
   getAgentDefaults,
   getAgentModeImpact,
   listManagedExtensions,
+  saveProfileSystemPrompt,
   saveProfileEnabled,
   saveAllProfilesEnabled,
   startBot,
@@ -5133,6 +5139,7 @@ function setForm(config: BotProfileConfig): void {
   // 换一个配置档就得重新索取，别把上一档的明文状态带过来。
   tokenRevealed.value = emptyRevealState();
   setRoleForm(config.model_roles);
+  savedSystemPrompt.value = config.system_prompt ?? "";
   markEditorClean();
 }
 
@@ -5314,16 +5321,39 @@ async function runPersonaGenerate(): Promise<void> {
       toastError("模型没有返回可用的人设");
       return;
     }
-    // 走编辑器的 replace：它记下上一版，「撤销」和手动换人设是同一个按钮。
+    // 走编辑器的 replace：它记进撤销记录，和手动换人设、打字退的是同一条线。
     if (soulEditor.value) soulEditor.value.replace(persona);
     else form.value.system_prompt = persona;
     personaComposerOpen.value = false;
     personaDraft.value = "";
-    toastSuccess("人设已写好，确认后记得保存配置");
+    toastSuccess("人设已写好，确认后记得保存");
   } catch (error) {
     toastError(error instanceof Error ? error.message : "生成失败");
   } finally {
     personaBusy.value = false;
+  }
+}
+
+// 只存人设。返回的整份配置只更新列表，不回填表单：别的页签可能还有没保存的修改。
+async function savePersonaOnly(): Promise<void> {
+  const current = form.value;
+  if (!current?.id || creating.value || busy.value) return;
+  const submitted = current.system_prompt ?? "";
+  busy.value = true;
+  try {
+    const saved = await saveProfileSystemPrompt(current.id, submitted);
+    profileSet.value = saved;
+    if (form.value === current) {
+      const stored = saved.profiles?.find((profile) => profile.id === current.id)?.system_prompt ?? submitted;
+      savedSystemPrompt.value = stored;
+      // 存空的会补成默认人设，要显示出来；请求期间又改过正文就不覆盖。
+      if ((current.system_prompt ?? "") === submitted) current.system_prompt = stored;
+    }
+    toastSuccess("人设已保存");
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "人设保存失败");
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -5596,9 +5626,10 @@ async function editProfile(profile: BotProfileConfig, keepTab = false): Promise<
 // 未保存修改的判断：保存时会读的那些状态拼成一份快照，载入表单时记下基准，之后
 // 和当前值比。不逐个字段维护脏标记，字段再多也不会漏掉新加的开关。基准等一个
 // tick 再取，表单载入后组件会做一轮归一化，那不算用户改的。
+// 人设能单独保存，不进快照，由 personaDirty 单独比。
 function editorSnapshot(): string {
   return JSON.stringify([
-    form.value,
+    { ...form.value, system_prompt: undefined },
     roleForm.value,
     triggersDraft.value,
     welcomeTemplatesDraft.value,
@@ -5617,13 +5648,15 @@ const mediaBaseURLDirty = computed(() => {
   const loaded = mediaBaseURLLoaded.value;
   return !!loaded && mediaBaseURLDraft.value.trim().replace(/\/+$/, "") !== loaded.base_url;
 });
+const savedSystemPrompt = ref("");
+const personaDirty = computed(() => (form.value?.system_prompt ?? "").trim() !== savedSystemPrompt.value.trim());
 const editorBaseline = ref("");
 function markEditorClean(): void {
   void nextTick(() => {
     editorBaseline.value = editorSnapshot();
   });
 }
-const editorDirty = computed(() => page.value === "edit" && ((editorBaseline.value !== "" && editorSnapshot() !== editorBaseline.value) || mediaBaseURLDirty.value || builtInPluginPanels().some((panel) => panel?.dirty)));
+const editorDirty = computed(() => page.value === "edit" && ((editorBaseline.value !== "" && editorSnapshot() !== editorBaseline.value) || personaDirty.value || mediaBaseURLDirty.value || builtInPluginPanels().some((panel) => panel?.dirty)));
 
 async function confirmDiscardChanges(): Promise<boolean> {
   if (!editorDirty.value) return true;
