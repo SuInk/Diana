@@ -251,6 +251,9 @@ type MessageEvent struct {
 	// proactive_messaging.go），值是这一次开口的编号：一次开口拆成几条气泡共用一个
 	// 编号，数「连着几次没人接」时按编号数，不按气泡数。
 	Initiative string `json:"initiative,omitempty"`
+	// ReplyTarget 是这条出站消息在回谁：触发这轮回复的那条群消息。没人触发的（提醒、
+	// 推送、主动开口）和私聊不记。
+	ReplyTarget *ReplyTarget `json:"reply_target,omitempty"`
 	// SemanticSourceMessageID keeps the first selected historical source for
 	// compatibility with persisted events created before multi-source routing.
 	SemanticSourceMessageID string `json:"semantic_source_message_id,omitempty"`
@@ -1008,9 +1011,10 @@ type BotConfig struct {
 	// 旁路回看条数也是固定值（sideHistoryLookback）。旧配置里的
 	// recent_history_token_budget、recent_context_limit 键照常能读，只是不再生效。
 	MaxContextTokens int64 `json:"max_context_tokens,omitempty"`
-	// RecentMessageLimit 是主回复上下文里带几条聊天记录：「# 最近消息」加上「# 最后消息」
-	// 那一条的总数，默认 80，群可以单独设。最早照 chatluna-character 的 maxMessages 默认 40，
-	// 2026-12-20 改成 80：重新开始时带 40 条，活跃群里 20 条只够看几分钟。
+	// RecentMessageLimit 是主回复上下文里带多少聊天记录，默认 80 条，群可以单独设。
+	// 按 token 执行：每条折算 transcriptLineTokens，累积超过总量才重新开始，见
+	// transcriptBudget。重新开始时最多取最近这么多条。最早照 chatluna-character 的
+	// maxMessages 按条数算、默认 40，2026-12-20 改成 80。
 	// 总量仍受 MaxContextTokens 约束。不复用旧的 recent_context_limit 键：那个键早已
 	// 不生效，旧配置里残留的值不该突然重新起作用。
 	RecentMessageLimit int `json:"recent_message_limit,omitempty"`

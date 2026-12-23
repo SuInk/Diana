@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 // 前缀缓存仿真：合成一条群消息流，逐轮走完整的 buildReplyContext，
@@ -115,7 +116,8 @@ func TestPromptPrefixCacheStabilitySimulation(t *testing.T) {
 		allowed := -1
 		off := 0
 		for _, m := range out.messages {
-			if m.SourceKey != "" && m.ContextGroup != transcriptImageGroup { // 候选图只属于本轮
+			// 候选图和当前消息只属于本轮。
+			if m.SourceKey != "" && m.ContextGroup != transcriptImageGroup && m.Priority != llm.MessagePriorityCurrent {
 				allowed = off
 			}
 			off += len(m.Role) + 1 + len(promptCacheCanonicalMessage(m)) + 1

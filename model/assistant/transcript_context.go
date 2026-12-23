@@ -17,36 +17,62 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// transcriptRecentLimit 是「# 最近消息」里最多留几条聊天记录：配置的「最近消息条数」
-// 减去「# 最后消息」那一条。默认共 80 条，机器人和群都能改，见 BotConfig.RecentMessageLimit。
+// transcriptRecentLimit 是重新开始时「# 最近消息」最多取几条聊天记录：配置的「最近消息
+// 条数」减去「# 最后消息」那一条。默认共 80 条，机器人和群都能改，见 BotConfig.RecentMessageLimit。
 func transcriptRecentLimit(cfg BotConfig) int {
 	return clampRecentMessageLimit(cfg.RecentMessageLimit) - 1
 }
 
-// 每轮只保存新出现的聊天原文（含触发消息）和实际发出的回复。
-// 下轮直接拼接时间线，不解析用户正文中的标题，也不沿用旧的记忆、提示和图片。
-type transcriptRound struct {
-	lines string
-	reply string
+// transcriptLineTokens 是一条聊天记录折算的 token 数，用来把「最近消息条数」换成总量。
+// 按条数重新开始的话，群聊得快时两次回复之间就能进来几十条：2026-12-23 生产里每 5 次
+// 回复就重新开始一次，其中多数只有短句，离占满上下文还很远。
+const transcriptLineTokens = 100
+
+// transcriptBudget 是累积的聊天记录最多占多少估算 token，默认 8000。超过就重新开始，
+// 缓存断一次。
+func transcriptBudget(cfg BotConfig) int64 {
+	return int64(clampRecentMessageLimit(cfg.RecentMessageLimit)) * transcriptLineTokens
 }
 
-// transcriptTurn 是一个会话累积到现在的各轮。
+// transcriptRestartBudget 是重新开始时带多少，默认 3000，剩下的留给以后往后追加。
+// 一开始就带满的话，来几条新消息就超，每轮都得重新开始。
+func transcriptRestartBudget(budget int64) int64 {
+	return budget * 3 / 8
+}
+
+// transcriptTurn 是一个会话累积到现在的聊天记录。
 type transcriptTurn struct {
-	epoch  uint64 // 同群并行时按取得回复权的顺序比较，消息时间可能落在同一秒。
-	rounds []transcriptRound
-	// count 按展示条数计算，包括触发消息、追发和回复。同文消息也各占一条。
-	count int
+	epoch uint64 // 同群并行时按取得回复权的顺序比较，消息时间可能落在同一秒。
+	// revision 每写一次加一，撤回时用来认存着的是不是自己写的那份。
+	revision uint64
+	// lines 是定稿的聊天记录，只放群历史里的写法，以后每轮原样重发、只往后追加。
+	lines []string
+	// pending 是上一轮的触发消息、同轮补充和回复，还没进 lines。下一轮从群历史里取它们：
+	// 历史里的写法带时间和消息号，也没有那一轮专用的说明。2026-12-23 生产里直接存当时
+	// 发出的文字，40% 的上下文里夹着「先回应配文里的问题」这类说明，像是群友说的；
+	// 机器人自己的话没有时间和消息号，看不出在回谁。
+	pending []transcriptLine
 	// seen 仅用于缺少事件键时去重。
 	seen map[string]bool
 	// sources 用会话内的原始事件键去重，保存上次展示的行以区分补充与重复。
 	sources map[string]string
 	latest  int64
-	// ids 是累积的各轮里已经出现过的消息 ID（聊天记录和各轮的「最后消息」）：引用的
-	// 是其中一条时，引用原文不再展开。
+	// ids 是 lines 里已经出现过的消息 ID：引用的是其中一条时，引用原文不再展开。
 	ids map[string]bool
-	// lastIDs 是各轮「最后消息」的 ID 和事件键，含同轮补充。下一轮它们换成短时间戳
-	// 出现在「最近消息」里，文字和当时不一样，按文字认不出是发过的，按 ID 跳过。
+	// lastIDs 是没等到历史、按当时的文字写进 lines 的触发消息的 ID 和事件键。它们以后
+	// 出现在历史里时文字不一样，按 ID 跳过。
 	lastIDs map[string]bool
+	// replied 是没等到历史、按缓存的正文写进 lines 的回复，历史里补上时跳过。
+	replied []string
+}
+
+// lastActive 是累积的记录里最晚一条的时间。
+func (turn *transcriptTurn) lastActive() int64 {
+	latest := turn.latest
+	for _, line := range turn.pending {
+		latest = max(latest, line.at)
+	}
+	return latest
 }
 
 // 低频变化的系统规则和资料放在时间线前。上游有更新时只使用当前版本。
@@ -70,11 +96,13 @@ const transcriptChatGroup = "transcript_chat"
 // 所在的那条消息，HistoryTime 是那条消息的时间。
 const transcriptImageGroup = "transcript_image"
 
-// transcriptImages 是最近聊天里的图在本轮请求里的安放结果，只影响本轮，不进累积的各轮。
+// transcriptImages 是最近聊天里的图在本轮请求里的安放结果。图只影响本轮，不进累积的记录。
 type transcriptImages struct {
 	// lines 是聊天记录逐条的文字，after 是接在第几条后面的图。
 	lines []string
 	after map[int][]llm.ContentPart
+	// described 标出哪几条的占位换成了描述，这几条照换好的写法进累积的记录。
+	described map[int]bool
 	// block 是对不上本轮新增聊天记录的图。
 	block *llm.Message
 }
@@ -135,7 +163,7 @@ func splitFollowUpImages(messages []llm.Message, currentTime int64) ([]llm.Messa
 // shown 是本轮新增的聊天记录，在 lines 里从 from 开始。更早几轮的行不动，免得从中间断
 // 前缀缓存；那些图和不在记录里的图一起放进 block。attached 是当前消息已经带上的图。
 func placeTranscriptImages(messages []llm.Message, shown []transcriptLine, lines []string, from int, attached []llm.ContentPart) transcriptImages {
-	placed := transcriptImages{lines: slices.Clone(lines), after: map[int][]llm.ContentPart{}}
+	placed := transcriptImages{lines: slices.Clone(lines), after: map[int][]llm.ContentPart{}, described: map[int]bool{}}
 	if len(messages) < 2 {
 		return placed
 	}
@@ -192,6 +220,7 @@ func placeTranscriptImages(messages []llm.Message, shown []transcriptLine, lines
 			}
 			if strings.Contains(line[own:], pending) {
 				placed.lines[index] = line[:own] + strings.Replace(line[own:], pending, ">"+description+"</image>", 1)
+				placed.described[index] = true
 				continue
 			}
 		}
@@ -204,30 +233,35 @@ func placeTranscriptImages(messages []llm.Message, shown []transcriptLine, lines
 	return placed
 }
 
-// last 是最后一轮；没有时返回零值。
-func (turn transcriptTurn) last() transcriptRound {
-	if len(turn.rounds) == 0 {
-		return transcriptRound{}
+// setReply 记下本轮的回复。下一轮在群历史里找不到它时才用这份正文。
+func (turn *transcriptTurn) setReply(reply, target string, at int64) {
+	asked := int64(0)
+	for _, line := range turn.pending {
+		if !line.reply {
+			asked = max(asked, line.at)
+		}
 	}
-	return turn.rounds[len(turn.rounds)-1]
-}
-
-// setReply 补上本轮实际发出的回复。
-func (turn *transcriptTurn) setReply(reply string) {
-	if len(turn.rounds) > 0 {
-		turn.rounds[len(turn.rounds)-1].reply = reply
+	if asked > 0 {
+		// 平台时间只到秒，回得快时和触发消息同一秒，按时间排会跑到它前面。
+		at = max(at, asked+1)
 	}
+	turn.pending = append(turn.pending, transcriptLine{own: reply, reply: true, target: target, at: at, asked: asked})
 }
 
-func (turn transcriptTurn) sameAs(other transcriptTurn) bool {
-	return turn.epoch == other.epoch && len(turn.rounds) == len(other.rounds) && turn.last().reply == other.last().reply &&
-		turn.last().lines == other.last().lines
+// withoutReply 去掉本轮的回复，读过的聊天记录和触发消息留着。
+func (turn transcriptTurn) withoutReply() transcriptTurn {
+	turn.pending = slices.DeleteFunc(slices.Clone(turn.pending), func(line transcriptLine) bool {
+		return line.reply && !line.carried
+	})
+	return turn
 }
 
-// transcriptTurnStore 按配置档和会话记累积的各轮，只在内存里，进程重启后从头开始。
+// transcriptTurnStore 按配置档和会话记累积的聊天记录，只在内存里，进程重启后从头开始。
 type transcriptTurnStore struct {
 	mu    sync.Mutex
 	turns map[string]transcriptTurn
+	// writes 给每次写入编号，见 transcriptTurn.revision。
+	writes uint64
 	// generations 在会话被重置或删了记忆时加一：这期间跑完的一轮不能再把旧内容写回去。
 	generations map[string]uint64
 }
@@ -239,7 +273,7 @@ func (s *transcriptTurnStore) get(key string) (transcriptTurn, uint64, bool) {
 	return turn, s.generations[key], ok
 }
 
-// putUndoable 把本轮记成上一轮，并在 undo 里记下写之前的那份。generation 是本轮组装
+// putUndoable 把本轮记成上一轮，并在 undo 里记下是哪一次写入。generation 是本轮组装
 // 上下文时读到的代数，期间会话被重置或删了记忆就不写。
 func (s *transcriptTurnStore) putUndoable(undo *transcriptUndo, key string, generation uint64, turn transcriptTurn) {
 	s.mu.Lock()
@@ -254,16 +288,26 @@ func (s *transcriptTurnStore) putUndoable(undo *transcriptUndo, key string, gene
 	if s.turns == nil {
 		s.turns = map[string]transcriptTurn{}
 	}
+	s.writes++
+	turn.revision = s.writes
 	s.turns[key] = turn
-	undo.note(key, previous, had, turn)
+	undo.note(key, turn.revision, previous, had)
 }
 
-// restore 撤回一次写入：只在记录还是那次写的内容时才换回写之前的那份。
-func (s *transcriptTurnStore) restore(key string, previous transcriptTurn, had bool, written transcriptTurn) {
+// dropReply 撤回一次写入里的回复：只在记录还是那次写的内容时才动。
+func (s *transcriptTurnStore) dropReply(key string, revision uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, ok := s.turns[key]
-	if !ok || !current.sameAs(written) {
+	if current, ok := s.turns[key]; ok && current.revision == revision {
+		s.turns[key] = current.withoutReply()
+	}
+}
+
+// restore 把记录还原成那次写入之前的样子，条件同 dropReply。
+func (s *transcriptTurnStore) restore(key string, revision uint64, previous transcriptTurn, had bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if current, ok := s.turns[key]; !ok || current.revision != revision {
 		return
 	}
 	if had {
@@ -307,26 +351,27 @@ func (s *transcriptTurnStore) forget(key string, needles ...string) {
 		return
 	}
 	for _, needle := range needles {
-		for _, round := range turn.rounds {
-			if strings.Contains(round.lines, needle) || strings.Contains(round.reply, needle) {
-				delete(s.turns, key)
-				return
-			}
+		if slices.ContainsFunc(turn.lines, func(line string) bool { return strings.Contains(line, needle) }) ||
+			slices.ContainsFunc(turn.pending, func(line transcriptLine) bool {
+				return strings.Contains(line.text, needle) || strings.Contains(line.own, needle)
+			}) {
+			delete(s.turns, key)
+			return
 		}
 	}
 }
 
-// transcriptUndo 记下一次回复尝试写进上一轮的那份和写之前的那份。上一轮在 Agent 跑完
-// 时就写，这时回复还没过审核、也没发出；这一版最后被丢掉的话（发送前收到同一个人的
-// 补充要重来、识图被拒重跑、审核拦下……），下一轮看到的「上一轮回复」就是没发出去的草稿。
+// transcriptUndo 记下一次回复尝试写进上一轮的是哪一次写入。上一轮在 Agent 跑完时就写，
+// 这时回复还没过审核、也没发出；这一版最后被丢掉的话（发送前收到同一个人的补充要重来、
+// 识图被拒重跑、审核拦下……），下一轮看到的「上一轮回复」就是没发出去的草稿。
 // 主回复链路总会挂上它，transcriptContext 也只认挂了它的调用。
 type transcriptUndo struct {
 	mu       sync.Mutex
 	key      string
+	revision uint64
+	// previous 是那次写入之前的记录，had 为假表示之前没有。
 	previous transcriptTurn
 	had      bool
-	written  transcriptTurn
-	noted    bool
 }
 
 type transcriptUndoKey struct{}
@@ -341,38 +386,51 @@ func transcriptUndoFromContext(ctx context.Context) *transcriptUndo {
 	return undo
 }
 
-// note 记一次写入（调用方持有存储的锁）。同一次尝试里写了几回时，previous 留第一回
-// 写之前的那份。
-func (u *transcriptUndo) note(key string, previous transcriptTurn, had bool, written transcriptTurn) {
+// note 记一次写入（调用方持有存储的锁）。
+func (u *transcriptUndo) note(key string, revision uint64, previous transcriptTurn, had bool) {
 	if u == nil {
 		return
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if !u.noted || u.key != key {
-		u.key, u.previous, u.had, u.noted = key, previous, had, true
-	}
-	u.written = written
+	u.key, u.revision, u.previous, u.had = key, revision, previous, had
 }
 
-// rollbackTranscriptTurn 撤回这次尝试写的上一轮。
+// rollbackTranscriptTurn 撤回这次尝试写的回复。只撤回复：那一轮读过的群消息是真发生过的，
+// 留着才能接着往后追加。2026-12-23 生产里连它们一起撤，没发出去的一轮之后，历史就会
+// 从别的位置重新开始。
 func (r *Runtime) rollbackTranscriptTurn(undo *transcriptUndo) {
 	if undo == nil {
 		return
 	}
 	undo.mu.Lock()
-	key, previous, had, written, noted := undo.key, undo.previous, undo.had, undo.written, undo.noted
-	undo.noted = false
+	key, revision := undo.key, undo.revision
+	undo.revision = 0
 	undo.mu.Unlock()
-	if noted {
-		r.transcriptTurns.restore(key, previous, had, written)
+	if revision != 0 {
+		r.transcriptTurns.dropReply(key, revision)
+	}
+}
+
+// rewindTranscriptTurn 回到这次尝试之前，给同一轮换一份上下文马上重跑用。识图被拒后原图
+// 换成描述，图片那一行要重新写；留着上一版定稿的占位，描述就对不上位置了。
+func (r *Runtime) rewindTranscriptTurn(undo *transcriptUndo) {
+	if undo == nil {
+		return
+	}
+	undo.mu.Lock()
+	key, revision, previous, had := undo.key, undo.revision, undo.previous, undo.had
+	undo.revision = 0
+	undo.mu.Unlock()
+	if revision != 0 {
+		r.transcriptTurns.restore(key, revision, previous, had)
 	}
 }
 
 // transcriptBuild 是按 chatluna 样式组织好的一轮请求。
 type transcriptBuild struct {
 	messages []llm.Message
-	// turn 是本轮的 user 和聊天记录，回复发出后补上 reply 存成下一轮的上一轮。
+	// turn 是本轮的聊天记录和触发消息，回复发出后补上回复存成下一轮的上一轮。
 	turn transcriptTurn
 	// generation 是组装时存储的代数，见 transcriptTurnStore.putUndoable。
 	generation uint64
@@ -387,30 +445,28 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 		// 原本发过的行因此被当作新消息追加到最近一轮。
 		prefix := message.HistoryPrefix
 		if prefix == "" {
-			prefix = "[历史] "
+			prefix = historyLinePrefix(MessageEvent{Time: message.HistoryTime, ProfileID: event.ProfileID})
 		}
 		speaker := name
 		if botID != "" {
 			speaker += "（" + botID + "）"
 		}
 		// 和事件渲染的历史行（historySenderTag）一样，机器人自己说的话也标 [you]。
-		return prefix + speaker + historySenderTagBot + ": " + stripOwnHistoryLaugh(text)
+		speaker += historySenderTagBot
+		if message.HistoryReplyTo != "" {
+			speaker += " 回复 " + message.HistoryReplyTo
+		}
+		return prefix + speaker + ": " + stripOwnHistoryLaugh(text)
 	}
 	var previous *transcriptTurn
 	turn, generation, ok := r.transcriptTurns.get(key)
 	// 新窗口不能沿用停聊前缓存的对话。仍保留 generation，正常执行撤销和遗忘校验。
-	if ok && !(event.Kind == EventKindGroup && turn.latest > 0 && event.Time-turn.latest >= groupChatPauseSeconds) {
+	if latest := turn.lastActive(); ok && !(event.Kind == EventKindGroup && latest > 0 && event.Time-latest >= groupChatPauseSeconds) {
 		previous = &turn
 	}
-	budget := min(transcriptRoundsBudget, r.promptContextWindowTokens(event, cfg)/4)
+	budget := min(transcriptBudget(cfg), r.promptContextWindowTokens(event, cfg)/4)
 	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg), budget)
 	build.generation = generation
-	if build.turn.lastIDs != nil {
-		build.turn.latest = max(build.turn.latest, event.Time)
-		if source := messageHistoryDedupeKey(event); source != "" {
-			build.turn.lastIDs[string(llm.RoleUser)+":"+source] = true
-		}
-	}
 	return build
 }
 
@@ -530,11 +586,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 				turnIDs = append(turnIDs, id)
 			}
 			if index < lastTimed {
-				line := newTranscriptLine(message, text, "")
-				// 这一行带着本轮的识图说明，和以后的历史行写法不同。只靠 lastIDs 认，
-				// 不留下来比对，免得下一轮被当成「内容更新」。
-				line.key = ""
-				chatted = append(chatted, line)
+				// 这一行带着本轮的识图说明，和以后的历史行写法不同，只用在本轮。
+				chatted = append(chatted, newTranscriptLine(message, text, ""))
 			} else {
 				texts = append(texts, historyChatlunaTags(text))
 			}
@@ -544,59 +597,55 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	images = dedupeImageParts(images, numberFrom)
 	lastText := strings.Join(texts, "\n\n")
 
-	// 预算只计算一次历史：旧时间线加本轮增量。
-	var rounds []transcriptRound
+	// 本轮要回的消息，回完以后由历史接手，见 transcriptTurn.pending。
+	pending, turnStart := transcriptPending(turn, messages[current])
+	inTurn := func(line transcriptLine) bool {
+		return slices.ContainsFunc(pending, func(item transcriptLine) bool { return item.sameMessage(line) })
+	}
+
+	// 预算只算聊天记录：旧时间线加本轮新增的行。
+	var lines []string
 	sent := map[string]bool{}
-	seen := map[string]bool{}
-	ids := map[string]bool{}
-	lastIDs := map[string]bool{}
-	var shown []transcriptLine
-	sources := map[string]string{}
-	var latest int64
-	var count int
-	var late []transcriptLine
+	next := transcriptTurn{seen: map[string]bool{}, sources: map[string]string{}, ids: map[string]bool{}, lastIDs: map[string]bool{}}
+	shown := recent
 	continued := false
-	if previous != nil && len(previous.rounds) > 0 {
-		fresh, missed, updates := transcriptFreshLines(recent, previous, lastText)
-		var raw []string
-		for _, line := range fresh {
-			raw = append(raw, line.text)
-		}
-		delta := renderReplyTurn(lastText, raw, append(updates, background...), hints)
-		added := llm.EstimateTextTokens(delta.Content)
-		for _, line := range chatted {
-			added += llm.EstimateTextTokens(line.text)
-		}
-		if previous.count+len(fresh)+len(chatted) <= recentLimit &&
-			transcriptRoundsTokens(previous.rounds)+added <= budget {
+	if previous != nil {
+		unrecorded := previous.unrecorded(recent, inTurn, ownLine)
+		shown = mergeTranscriptLines(unrecorded, recent)
+		fresh := transcriptFreshLines(recent, previous, lastText)
+		added := mergeTranscriptLines(unrecorded, fresh.lines)
+		// 窗口已满又和上一轮接不上，中间漏了消息，接着写会让前后两段像是连着说的。
+		gap := !fresh.connected && len(recent) >= recentLimit
+		if !gap && transcriptTokens(previous.lines)+transcriptLinesTokens(added) <= budget {
 			continued = true
-			count = previous.count
-			rounds = append(rounds, previous.rounds...)
-			for line := range previous.seen {
-				seen[line] = true
+			shown = added
+			lines = slices.Clone(previous.lines)
+			next.seen, next.sources = maps.Clone(previous.seen), maps.Clone(previous.sources)
+			next.ids, next.lastIDs = maps.Clone(previous.ids), maps.Clone(previous.lastIDs)
+			next.latest, next.replied = previous.latest, fresh.replied
+			for _, target := range []*map[string]bool{&next.seen, &next.ids, &next.lastIDs} {
+				if *target == nil {
+					*target = map[string]bool{}
+				}
 			}
-			for id := range previous.ids {
-				ids[id] = true
+			if next.sources == nil {
+				next.sources = map[string]string{}
 			}
-			for id := range previous.lastIDs {
-				lastIDs[id] = true
+			// 补录过的下一轮不再重复。原文没有写进时间线，所以不进 ids，以后引用它时照常展开。
+			for _, entry := range fresh.settled {
+				if entry.key != "" {
+					next.sources[entry.key] = entry.text
+				}
+				next.seen[entry.text] = true
 			}
-			latest = previous.latest
-			for key, text := range previous.sources {
-				sources[key] = text
-			}
-			shown, late = fresh, missed
-			background = append(updates, background...)
+			background = append(fresh.updates, background...)
 		}
 	}
 	if !continued {
-		// 重新开始：只带最近一半，留出往后追加的余量。
-		shown = recent[max(0, len(recent)-max(1, recentLimit/2)):]
+		// 重新开始：只带最近一段，留出往后追加的余量。
+		shown = transcriptTail(shown, transcriptRestartBudget(budget))
 	}
-	if len(chatted) > 0 {
-		shown = append(slices.Clone(shown), chatted...)
-		sort.SliceStable(shown, func(i, j int) bool { return shown[i].at < shown[j].at })
-	}
+	shown = mergeTranscriptLines(shown, chatted)
 	for _, message := range stable {
 		sent[message.Content] = true
 	}
@@ -609,28 +658,24 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		hintSeen[hint] = true
 		shownHints = append(shownHints, hint)
 	}
-	// 引用的消息已经在上下文里（前面各轮或本轮更早的一行）时，引用原文不再展开：
+	// 引用的消息已经在上下文里（累积的记录或本轮更早的一行）时，引用原文不再展开：
 	// 12-10 生产里一条长消息先作为聊天记录出现，下一轮被引用时又整段贴了一遍。
+	ids := maps.Clone(next.ids)
 	shownLines := make([]string, 0, len(shown))
 	stickerDescriptions := map[string]string{}
 	for _, entry := range shown {
-		line := entry.text
-		latest = max(latest, entry.at)
-		if entry.key != "" {
-			sources[entry.key] = line
-		}
-		seen[line] = true
-		shownLines = append(shownLines, compactHistoryStickers(transcriptCollapseQuote(line, ids), stickerDescriptions))
-		if id := transcriptLineID(line); id != "" {
+		shownLines = append(shownLines, compactHistoryStickers(transcriptCollapseQuote(entry.text, ids), stickerDescriptions))
+		if id := transcriptLineID(entry.text); id != "" {
 			ids[id] = true
 		}
 	}
-	// 补录过的下一轮不再重复。原文没有写进时间线，所以不进 ids，以后引用它时照常展开。
-	for _, entry := range late {
-		if entry.key != "" {
-			sources[entry.key] = entry.text
-		}
-		seen[entry.text] = true
+	// 只有本轮要回的消息之前的记录定稿。从它起往后的几条下一轮重新取：那时它也在历史里
+	// 了，能和前后的消息按时间排好。
+	settled := len(shown)
+	if index := slices.IndexFunc(shown, func(entry transcriptLine) bool {
+		return turnStart > 0 && entry.at > turnStart || inTurn(entry)
+	}); index >= 0 {
+		settled = index
 	}
 	// 当前消息的引用始终带着作者和原文：只剩 ID 时模型要自己往上翻，2026-12-23 生产里主人
 	// 引用别人问公司内网的话，机器人把内网当成了主人的。存进历史的那份照旧折叠。
@@ -639,16 +684,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if lastText = transcriptCollapseQuote(lastText, ids); lastText != currentText {
 		currentText = transcriptTrimQuotes(currentText)
 	}
-	// 同轮补充也已写进这一轮的「最后消息」。它的正文包在 <same_turn_supplement> 里，
-	// 行首取不到 ID，只能按事件键认。
-	for _, message := range turn {
-		if message.SourceKey != "" {
-			lastIDs[string(message.Role)+":"+message.SourceKey] = true
-		}
-	}
 	for _, id := range turnIDs {
 		ids[id] = true
-		lastIDs[id] = true
 	}
 	var shownBackground, recalled []string
 	var recallIDs map[string]bool
@@ -669,36 +706,158 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		sent[block] = true
 	}
-	// 以消息结构为界，只把原话写入历史。本轮新增的行下次仍按原顺序拼接。
-	lines := make([]string, 0, 2*len(rounds)+len(shownLines))
-	for _, round := range rounds {
-		lines = append(lines, round.lines)
-		if reply := strings.TrimSpace(round.reply); reply != "" {
-			lines = append(lines, ownLine(llm.Message{}, transcriptReplyText(reply)))
-		}
-	}
-	placed := placeTranscriptImages(recentImages, shown, append(lines, shownLines...), len(lines), images)
+	placed := placeTranscriptImages(recentImages, shown, append(slices.Clone(lines), shownLines...), len(lines), images)
 	human := renderReplyTurn(currentText, placed.lines, append(shownBackground, recalled...), shownHints)
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
-
 	out := assembleReplyTranscript(messages[:head], stable, placed, transient, human, messages[current+1:])
-	next := transcriptTurn{
-		count:   count + len(shownLines) - len(chatted) + len(turn) + 1, // turn 已含触发消息和放回记录的几条，另计本轮回复
-		rounds:  append(rounds, transcriptRound{lines: strings.Join(append(shownLines, lastText), "\n\n")}),
-		seen:    seen,
-		sources: sources,
-		latest:  latest,
-		ids:     ids,
-		lastIDs: lastIDs,
+
+	for index, entry := range shown[:settled] {
+		line := shownLines[index]
+		// 补进占位的识图描述以后不会再变，跟着定稿。附原图的那一行仍存占位：原图只发这
+		// 一轮，下一轮没有图还写着「原图附在这条后面」就错了。
+		if placed.described[len(lines)] {
+			line = placed.lines[len(lines)]
+		}
+		next.settle(entry, line)
+		lines = append(lines, line)
 	}
+	next.lines = lines
+	// 没等到历史的旧消息和回复还没定稿就接着等。
+	for _, entry := range shown[settled:] {
+		if entry.carried {
+			next.pending = append(next.pending, entry)
+		}
+	}
+	next.pending = append(next.pending, pending...)
 	return transcriptBuild{messages: out, turn: next}
 }
 
+// settle 记下一条定稿的记录，line 是实际写进去的文字。
+func (turn *transcriptTurn) settle(entry transcriptLine, line string) {
+	turn.latest = max(turn.latest, entry.at)
+	turn.seen[entry.text] = true
+	id := transcriptLineID(entry.text)
+	if id != "" {
+		turn.ids[id] = true
+	}
+	switch {
+	case entry.carried && entry.reply:
+		turn.replied = append(turn.replied, entry.own)
+	case entry.carried:
+		if entry.key != "" {
+			turn.lastIDs[entry.key] = true
+		}
+		if id != "" {
+			turn.lastIDs[id] = true
+		}
+	case entry.key != "":
+		turn.sources[entry.key] = entry.text
+		if line != entry.text && strings.Contains(entry.text, historyImageDescriptionPending) {
+			turn.sources[entry.key] = line
+		}
+	}
+}
+
+// transcriptPending 列出本轮要回的消息（触发消息和同轮补充），并返回其中最早的时间。
+func transcriptPending(turn []llm.Message, current llm.Message) (pending []transcriptLine, start int64) {
+	for _, message := range turn {
+		text := strings.TrimSpace(llmMessageText(message))
+		id := transcriptLineID(text)
+		// 当前消息之后补发的图也在 turn 里，它们各有自己的历史行，不算要回的消息。
+		if text == "" || message.SourceKey == "" && id == "" && text != strings.TrimSpace(llmMessageText(current)) {
+			continue
+		}
+		line := transcriptLine{text: historyChatlunaTags(text), at: message.HistoryTime}
+		if message.SourceKey != "" {
+			line.key = string(message.Role) + ":" + message.SourceKey
+		}
+		pending = append(pending, line)
+		if line.at > 0 && (start == 0 || line.at < start) {
+			start = line.at
+		}
+	}
+	return pending, start
+}
+
+// unrecorded 挑出历史里还没有的触发消息和回复，按缓存的文字补上。inTurn 判断是不是这一轮
+// 正要回的那条：重跑的一轮里触发消息还是它，已经在「# 最后消息」里了。
+func (turn *transcriptTurn) unrecorded(recent []transcriptLine, inTurn func(transcriptLine) bool, ownLine func(llm.Message, string) string) []transcriptLine {
+	var missing []transcriptLine
+	for _, line := range turn.pending {
+		if line.reply {
+			if slices.ContainsFunc(recent, func(item transcriptLine) bool {
+				return item.own != "" && turn.sources[item.key] == "" && (item.at == 0 || item.at >= line.asked) && sameTranscriptReply(item.own, line.own)
+			}) {
+				continue
+			}
+			line.text = ownLine(llm.Message{HistoryTime: line.at, HistoryReplyTo: line.target}, transcriptReplyText(line.own))
+		} else if inTurn(line) || slices.ContainsFunc(recent, line.sameMessage) {
+			continue
+		}
+		line.carried = true
+		missing = append(missing, line)
+	}
+	return missing
+}
+
+// mergeTranscriptLines 按时间合并两段记录，同秒的 a 在前。
+func mergeTranscriptLines(a, b []transcriptLine) []transcriptLine {
+	merged := slices.Concat(a, b)
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].at < merged[j].at })
+	return merged
+}
+
+// transcriptTail 取最近不超过 budget 的几条，至少留一条。
+func transcriptTail(lines []transcriptLine, budget int64) []transcriptLine {
+	start := len(lines)
+	for start > 0 {
+		budget -= llm.EstimateTextTokens(lines[start-1].text)
+		if budget < 0 && start < len(lines) {
+			break
+		}
+		start--
+	}
+	return lines[start:]
+}
+
+func transcriptTokens(lines []string) int64 {
+	var total int64
+	for _, line := range lines {
+		total += llm.EstimateTextTokens(line)
+	}
+	return total
+}
+
+func transcriptLinesTokens(lines []transcriptLine) int64 {
+	var total int64
+	for _, line := range lines {
+		total += llm.EstimateTextTokens(line.text)
+	}
+	return total
+}
+
 type transcriptLine struct {
-	text, key, own string
-	at             int64
+	text, key string
+	at        int64
+	// own 是机器人自己这条发言的正文，别人的为空。
+	own string
+	// reply 标出还没进历史的回复，target 是回复对象，asked 是触发消息的时间。
+	reply  bool
+	target string
+	asked  int64
+	// carried 表示历史里还没有这条，用的是缓存的文字。
+	carried bool
+}
+
+// sameMessage 按事件键或消息号认同一条消息。
+func (line transcriptLine) sameMessage(other transcriptLine) bool {
+	if line.key != "" && line.key == other.key {
+		return true
+	}
+	id := transcriptLineID(line.text)
+	return id != "" && id == transcriptLineID(other.text) && (line.own == "") == (other.own == "")
 }
 
 func newTranscriptLine(message llm.Message, text, own string) transcriptLine {
@@ -804,61 +963,107 @@ func transcriptReplyText(text string) string {
 }
 
 // transcriptReplyKey 认同一句回复：发出去时可能在逗号处拆成几条气泡，群历史里
-// 是换行，上一轮记的是逗号。历史那份还去掉了 www，两边都清一次再比。12-14 生产里同一句因此在上下文里出现了两遍。
+// 是换行，缓存的是逗号。历史那份还去掉了 www，表情符号也可能换了写法，都去掉再比。
+// 12-14 生产里同一句因此在上下文里出现了两遍。
 func transcriptReplyKey(text string) string {
-	return strings.Map(func(char rune) rune {
-		if unicode.IsSpace(char) || unicode.IsPunct(char) {
+	text = transcriptReplyText(stripOwnHistoryLaugh(text))
+	key := strings.Map(func(char rune) rune {
+		if unicode.IsSpace(char) || unicode.IsPunct(char) || unicode.IsSymbol(char) || unicode.Is(unicode.M, char) || unicode.Is(unicode.Cf, char) {
 			return -1
 		}
 		return char
-	}, transcriptReplyText(stripOwnHistoryLaugh(text)))
+	}, text)
+	if key == "" {
+		return strings.TrimSpace(text) // 整句都是表情符号
+	}
+	return key
 }
 
-// 续接时跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
+// transcriptReplyFragment 是一条气泡至少多长，才能凭「是那句回复的一段」认出来。
+const transcriptReplyFragment = 4
+
+// sameTranscriptReply 判断历史里的一条发言是不是那次回复，或拆开发出的其中一段。
+func sameTranscriptReply(recorded, reply string) bool {
+	a, b := transcriptReplyKey(recorded), transcriptReplyKey(reply)
+	if a == b {
+		return true
+	}
+	if len([]rune(a)) > len([]rune(b)) {
+		a, b = b, a
+	}
+	return len([]rune(a)) >= transcriptReplyFragment && strings.Contains(b, a)
+}
+
+// transcriptFresh 是本轮新出现的记录。
+type transcriptFresh struct {
+	lines []transcriptLine
+	// settled 是不写进时间线、但要记成已出现的行：本轮补录的，和已按缓存正文写过的回复。
+	// 不记的话之后每轮都会再出现一次。
+	settled []transcriptLine
+	updates []string
+	replied []string
+	// connected 表示窗口里还有上一轮见过的消息。
+	connected bool
+}
+
+// transcriptFreshLines 跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
 // 迟到的记录和更新只能补充背景，不能越过上一轮的时间重新成为最近消息。
-// late 是本轮补录的行，调用方要记成已出现，否则之后每轮都会再补一次。
-func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, lastText string) (fresh, late []transcriptLine, updates []string) {
-	start := 0
-	for index, line := range recent {
-		if previous.sources[line.key] != "" || previous.seen[line.text] || previous.ids[transcriptLineID(line.text)] || previous.lastIDs[line.key] {
-			start = index
-			break
-		}
-	}
-	replies := map[string]bool{}
-	for _, round := range previous.rounds {
-		if reply := strings.TrimSpace(round.reply); reply != "" {
-			replies[transcriptReplyKey(reply)] = true
-		}
-	}
-	for _, line := range recent[start:] {
+func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, lastText string) transcriptFresh {
+	fresh := transcriptFresh{replied: slices.Clone(previous.replied)}
+	start := slices.IndexFunc(recent, func(line transcriptLine) bool {
+		return previous.sources[line.key] != "" || previous.seen[line.text] || previous.ids[transcriptLineID(line.text)] || previous.lastIDs[line.key] ||
+			slices.ContainsFunc(previous.pending, line.sameMessage)
+	})
+	fresh.connected = start >= 0
+	for _, line := range recent[max(0, start):] {
 		id := transcriptLineID(line.text)
 		old, seen := previous.sources[line.key]
-		trigger := previous.lastIDs[line.key] || previous.lastIDs[id]
-		if seen || trigger {
+		if seen || previous.lastIDs[line.key] || previous.lastIDs[id] {
 			full := id != "" && strings.Contains(lastText, replyMarkerFor(id))
-			if update := transcriptImageUpdate(line.text, id, old, full); update != "" {
-				updates = append(updates, update)
-			} else if text := transcriptCollapseQuote(line.text, previous.ids); seen && old != line.text && transcriptBody(transcriptCollapseQuote(old, previous.ids)) != transcriptBody(text) {
+			// 已经写着描述的不用再补，除非现在引用了它、要给全文。
+			described := strings.Contains(old, "</image>") && !strings.Contains(old, historyImageDescriptionPending)
+			if update := transcriptImageUpdate(line.text, id, old, full); update != "" && (full || !described) {
+				fresh.updates = append(fresh.updates, update)
+			} else if text := transcriptCollapseQuote(line.text, previous.ids); seen && old != line.text && !sameTranscriptBody(transcriptCollapseQuote(old, previous.ids), text, described) {
 				// 引用的原消息已在上下文里时只比本条正文，引用块里的描述补上不算内容更新。
 				if !full {
 					text = transcriptMediaPreview(text, id)
 				}
-				updates = append(updates, "早前消息的内容更新：\n"+text)
+				fresh.updates = append(fresh.updates, "早前消息的内容更新：\n"+text)
 			}
 			continue
 		}
-		if ((line.key == "" || previous.sources == nil) && previous.seen[line.text]) || (line.own != "" && replies[transcriptReplyKey(line.own)]) {
+		if (line.key == "" || previous.sources == nil) && previous.seen[line.text] {
 			continue
+		}
+		if line.own != "" {
+			if index := slices.IndexFunc(fresh.replied, func(reply string) bool { return sameTranscriptReply(line.own, reply) }); index >= 0 {
+				// 整句对上就算认领完，以后再说同一句是新的一条。
+				if transcriptReplyKey(line.own) == transcriptReplyKey(fresh.replied[index]) {
+					fresh.replied = slices.Delete(fresh.replied, index, index+1)
+				}
+				fresh.settled = append(fresh.settled, line)
+				continue
+			}
 		}
 		if line.at > 0 && line.at < previous.latest {
-			late = append(late, line)
-			updates = append(updates, "早前消息补录：\n"+line.text)
+			fresh.settled = append(fresh.settled, line)
+			fresh.updates = append(fresh.updates, "早前消息补录：\n"+line.text)
 			continue
 		}
-		fresh = append(fresh, line)
+		fresh.lines = append(fresh.lines, line)
 	}
-	return fresh, late, updates
+	return fresh
+}
+
+// sameTranscriptBody 比两行的正文。described 表示图片描述已经给过，换一种说法不算更新。
+func sameTranscriptBody(old, text string, described bool) bool {
+	old, text = transcriptBody(old), transcriptBody(text)
+	if described {
+		old = transcriptImagePattern.ReplaceAllString(old, "<image message_id=$1/>")
+		text = transcriptImagePattern.ReplaceAllString(text, "<image message_id=$1/>")
+	}
+	return old == text
 }
 
 func transcriptBody(line string) string {
@@ -872,7 +1077,7 @@ func transcriptBody(line string) string {
 // 「[12-10 02:33:14 #ID]」，「最后消息」是带年份和星期的长写法，同样以「#ID]」结尾）。
 var transcriptLineIDPattern = regexp.MustCompile(`^\[[^\]\n]*#([^\s\]]+)\]`)
 
-// transcriptEarlierRecallFresh 去掉召回块里已经在上下文里的消息（前面各轮的聊天记录、
+// transcriptEarlierRecallFresh 去掉召回块里已经在上下文里的消息（累积的聊天记录、
 // 最后消息、本轮已召回的），剩下的消息 ID 记进 ids；一条不剩时返回空。每条消息以带时间的
 // 行首开头，正文里的换行和引用跟着它走；没有消息 ID 的认不出发没发过，照留。
 func transcriptEarlierRecallFresh(block string, ids map[string]bool) string {
@@ -964,18 +1169,6 @@ func transcriptTrimQuotes(text string) string {
 		}
 		return strings.TrimRight(cut, "\n ") + "…" + end
 	})
-}
-
-// transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一），
-// 聊天记录很长、还没到条数上限时兜底。超过就重新开始，缓存断一次。
-const transcriptRoundsBudget int64 = 32000
-
-func transcriptRoundsTokens(rounds []transcriptRound) int64 {
-	var total int64
-	for _, round := range rounds {
-		total += llm.EstimateTextTokens(round.lines) + llm.EstimateTextTokens(round.reply)
-	}
-	return total
 }
 
 // ownReplyText 认出机器人以前发出的一次回复（纯文本，或只含 send 调用的那种），

@@ -221,10 +221,10 @@ func TestReplyTurnImagesFollowMessageTimes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := buildTranscriptContext(append(turn, trigger), transcriptOwnLine, nil, 1, transcriptRoundsBudget)
+	build := buildTranscriptContext(append(turn, trigger), transcriptOwnLine, nil, 1, transcriptBudget(BotConfig{}))
 	human := build.messages[len(build.messages)-1]
-	if !build.turn.lastIDs[current.MessageID] {
-		t.Fatalf("lost trigger ID: %v", build.turn.lastIDs)
+	if !slices.ContainsFunc(build.turn.pending, func(line transcriptLine) bool { return line.key == "user:"+messageHistoryDedupeKey(current) }) {
+		t.Fatalf("lost trigger: %v", build.turn.pending)
 	}
 	events := []MessageEvent{early, current, same, late}
 	if len(human.Parts) != 1+2*len(events) {

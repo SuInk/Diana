@@ -454,6 +454,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			// 和用户行一样用这份历史的原始事件，合并气泡时留首条的时间和消息号。
 			if message.Role == llm.RoleAssistant {
 				message.HistoryPrefix = historyLinePrefix(item)
+				message.HistoryReplyTo = historyReplyTarget(item)
 			}
 			stable = append(stable, message)
 		}
@@ -558,6 +559,10 @@ func canCoalesceHistoryReplyEntry(prevAssistant, prevTool llm.Message, prevItem 
 		return false
 	}
 	if strings.TrimSpace(prevItem.Initiative) != strings.TrimSpace(nextItem.Initiative) {
+		return false
+	}
+	// 接连回两个人的两句话并成一条，后一句就只剩前一句的消息号和回复对象了。
+	if !prevItem.ReplyTarget.same(nextItem.ReplyTarget) {
 		return false
 	}
 	if prevItem.Time > 0 && nextItem.Time > 0 {

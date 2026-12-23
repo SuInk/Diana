@@ -47,7 +47,7 @@ func TestTranscriptStripsOnlyOwnLaugh(t *testing.T) {
 		})
 	}
 	first := build("接着说")
-	first.turn.setReply("新回复www")
+	first.turn.setReply("新回复www", "", 0)
 	r.transcriptTurns.putUndoable(nil, key, first.generation, first.turn)
 	next := r.transcriptContext(key, event, cfg, []llm.Message{
 		{Role: llm.RoleAssistant, Content: "新回复www", Priority: llm.MessagePriorityHistory, SourceKey: "3", HistoryTime: 501},

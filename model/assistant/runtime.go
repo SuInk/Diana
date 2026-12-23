@@ -2707,8 +2707,8 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		}
 		attemptCtx, transcriptUndo := withTranscriptUndo(r.directReplyAttemptContext(replyCtx))
 		reply, err = r.replyTo(attemptCtx, attemptEvent, text)
-		// 这一版没发出去就撤回它写的续接记录，否则重来的那一版（和以后几轮）会以为
-		// 它已经回过了。纯静默轮本身不写续接记录，这里只撤回异常/重跑写入的记录。
+		// 这一版没发出去就撤回它记的回复，否则重来的那一版（和以后几轮）会以为
+		// 它已经回过了。静默轮本来就没记回复，不用撤。
 		var silentFinish *modelSilentFinishError
 		if err != nil && !errors.As(err, &silentFinish) {
 			r.rollbackTranscriptTurn(transcriptUndo)
@@ -4177,7 +4177,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			prompt.messages = slices.Concat(prompt.messages[:start], fallback, prompt.messages[start+prompt.dependencyCount:])
 			prompt.dependencyCount = len(fallback)
 			// 「没收到图片」那版没发出去，别让重来的这一版续接在它后面。
-			r.rollbackTranscriptTurn(transcriptUndoFromContext(ctx))
+			r.rewindTranscriptTurn(transcriptUndoFromContext(ctx))
 			reply, err = runReply()
 		}
 	}
@@ -4832,17 +4832,17 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	}
 	if transcriptKey != "" && err == nil && !detached {
 		// 转过后台的一轮不记：中间可能已经有新的一轮记过了，拿组装时的旧底子写回去会盖掉它。
-		// 照 chatluna：发出了回复才记进累积的各轮；静默的一轮不记，下一轮仍接着更早那一轮。
+		// 静默的一轮只记读过的聊天记录，不记回复。不记的话下一轮要从更早的位置重排。
 		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
 		// rollbackTranscriptTurn 撤回。
+		if turn, _ := ctx.Value(sessionTurnHeldKey{}).(*sessionTurn); turn != nil {
+			transcript.turn.epoch = turn.epoch
+		}
 		silentWithoutDelivery := resp.Silent && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
 		if !silentWithoutDelivery && resp.Text != "" {
-			if turn, _ := ctx.Value(sessionTurnHeldKey{}).(*sessionTurn); turn != nil {
-				transcript.turn.epoch = turn.epoch
-			}
-			transcript.turn.setReply(resp.Text)
-			r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
+			transcript.turn.setReply(resp.Text, replyTargetOf(event).label(), r.outboundEventTime(event, 0))
 		}
+		r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
 	}
 	if err != nil {
 		return "", err
@@ -7570,6 +7570,9 @@ func (r *Runtime) rememberOutgoingWithMessageIDAndTime(ctx context.Context, sour
 	}
 	event.PushKind = subscriptionPushKindFromContext(ctx)
 	event.Initiative = proactiveInitiativeFromContext(ctx)
+	if event.PushKind != "" || event.Initiative != "" {
+		event.ReplyTarget = nil
+	}
 	r.rememberSharedReply(source, msg, strings.TrimSpace(messageID))
 	if event.PushKind == "" {
 		event.ToolCalls = replyToolTraceFromContext(ctx).take()
@@ -7660,6 +7663,7 @@ func (r *Runtime) outgoingHistoryEvent(source MessageEvent, msg OutgoingMessage)
 		Outbound:                 true,
 		SemanticSourceMessageID:  source.SemanticSourceMessageID,
 		SemanticSourceMessageIDs: append([]string(nil), source.SemanticSourceMessageIDs...),
+		ReplyTarget:              replyTargetOf(source),
 	}
 	if source.Kind != EventKindGroup {
 		event.Kind = EventKindPrivate

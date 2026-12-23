@@ -538,6 +538,10 @@ func (s *identityPrivacyScope) registerEvent(event MessageEvent) {
 	s.register(event.OperatorID, "user")
 	s.register(event.GroupID, "group")
 	s.registerMessageID(event.MessageID)
+	if event.ReplyTarget != nil {
+		s.register(event.ReplyTarget.UserID, "user")
+		s.registerMessageID(event.ReplyTarget.MessageID)
+	}
 	if event.Quoted != nil {
 		s.register(event.Quoted.UserID, "user")
 		s.register(event.Quoted.GroupID, "group")

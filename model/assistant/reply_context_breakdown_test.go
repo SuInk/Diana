@@ -202,7 +202,7 @@ func TestReplyContextTranscriptCountsMaskedSectionsAndMediaOnce(t *testing.T) {
 				{Type: llm.ContentPartImageURL, ImageURL: "https://example.org/cat.jpg", Detail: "low"},
 			}},
 			{Role: llm.RoleSystem, Content: "补充说明", TrailingSystem: true},
-		}, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+		}, transcriptOwnLine, nil, 40, transcriptBudget(BotConfig{}))
 		return newSecretPrivacyScope("test-salt", nil).protectRequest(llm.GenerateRequest{Messages: build.messages})
 	}
 	var store replyContextStore

@@ -70,7 +70,7 @@ func TestReplyRetrieval(t *testing.T) {
 				messages = append(messages, llm.Message{Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityMemory})
 			}
 			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: tc.query, Priority: llm.MessagePriorityCurrent})
-			build := buildTranscriptContext(messages, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+			build := buildTranscriptContext(messages, transcriptOwnLine, nil, 39, transcriptBudget(BotConfig{}))
 			body := transcriptText(build)
 			if strings.Contains(body, "烤鱼") || strings.Contains(body, earlierRecallPromptPrefix) != (tc.memory != "") || !strings.Contains(body, tc.memory) ||
 				(tc.correction != "" && strings.Index(body, tc.correction) <= strings.Index(body, tc.memory)) ||
