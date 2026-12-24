@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bucketDailyCosts, displayToUSD, formatMoney, formatUnitPrice, projectPeriodSpend, resolveBillingRange, usdToDisplay } from "./billing.ts";
+import { bucketDailyCosts, displayToUSD, formatMoney, formatUnitPrice, projectPeriodSpend, resolveBillingRange, usageMetricValue, usageTokens, usdToDisplay } from "./billing.ts";
 
 const usd = { currency: "USD", cny_per_usd: 7.2 };
 const cny = { currency: "CNY", cny_per_usd: 7 };
@@ -59,4 +59,15 @@ test("三个月以内按天出柱，更长按周从末尾往前合并", () => {
   // 100 = 2 + 14×7：凑不满一周的是最早那根，最近一周完整。
   assert.deepEqual([weekly[0].days, weekly[0].partial, weekly[0].total_micros, weekly[0].plan_reference_micros, weekly[0].label], [2, true, 2, 2, "d0 ~ d1"]);
   assert.deepEqual([weekly[14].days, weekly[14].partial, weekly[14].calls, weekly[14].label], [7, false, 14, "d93 ~ d99"]);
+});
+
+test("总 Token 是输入加输出，缓存命中不重复计；柱状图按口径取值", () => {
+  const day = { day: "2026-03-01", total_micros: 9, plan_reference_micros: 0, calls: 1, input_tokens: 300, output_tokens: 20, cached_input_tokens: 250 };
+  assert.equal(usageTokens(day), 320);
+  assert.equal(usageTokens(undefined), 0);
+  assert.equal(usageMetricValue(day, "tokens"), 320);
+  assert.equal(usageMetricValue(day, "cost"), 9);
+  // 按周合并后的柱子同样能按 Token 取值。
+  const weekly = bucketDailyCosts(Array.from({ length: 100 }, () => day));
+  assert.equal(usageMetricValue(weekly[14], "tokens"), 320 * 7);
 });

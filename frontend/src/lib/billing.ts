@@ -100,6 +100,18 @@ export function resolveBillingRange(key: BillingRangeKey, now = new Date(), cust
 export interface DailyCost { day: string; total_micros: number; plan_reference_micros: number; calls: number; input_tokens: number; output_tokens: number }
 export interface CostBucket extends DailyCost { label: string; end: string; days: number; partial: boolean }
 
+/** 每日柱状图的口径。 */
+export type UsageMetric = "cost" | "tokens";
+
+/** 总 Token = 输入 + 输出；缓存命中已包含在输入里，不再加一遍。 */
+export function usageTokens(amount?: { input_tokens: number; output_tokens: number }): number {
+  return amount ? amount.input_tokens + amount.output_tokens : 0;
+}
+
+export function usageMetricValue(item: DailyCost, metric: UsageMetric): number {
+  return metric === "tokens" ? usageTokens(item) : item.total_micros;
+}
+
 /**
  * 柱状图的柱子：三个月以内一天一根，更长按周合并，免得几百根柱子挤成一条。
  * 按周时从区间末尾往前切，最近一周总是完整的；凑不满 7 天的只会是最早那根，标成 partial，

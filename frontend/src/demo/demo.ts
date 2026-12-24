@@ -1801,14 +1801,14 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
       settings: demoBillingSettings, from, to, today: demoBillingTotal(todayAmount), month: demoBillingTotal(month), window: demoBillingTotal(window), daily: daily.map(demoBillingTotal),
       by_model: window.calls ? demoBillingRanked([
         ...demoBillingModels.map((item) => ({ ...slice(item.model, item.share), plan_calls: 0, plan_reference_micros: 0, ...(item.price ? { unpriced_calls: 0 } : { cost_micros: 0, unpriced_calls: Math.round(window.calls * item.share) }) })),
-        { ...slice("k3", 0), calls: window.plan_calls, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros }
+        { key: "k3", ...demoBillingAmount(0, window.plan_calls), unpriced_calls: 0, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros }
       ]) : [],
       by_group: window.calls ? demoBillingRanked(demoBillingGroups.map((item) => slice(`${item.profile_id}\u0000${item.group_id}`, item.share, { profile_id: item.profile_id, platform: item.platform, group_id: item.group_id }))) : [],
       by_purpose: window.calls ? demoBillingRanked(demoBillingPurposes.map(([purpose, share]) => slice(purpose, share))) : [],
       by_provider: window.calls ? demoBillingRanked([
         { ...slice("demo-relay", 0.71, { name: "演示中转站" }), plan_calls: 0, plan_reference_micros: 0 },
         { ...slice("demo-official", 0.24, { name: "演示官方直连" }), plan_calls: 0, plan_reference_micros: 0 },
-        { ...slice("demo-kimi", 0, { name: "演示编程套餐" }), calls: window.plan_calls, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros },
+        { key: "demo-kimi", name: "演示编程套餐", ...demoBillingAmount(0, window.plan_calls), unpriced_calls: 0, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros },
         { ...slice("", 0.05), plan_calls: 0, plan_reference_micros: 0 }
       ]) : [],
       by_profile: window.calls ? demoBillingRanked([slice("bot-onebot", 0.86, { profile_id: "bot-onebot" }), slice("bot-telegram", 0.14, { profile_id: "bot-telegram" })]) : []
