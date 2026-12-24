@@ -928,6 +928,12 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		if semantic := t.runtime.semanticSearchEvents(ctx, t.event, query, MessageHistoryVectorQuery{
 			FromTime: page.From, ThroughTime: page.Through, CrossSession: crossGroup, ExtraSessionPrefixes: extraPrefixes, Sessions: visibleSessions,
 		}); len(semantic) > 0 {
+			// 向量检索不认发言人条件，查某个人时把别人的话去掉。
+			if len(senders) > 0 {
+				semantic = slices.DeleteFunc(semantic, func(event MessageEvent) bool {
+					return !containsTrimmed(senders, event.UserID)
+				})
+			}
 			matched = mergeSearchResultsRRF(matched, semantic, limit)
 			matched = t.expandSemanticConversationWindows(ctx, matched, semantic, page.From, page.Through, senders, crossGroup, limit)
 			total = max(total, len(matched))
