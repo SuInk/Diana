@@ -46,14 +46,15 @@ func TestProactiveReplyTranscriptNumbersBurst(t *testing.T) {
 		`[8秒前 #m2] Bob（u2）[burst=2]: 那你帮我看看` + "\n",
 		`[刚刚] Carol[current]: 重启试试`,
 		`burst_k: {"reason":`,
-		`是不是在跟本人（嘉然）说话`,
+		`"directed": true 或 false, "expects_reply": true 或 false}`,
+		`是不是在跟本人（嘉然）说话、是不是在等本人回应`,
 		`只标了 [reply:某人]、[at:某人] 而没有 [reply:you]、[at:you] 的是在找别人`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("对话稿缺 %q：\n%s", want, got)
 		}
 	}
-	if strings.Index(got, `burst_k: {"reason":`) > strings.Index(got, `"directed": true 或 false}`) {
+	if strings.Index(got, `burst_k: {"reason":`) > strings.Index(got, `"directed": true 或 false`) {
 		t.Fatalf("burst_k 格式示例应把 reason 放在 directed 之前，避免非思考模型先拍板再圆场：\n%s", got)
 	}
 	payload.Candidates = nil
@@ -1327,6 +1328,32 @@ func TestSplitBurstRepliesSelectsChatInBurstTarget(t *testing.T) {
 	}
 	if len(primary.burstPeers) != 1 || primary.burstPeers[0].Event.MessageID != "m2" || !primary.burstPeers[0].Event.routingDirected {
 		t.Fatalf("coexistence peers=%#v, want directed m2", primary.burstPeers)
+	}
+}
+
+// 合并评分里没在等回应的连发不单独拉起回复；闲聊分达标、又被选为插话目标时才接，仍记成在跟它说话。
+func TestSplitBurstRepliesAsideNeedsChatScore(t *testing.T) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	now := time.Now()
+	burst := []proactiveReplyCandidate{{Event: debounceTestEvent("m1", "u1", "恶心啊", now.Add(-time.Second)), Text: "恶心啊"}}
+	current := debounceTestEvent("m2", "u2", "晚上吃啥", now)
+	yes, no, score := true, false, 0.8
+	ratings := participationRatings{
+		Relevance: participationRelevance{Directed: &no, Reason: "问别人"},
+		ChatIn:    participationRating{Score: &score, Reason: "接着吐槽", Target: "burst_1"},
+		Burst:     map[int]participationRelevance{1: {Directed: &yes, ExpectsReply: &no, Reason: "接机器人的话吐槽"}},
+	}
+	routed, _, _, allowed := runtime.splitBurstReplies(current, "晚上吃啥", burst, ratings, false)
+	if allowed {
+		t.Fatalf("没在等回应的连发不该必回：%s", routed.MessageID)
+	}
+	if !strings.Contains(routed.routingReason, "没在等回应") {
+		t.Fatalf("日志没写明为什么没回：%s", routed.routingReason)
+	}
+	current.proactiveReply, current.chatInReply = true, true
+	routed, _, _, allowed = runtime.splitBurstReplies(current, "晚上吃啥", burst, ratings, true)
+	if !allowed || routed.MessageID != "m1" || !routed.chatInReply || !routed.routingDirected || len(routed.burstPeers) != 0 {
+		t.Fatalf("primary=%s allowed=%v chatIn=%v directed=%v peers=%d", routed.MessageID, allowed, routed.chatInReply, routed.routingDirected, len(routed.burstPeers))
 	}
 }
 

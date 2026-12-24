@@ -2,15 +2,16 @@
 
 机器人设置的「接话设置」和群管理里有三项，决定没被直接叫到时机器人开不开口。完整的判断流程和流程图见文档站[链路 · 主动接话](https://suink.github.io/Diana/pipeline#proactive)。
 
-- **触发模式**（`participation.trigger_mode`）：`semantic` 语义判断走下面的接话评分；[概率触发](rule-trigger.md)可自动调整概率（`rules`）或使用固定概率（`random`）；`mention` 仅 @ 和提及，只回应 @、引用回复和命中的称呼，从不主动闲聊，默认也不调用接话模型；开了「回复后继续判断」（`mention_followup_enabled`）后，机器人在本群说话后 `mention_followup_minutes` 分钟内、或之后头 `mention_followup_messages` 条消息里（填 0 的那项不算，两项都没填按 30 分钟、3 条），没点名的消息按闲聊关闭的语义判断评一次，判为在跟机器人说话才回。
+- **触发模式**（`participation.trigger_mode`）：`semantic` 语义判断走下面的接话评分；[概率触发](rule-trigger.md)可自动调整概率（`rules`）或使用固定概率（`random`）；`mention` 仅 @ 和提及，只回应 @、引用回复和命中的称呼，从不主动闲聊，默认也不调用接话模型；开了「回复后继续判断」（`mention_followup_enabled`）后，机器人在本群说话后 `mention_followup_minutes` 分钟内、或之后头 `mention_followup_messages` 条消息里（填 0 的那项不算，两项都没填按 30 分钟、3 条），没点名的消息按闲聊关闭的语义判断评一次，判为在跟机器人说话、又在等它回应才回。
 - **主动闲聊**（六档，`participation.chat_level`）：没人叫它时多愿意插话。
 - **合并判断** 在语义判断模式下将多条群消息一起评分，减少模型调用和 Token 消耗。
 
 ## 模型怎么打分
 
-接话模型对每条候选只回答两件事，各带一句理由：
+接话模型对每条候选回答下面几项，相关度和闲聊各带一句理由：
 
 - `relevance.directed`：是不是明确在跟机器人说话，只有是或否。这种问题给 0–1 的分数，模型会在 0.45 和 0.55 之间摇摆，程序再拿门槛去切，同一类消息这次回下次不回，所以不打分。
+- `relevance.expects_reply`：在跟机器人说话时，对方是不是在等它回应。提问、追问、要它做事、质疑或纠正它、回答它刚问的问题算在等；顺着它的话吐槽、感叹、附和、玩笑或说自己的看法不算。模型没填按在等处理。
 - `chat_in.score`：0–1 的闲聊适合度。锚点是：0.00 对方要求停止、同一内容已回答、机械循环或原样复读；0.10 两人私聊、争执或已有人在答；0.30 普通闲聊，插话可有可无；0.50 顺着话题接一句自然但不必要；0.70 有开放邀请或明显的梗；0.90 群里明确抛出「有人知道吗」「求推荐」，或机器人刚被调侃、不接反而奇怪。
 
 默认打分口径如下，这几段都能在提示词覆盖里改（键名 `routing.participation.*`，见[提示词覆盖](prompt-overrides.md)）：
@@ -23,9 +24,11 @@
 
 放行规则：
 
-1. `directed=false` 且 `chat_in=0` 表示对方在叫停或正在机械循环，直接不回，「完全不限制」档也不越过。
-2. `directed=true`：放行。
-3. 否则看闲聊：分数达到档位门槛、并且冷却已过，才放行。
+1. 没有 `directed` 和 `expects_reply` 同时为 `true`、且 `chat_in=0`，表示对方在叫停或正在机械循环，直接不回，「完全不限制」档也不越过。
+2. `directed=true` 且 `expects_reply=true`：放行。@、引用和点名在评分之前就直接触发，不走这里。
+3. 否则（包括顺着机器人的话随口吐槽的）看闲聊：分数达到档位门槛、并且冷却已过，才放行。
+
+顺着机器人的话随口吐槽的，还要看时机。10 分钟内机器人已经发出的没人在等的回复（主动插话和接吐槽都算）记轮数：头一轮不加门槛，之后每多一轮，这类吐槽要的闲聊分提高 0.15。例如「适度参与」接过 1 轮仍要 0.50，接过 2 轮要 0.65，3 轮要 0.80。有人 @、引用、点名或追问，机器人回过之后重新算。群友之间的话题要不要插话仍只看档位，「完全不限制」档不加。轮数只存在内存里，重启后从头算；没接的原因写在日志的 `reason` 里。
 
 | 档位 | 界面名称 | 闲聊分门槛 |
 | --- | --- | --- |
@@ -42,7 +45,7 @@
 
 ## 旧配置
 
-原来的「回应提问」开关已去掉：语义判断总会回应 `directed=true` 的消息。旧配置里 `relevance_level=off` 且闲聊关的读成 `mention`，只关 `relevance_level` 的按语义判断执行。没有 `chat_level` 的旧配置按原来的主动程度折算：关闭 → `mention`；低 / 中 / 高分别对应闲聊档 `low` / `medium` / `high`；极高对应 `always`。旧的五维数值、`relevance_threshold` / `substance_threshold`（0–100）只在上游还按旧 `should_reply` JSON 格式回答时才生效，新格式的评分不再读它们。`proactive_reply_threshold` 仅保留为[发送前审核](https://suink.github.io/Diana/pipeline#audit)里主动回复的发送置信度门槛，不是接话门槛。
+原来的「回应提问」开关已去掉：语义判断总会回应在跟机器人说话、又在等它回应的消息。旧配置里 `relevance_level=off` 且闲聊关的读成 `mention`，只关 `relevance_level` 的按语义判断执行。没有 `chat_level` 的旧配置按原来的主动程度折算：关闭 → `mention`；低 / 中 / 高分别对应闲聊档 `low` / `medium` / `high`；极高对应 `always`。旧的五维数值、`relevance_threshold` / `substance_threshold`（0–100）只在上游还按旧 `should_reply` JSON 格式回答时才生效，新格式的评分不再读它们。`proactive_reply_threshold` 仅保留为[发送前审核](https://suink.github.io/Diana/pipeline#audit)里主动回复的发送置信度门槛，不是接话门槛。
 
 群级发言偏好为空时整组跟随机器人。发言档位不影响消息分条、合并转发、账号安全审核以及 RSS 订阅通知。`proactive_reply_route` 日志记录两项评分与理由、生效档位、是否放行、是否重问过和原始输出。分数是模型对语义的判断，程序校验范围与门槛，不能保证模型本身评分准确。
 
