@@ -123,6 +123,21 @@ func TestMemoryEntityIndexContextAggregatesAndCaches(t *testing.T) {
 				UpdatedAt:       now,
 			},
 			{
+				ID:              "m-summary",
+				ScopeKey:        "bot-1:group:20001",
+				Key:             "summary.group",
+				Kind:            MemoryKindSummary,
+				Entity:          "本群",
+				Content:         "当天的聊天流水不应进入常驻索引。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.9,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now,
+				UpdatedAt:       now,
+			},
+			{
 				ID:              "m-fact-low",
 				ScopeKey:        "bot-1:group:20001",
 				Key:             "fact.low",
@@ -164,6 +179,9 @@ func TestMemoryEntityIndexContextAggregatesAndCaches(t *testing.T) {
 	}
 	if strings.Contains(index, "路人甲") {
 		t.Fatalf("low-importance item should not appear in entity index: %q", index)
+	}
+	if strings.Contains(index, "聊天流水") {
+		t.Fatalf("summaries should not appear in entity index: %q", index)
 	}
 	// 同群换人说话应命中同一份缓存，保证前缀稳定。
 	otherSpeaker := groupEvent
@@ -228,7 +246,27 @@ func TestMemoryEntityIndexRejectsStaleFillAfterCorrection(t *testing.T) {
 	}
 	cache.set("group", "新说法", now, current)
 	cache.invalidateChanged([]StructuredMemoryItem{{Kind: MemoryKindSummary, Status: MemoryStatusForgotten}})
+	if _, ok, _ := cache.get("group", now); !ok {
+		t.Fatal("索引不收摘要，摘要变化不该清空缓存")
+	}
+	cache.invalidateChanged([]StructuredMemoryItem{{Kind: MemoryKindFact, Status: MemoryStatusForgotten}})
 	if _, ok, _ := cache.get("group", now); ok {
-		t.Fatal("已删除的摘要仍在索引中")
+		t.Fatal("已删除的事实仍在索引中")
+	}
+}
+
+// 常驻资料放不下时断在句末，不留半句；第一句就超长时才断在逗号并加省略号。
+func TestEntityIndexSummaryEndsAtSentence(t *testing.T) {
+	long := strings.Repeat("很长的说明", 30)
+	for name, tc := range map[string]struct{ in, want string }{
+		"放得下原样保留":  {"群里管深夜食堂那家店叫老地方，\n不是指某个人", "群里管深夜食堂那家店叫老地方， 不是指某个人"},
+		"断在最后一个整句": {"群里的老梗，指周五开黑。不是真的打牌。" + long, "群里的老梗，指周五开黑。不是真的打牌。"},
+		"分号也算一句":   {"可能是在叫你；" + long, "可能是在叫你"},
+		"没有整句断在逗号": {"群里的老梗，指周五晚上开黑，" + long, "群里的老梗，指周五晚上开黑…"},
+		"没有标点按字数断": {long, string([]rune(long)[:memoryEntityIndexLineMaxRunes]) + "…"},
+	} {
+		if got := entityIndexSummary(tc.in); got != tc.want {
+			t.Errorf("%s = %q, want %q", name, got, tc.want)
+		}
 	}
 }

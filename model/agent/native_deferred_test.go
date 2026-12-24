@@ -63,12 +63,12 @@ func TestNativeDeferredToolsMoveOnlyListedToolsToCatalog(t *testing.T) {
 		}
 	}
 	prompt := runner.ResidentFootprint().SystemPrompt
-	for _, want := range []string{"- rare(" + catalogSignatureOverflow + "): 管理少用的东西", "- page(", "tabs_close：关闭标签页"} {
+	for _, want := range []string{nativeCatalogHeader, "- rare: 管理少用的东西", "- page", "tabs_close：关闭标签页"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("catalog lacks %q:\n%s", want, prompt)
 		}
 	}
-	for _, unwanted := range []string{"很长的补充说明", "not_registered", "- common"} {
+	for _, unwanted := range []string{"很长的补充说明", "not_registered", "- common", catalogSignatureOverflow} {
 		if strings.Contains(prompt, unwanted) {
 			t.Fatalf("catalog must not contain %q:\n%s", unwanted, prompt)
 		}
@@ -226,5 +226,74 @@ func TestDeferredExceptResidentKeepsUserChoices(t *testing.T) {
 	}
 	if got := registry.DeferredExceptResident(names, overrides); !reflect.DeepEqual(got, []string{"rare"}) {
 		t.Fatalf("with a list = %v", got)
+	}
+}
+
+// 拆开声明的工具族：常用动作照旧带定义，其余只在目录列名字；群友和主人看到的一样，
+// 没收进目录时还是整族声明。
+func TestNativeDeferredFamilyKeepsResidentActions(t *testing.T) {
+	split := func(registry *ToolRegistry) {
+		family, ok := registry.familyByName("page")
+		if !ok {
+			t.Fatal("page family missing")
+		}
+		family.ResidentActions = []string{"open"}
+		registry.RegisterFamily(family)
+	}
+	full, _, _ := nativeDeferredRegistry(t)
+	member, _, memberTools := nativeDeferredRegistry(t)
+	split(full)
+	split(member)
+	member.Retain(map[string]bool{"common": true, "page_open": true, codeModeToolName: true})
+	member.DeclareFrom(full)
+
+	page := func(definitions []llm.ToolDefinition) llm.ToolDefinition {
+		for _, definition := range definitions {
+			if definition.Name == "page" {
+				return definition
+			}
+		}
+		t.Fatalf("page is not declared: %v", definitionNames(definitions))
+		return llm.ToolDefinition{}
+	}
+	client := &dispatchTestClient{replies: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{{ID: "c1", Name: "page", Arguments: map[string]any{"action": "open", "url": "https://example.com"}}}},
+		{ToolCalls: []llm.ToolCall{{ID: "c2", Name: ToolsExecuteToolName, Arguments: map[string]any{"name": "page", "input": map[string]any{"action": "click", "selector": "#a"}}}}},
+		{Text: "好了"},
+	}}
+	cfg := nativeDeferredConfig("rare", "page")
+	runner, err := NewRunner(client, cfg, member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewRunner(&dispatchTestClient{}, cfg, full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := page(runner.ToolDefinitions())
+	if got := definitionActions(kept); !reflect.DeepEqual(got, []string{"open"}) {
+		t.Fatalf("declared actions = %v", got)
+	}
+	if properties := kept.Parameters["properties"].(map[string]any); properties["selector"] != nil || properties["url"] == nil {
+		t.Fatalf("only the resident action's parameters may stay: %v", properties)
+	}
+	if !reflect.DeepEqual(kept, page(owner.ToolDefinitions())) {
+		t.Fatal("the split declaration must not depend on the speaker")
+	}
+	prompt := runner.ResidentFootprint().SystemPrompt
+	line := prompt[strings.Index(prompt, "\n- page"):]
+	line, _, _ = strings.Cut(line[1:], "\n")
+	if strings.Contains(line, "open") || !strings.Contains(line, "click") {
+		t.Fatalf("the catalog must list only the other actions: %s", line)
+	}
+	result, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "试试"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(memberTools.open.inputs) != 1 || len(memberTools.click.inputs) != 0 || !strings.Contains(result.Steps[1].Error, "没有权限") {
+		t.Fatalf("permissions changed: open=%v click=%v steps=%+v", memberTools.open.inputs, memberTools.click.inputs, result.Steps)
+	}
+	if got := definitionActions(page(full.Definitions())); len(got) < 2 {
+		t.Fatalf("outside the catalog the family stays whole: %v", got)
 	}
 }

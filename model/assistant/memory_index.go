@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -18,8 +19,8 @@ const (
 	// 保证连续多轮对话 KV Cache 100% 命中，同时让模型一眼认出圈内核心人物、别名与黑话。
 	memoryEntityIndexTTL           = 10 * time.Minute
 	memoryEntityIndexMaxEntries    = 32
-	memoryEntityIndexLineMaxRunes  = 40
-	memoryEntityIndexMaxRunes      = 900
+	memoryEntityIndexLineMaxRunes  = 120
+	memoryEntityIndexMaxRunes      = 1800
 	memoryEntityIndexFetchTimeout  = 800 * time.Millisecond
 	memoryEntityIndexMinImportance = 0.55
 	memoryEntityIndexPromptPrefix  = "<entity_index>\n圈内实体与术语索引（常驻目录，仅供自然认人/认梗，勿复述或提根据索引）。\n"
@@ -78,11 +79,10 @@ func (c *memoryEntityIndexCache) set(key, text string, now time.Time, revision u
 	}
 }
 
-// 公共资料可能也出现在允许跨群召回的私聊索引中。仅在公共事实或摘要被替换、
-// 遗忘时失效，不因个人偏好、会话便签的频繁更新打断所有群的缓存。
+// 公共资料可能也出现在允许跨群召回的私聊索引中。仅在公共事实被替换、遗忘时失效，不因个人偏好、会话便签的频繁更新打断所有群的缓存。
 func (c *memoryEntityIndexCache) invalidateChanged(items []StructuredMemoryItem) {
 	for _, item := range items {
-		if item.SubjectUserID != "" || (item.Kind != MemoryKindFact && item.Kind != MemoryKindSummary) {
+		if item.SubjectUserID != "" || item.Kind != MemoryKindFact {
 			continue
 		}
 		if item.SupersedesID == "" && item.Status != MemoryStatusForgotten {
@@ -187,14 +187,15 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 		}
 	}
 
-	// 2. 高重要度、带明确 Entity 的公共长期记忆（Fact / Summary），不含敏感与私密主体。
+	// 2. 高重要度、带明确 Entity 的公共事实，不含敏感与私密主体。对话摘要不收：实体名多是
+	// 「本群」或一串人名，正文是上千字的流水，截出来的开头认不了人也认不了梗。
 	if memStore != nil {
 		query := StructuredMemoryQuery{
 			Session:       sessionKey(event),
 			GroupID:       event.GroupID,
 			Now:           now,
 			MaxCandidates: 60,
-			Kinds:         []MemoryKind{MemoryKindFact, MemoryKindSummary},
+			Kinds:         []MemoryKind{MemoryKindFact},
 		}
 		if event.Kind == EventKindGroup {
 			// 群聊常驻前缀只收本群公共记忆，避免因跨群成员可见性差异破坏群内前缀缓存；
@@ -262,7 +263,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 			aliasLimit := min(len(entry.aliases), 2)
 			head += "（" + strings.Join(entry.aliases[:aliasLimit], "/") + "）"
 		}
-		line := "- " + head + "：" + TruncateNotebookText(entry.summary, memoryEntityIndexLineMaxRunes) + "\n"
+		line := "- " + head + "：" + entityIndexSummary(entry.summary) + "\n"
 		lineRunes := len([]rune(line))
 		if written > 0 && usedRunes+lineRunes > memoryEntityIndexMaxRunes {
 			break
@@ -277,6 +278,26 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	}
 	r.memoryEntityIndex.set(cacheKey, result, now, revision)
 	return result
+}
+
+// entityIndexSummary 取一条资料放得下的完整句子，不从半句中间切断：2026-12-24 查生产，
+// 每条固定切 40 字时 197 条里有 98 条断在半句，有的只差两三个字。第一句就放不下时才在
+// 逗号处断开并加省略号。
+func entityIndexSummary(raw string) string {
+	text := strings.Join(strings.Fields(raw), " ")
+	runes := []rune(text)
+	if len(runes) <= memoryEntityIndexLineMaxRunes {
+		return text
+	}
+	head := string(runes[:memoryEntityIndexLineMaxRunes])
+	if end := strings.LastIndexAny(head, "。！？；"); end > 0 {
+		_, size := utf8.DecodeRuneInString(head[end:])
+		return strings.TrimSuffix(head[:end+size], "；")
+	}
+	if end := strings.LastIndexAny(head, "，,"); end > 0 {
+		head = head[:end]
+	}
+	return strings.TrimSpace(head) + "…"
 }
 
 // memoryCueContext 构造第 2 层本地毫秒级按词记忆线索（放在 volatile 尾部，100% 不破坏前缀缓存）：

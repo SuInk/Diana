@@ -566,8 +566,15 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 // tools_execute 调用。按 2026-12 两周的真实调用挑，这些加起来不到全部调用的 1%，定义却占
 // 四成。搜索、读网页、查记录、发文件这类不能放进来：模型看不到完整定义时容易只答应「稍等
 // 翻翻」就收尾。定义本来就只有几百字的（打电话、装包）放进目录省不了多少，也不放。
+// github 占 3% 的调用，social 里的戳一戳要看完整说明才想得到用，都不放。render 和 media 试过
+// 也不行：2026-12-25 用 deepseek-flash 回放，看不到定义时画课表去写 bash，视频链接当普通网页读。
+//
+// browser 是拆开的：读网页和网页截图照旧直接声明，点击、登录这类进目录，见
+// agent.ToolFamily.ResidentActions。这些动作不算少用（两周约占 6%），但集中在少数几轮里，
+// 平时每次请求都白带着它们的参数。
 var mainChatDeferredTools = []string{
 	dianaAdminFamilyName, dianaWorkFamilyName, agent.ExtensionsFamilyName, "sandbox_browser",
+	agent.BrowserToolFamilyName, dianaCronFamilyName,
 	dianaCodingToolName, hostAccessToolName, dianaWalletToolName, callScreenToolName,
 	agent.SkillRunScriptToolName, dianaOneBotRequestsToolName, replyBlockToolName, dianaRoomToolName,
 	"desktop_windows", "desktop_screenshot", "desktop_click", "desktop_type", "desktop_elements",
