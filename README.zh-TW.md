@@ -206,4 +206,4 @@ go test ./...   # 后端测试
 
 ## 授權條款
 
-`Limited Redistribution License (SuInk)`，詳見 [LICENSE](./LICENSE)。
+`Limited Redistribution License (SuInk)`，禁止商業使用。[第 5 條（NO CLAUDE）](./LICENSE) 排除對 Anthropic 及其關聯企業的授權。一般使用者仍可為自己獲准的用途串接 Claude 或使用 Claude Code。

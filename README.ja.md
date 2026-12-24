@@ -193,4 +193,4 @@ PR 歓迎です。詳細は [CONTRIBUTING.md](./CONTRIBUTING.md) および [AGEN
 
 ## ライセンス
 
-`Limited Redistribution License (SuInk)` — 詳細は [LICENSE](./LICENSE) をご覧ください。
+`Limited Redistribution License (SuInk)`では商用利用を禁止しています。[第 5 条（NO CLAUDE）](./LICENSE) により、Anthropic とその関連会社は許諾の対象外です。一般のユーザーは、許諾された範囲内で自分のために引き続き Diana を Claude に接続したり、Claude Code を使用したりできます。
