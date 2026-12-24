@@ -31,4 +31,8 @@ func TestReadStoreFileBoundaries(t *testing.T) {
 	if _, _, err := ReadStoreFile(context.Background(), HostFileStore(Config{WorkDir: root}), "ok.txt", 4); err == nil {
 		t.Fatal("size limit ignored")
 	}
+	// 0 表示不限，和文件大小设置的写法一致。
+	if _, data, err := ReadStoreFile(context.Background(), HostFileStore(Config{WorkDir: root}), "ok.txt", 0); err != nil || string(data) != "hello" {
+		t.Fatalf("unlimited read: data=%q error=%v", data, err)
+	}
 }

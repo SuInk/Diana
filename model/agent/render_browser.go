@@ -1220,7 +1220,9 @@ func (t *BrowserRenderTool) Description() string {
 }
 
 func (t *BrowserRenderTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"url"}, map[string]any{
+	// url 和 urls 有其一即可，由 Run 检查：Anthropic 接口会拒收顶层带 anyOf 的参数定义，
+	// 写进 required 又会把只填 urls 的调用挡在执行之前。
+	return toolObjectSchema(nil, map[string]any{
 		"url":    toolStringParam("网页 URL 或搜索 ref"),
 		"urls":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "并行打开的其他 URL（合计最多 3 个）"},
 		"find":   toolStringParam("页内关键词，多词用 | 隔开"),
@@ -1256,16 +1258,17 @@ func (t *BrowserRenderTool) OutputSchema() map[string]any {
 }
 
 func (t *BrowserRenderTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	rawURL := stringFromInput(input, "url")
-	if strings.TrimSpace(rawURL) == "" {
-		return "", errors.New(`browser_render 缺少必填 url。请重新调用，arguments 形如 {"url":"完整的 HTTP(S) 网址","find":"可选页内关键词"}。不要只发工具名，也不要把 url 放进 input 子对象；搜索时使用已编码关键词的搜索引擎网址，读来源时照抄来源 URL。`)
+	urls := browserRenderURLs(input)
+	if len(urls) == 0 {
+		return "", errors.New(`缺少网址：url 和 urls 至少填一个。请重新调用，arguments 形如 {"url":"完整的 HTTP(S) 网址","find":"可选页内关键词"} 或 {"urls":["网址一","网址二"]}，action 等其他参数照旧，不要只发工具名；搜索时使用已编码关键词的搜索引擎网址，读来源时照抄来源 URL。`)
 	}
 	budget := toolBudget(ctx)
 	ctx = WithRenderEngine(ctx, stringFromInput(input, "engine"))
-	if urls := browserRenderURLs(input); len(urls) > 1 {
+	if len(urls) > 1 {
 		// 并行读几页时几页合计不超过单次结果上限。
 		return t.runBatch(ctx, urls, stringFromInput(input, "find"), budget)
 	}
+	rawURL := urls[0]
 	// 同一页刚读过（批量里没等到的那页，或者上一次分页读到一半）就接着用那次的结果，
 	// 续读时页面不重新渲染，offset 也对得上。没读过就照常在调用方的期限里读，读成功
 	// 了记下来给续读用：不走批量的后台期限，快速读取失败退回浏览器时时间照旧够用。

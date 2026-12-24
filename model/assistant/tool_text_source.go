@@ -16,6 +16,7 @@ import (
 
 // Read files in the runtime, not by asking the model to copy paginated tool output.
 // Members can consume only bytes explicitly saved in the current group.
+// limit 为 0 表示不限，和「单个文件大小上限」设置的写法一致；下面两个函数相同。
 func toolTextSource(runtime *Runtime, event MessageEvent, owner bool, input map[string]any, limit int64) (string, error) {
 	data, err := toolFileSource(runtime, event, owner, input, limit)
 	if err != nil {
@@ -84,7 +85,7 @@ func toolFileSource(runtime *Runtime, event MessageEvent, owner bool, input map[
 	if strings.TrimSpace(content) == "" {
 		return nil, fmt.Errorf("content 是空的；请提供正文，或用 path 指定有权访问的工作目录文件")
 	}
-	if int64(len(content)) > limit {
+	if limit > 0 && int64(len(content)) > limit {
 		return nil, fmt.Errorf("内容有 %d 字节，超过上限 %d 字节", len(content), limit)
 	}
 	return []byte(content), nil
@@ -137,7 +138,7 @@ func localWorkspaceFilePath(runtime *Runtime, event MessageEvent, owner bool, pa
 	if info.Size() == 0 {
 		return "", false, fmt.Errorf("%s 是空文件", path)
 	}
-	if info.Size() > limit {
+	if limit > 0 && info.Size() > limit {
 		return "", false, fmt.Errorf("文件有 %d 字节，超过上限 %d 字节", info.Size(), limit)
 	}
 	return abs, true, nil

@@ -6,10 +6,14 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestBrowserRenderOpensSeveralURLsInParallel(t *testing.T) {
@@ -146,5 +150,74 @@ func TestBrowserRenderBatchWaitsForFirstPage(t *testing.T) {
 	}
 	if !strings.Contains(output, "正文 https://slow.example/a") || !strings.Contains(output, `"pending":true`) {
 		t.Fatalf("output:\n%s", output)
+	}
+}
+
+// 线上模型常只填 urls：url 和 urls 有其一就该执行，都没有才报错。走完整的分发链路，
+// 参数校验在那里。browser 的其他动作照旧要求 url。
+func TestBrowserReadAcceptsURLOrURLs(t *testing.T) {
+	const a, b = "https://a.example/1", "https://b.example/2"
+	for _, tc := range []struct {
+		name    string
+		input   map[string]any
+		want    []string
+		wantErr string
+	}{
+		{"only urls", map[string]any{"action": "read", "urls": []any{a, b}}, []string{a, b}, ""},
+		{"single entry in urls", map[string]any{"action": "read", "urls": []any{a}}, []string{a}, ""},
+		{"blank url with urls", map[string]any{"action": "read", "url": "", "urls": []any{a}}, []string{a}, ""},
+		{"only url", map[string]any{"action": "read", "url": a}, []string{a}, ""},
+		{"both", map[string]any{"action": "read", "url": a, "urls": []any{b}}, []string{a, b}, ""},
+		{"neither", map[string]any{"action": "read"}, nil, "url 和 urls 至少填一个"},
+		{"empty urls", map[string]any{"action": "read", "urls": []any{}}, nil, "url 和 urls 至少填一个"},
+		{"open still needs url", map[string]any{"action": "open", "urls": []any{a}}, nil, "缺少必填参数 url"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var rendered []string
+			render := NewBrowserRenderTool(PageRendererFunc(func(_ context.Context, url string) (RenderedPage, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				rendered = append(rendered, url)
+				return RenderedPage{URL: url, RequestedURL: url, Title: "T", Text: "正文 " + url}, nil
+			}))
+			open := &familyTestTool{name: "browser_open", schema: (&BrowserOpenTool{}).InputSchema()}
+			registry := NewToolRegistry(render, open)
+			registry.RegisterFamily(BrowserToolFamily())
+			client := &dispatchTestClient{replies: []*llm.GenerateResponse{
+				dispatchReply(true, BrowserToolFamilyName, tc.input),
+				{Text: "完成"},
+			}}
+			runner, err := NewRunner(client, Config{MaxSteps: 3, PlainTextReplyMode: true}, registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "读取页面"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(resp.Steps) != 1 {
+				t.Fatalf("steps = %+v", resp.Steps)
+			}
+			step := resp.Steps[0]
+			slices.Sort(rendered)
+			if !slices.Equal(rendered, tc.want) || len(open.inputs) != 0 {
+				t.Fatalf("rendered %v, want %v; open inputs %v; error %q", rendered, tc.want, open.inputs, step.Error)
+			}
+			if tc.wantErr != "" {
+				if !strings.Contains(step.Error, tc.wantErr) {
+					t.Fatalf("error = %q, want %q", step.Error, tc.wantErr)
+				}
+				return
+			}
+			if step.Error != "" {
+				t.Fatalf("read failed: %s", step.Error)
+			}
+			for _, url := range tc.want {
+				if !strings.Contains(step.Output, "正文 "+url) {
+					t.Fatalf("output lacks %s:\n%s", url, step.Output)
+				}
+			}
+		})
 	}
 }

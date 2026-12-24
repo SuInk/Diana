@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -102,6 +103,33 @@ func TestRenderMediaDefaults(t *testing.T) {
 	spec, err = tool.parse(map[string]any{"format": "html", "content": "<p>x</p>"})
 	if err != nil || spec.output != renderMediaOutputImage || spec.height != 0 || spec.frames != 0 {
 		t.Fatalf("image should default to full-page height: %+v %v", spec, err)
+	}
+}
+
+// 用插件设置的真实默认值跑：max_file_bytes 默认是 0（不限），不能把任何正文都判成超限。
+func TestRenderMediaAcceptsSourceWithDefaultSettings(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	if err := os.MkdirAll(AgentWorkspaceDir(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const source = "<p>hello</p>"
+	if err := os.WriteFile(filepath.Join(AgentWorkspaceDir(), "page.html"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(NewFileDeliveryPlugin()), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "555", UserID: "10001"}
+	_, settings, enabled := runtime.pluginWithSettingsForEvent(fileDeliveryPluginID, event)
+	if _, present := settings[fileDeliverySettingMaxFileBytes]; !enabled || !present {
+		t.Fatalf("拿不到文件插件的默认设置：enabled=%v settings=%v", enabled, settings)
+	}
+	tool := newDianaRenderTool(runtime, event).withMedia(settings, RelationshipPolicy{Owner: true})
+	for _, output := range []string{renderMediaOutputImage, renderMediaOutputPDF, renderMediaOutputVideo, renderMediaOutputGIF} {
+		for key, value := range map[string]string{"content": source, "path": "page.html"} {
+			spec, err := tool.parse(map[string]any{"format": "html", "output": output, key: value})
+			if err != nil || spec.content != source {
+				t.Errorf("output=%s %s: content=%q err=%v", output, key, spec.content, err)
+			}
+		}
 	}
 }
 

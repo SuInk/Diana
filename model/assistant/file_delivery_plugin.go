@@ -160,7 +160,7 @@ func (t *fileDeliverySource) source(input map[string]any, limit int64) ([]byte, 
 			joined = append(bytes.TrimRight(joined, "\n"), '\n', '\n')
 		}
 		joined = append(joined, part...)
-		if int64(len(joined)) > limit {
+		if limit > 0 && int64(len(joined)) > limit {
 			return nil, fmt.Errorf("合并后超过单个文件的大小上限 %d 字节", limit)
 		}
 	}

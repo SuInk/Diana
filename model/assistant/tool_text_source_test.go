@@ -52,6 +52,9 @@ func TestToolTextSourceWorkspaceBoundaries(t *testing.T) {
 		{"missing", true, map[string]any{"path": "missing.html"}, 100, false},
 		{"directory", true, map[string]any{"path": "."}, 100, false},
 		{"too large", true, map[string]any{"path": "page.html"}, 4, false},
+		{"inline too large", false, map[string]any{"content": "<p>hello</p>"}, 4, false},
+		{"inline unlimited", false, map[string]any{"content": "<p>hello</p>"}, 0, true},
+		{"file unlimited", true, map[string]any{"path": "page.html"}, 0, true},
 		{"binary", true, map[string]any{"path": "binary"}, 100, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,6 +66,37 @@ func TestToolTextSourceWorkspaceBoundaries(t *testing.T) {
 				t.Fatalf("content changed: %q", got)
 			}
 		})
+	}
+}
+
+// 上限为 0 表示不限：按原路径发和把几个文件接成一个，都和单个来源一样对待。
+func TestFileDeliverySourcesTreatZeroLimitAsUnlimited(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	root := AgentWorkspaceDir()
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"a.md": "first", "b.md": "second"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := &fileDeliverySource{owner: true}
+	paths := map[string]any{"paths": []any{"a.md", "b.md"}}
+	for _, tc := range []struct {
+		limit int64
+		ok    bool
+	}{{0, true}, {100, true}, {4, false}} {
+		if path, ok, err := localWorkspaceFilePath(nil, MessageEvent{}, true, "a.md", tc.limit); ok != tc.ok || (err == nil) != tc.ok {
+			t.Errorf("limit %d: path=%q ok=%v err=%v", tc.limit, path, ok, err)
+		}
+		if data, err := source.source(paths, tc.limit); (err == nil) != tc.ok || tc.ok && string(data) != "first\n\nsecond" {
+			t.Errorf("limit %d: joined=%q err=%v", tc.limit, data, err)
+		}
+	}
+	// 每个文件都没超、接起来超了，仍按上限拒绝。
+	if _, err := source.source(paths, 8); err == nil {
+		t.Error("joined size limit ignored")
 	}
 }
 

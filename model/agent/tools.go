@@ -705,7 +705,7 @@ func BrowserToolFamily() ToolFamily {
 		Description:     "读公开网页、操作已授权的浏览器会话、截图并发图。",
 		ResidentActions: []string{"read", "screenshot_url", "send_screenshot"},
 		Members: append([]ToolFamilyMember{
-			{Action: "read", Tool: browserRenderToolName, Summary: "隔离读取公开正文，urls 批量，find 定位，offset 续读。"},
+			{Action: "read", Tool: browserRenderToolName, Summary: "隔离读取公开正文（必填 url 或 urls，urls 批量），find 定位，offset 续读。"},
 			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "公开网址截图（必填 url），发图用 send_screenshot。"},
 			{Action: "open", Tool: "browser_open"},
 			{Action: "text", Tool: "browser_text"},
