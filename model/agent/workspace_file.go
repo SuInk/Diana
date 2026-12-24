@@ -4,14 +4,19 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 )
 
-// ReadStoreFile 从工作区读一个有大小上限的普通文件，返回它在工作区内的相对路径和内容。
+// ReadStoreFile 从工作区读一个普通文件，返回它在工作区内的相对路径和内容。limit 是大小上限，
+// 0 表示不限。
 // 路径和 read_file 接受同样的写法（宿主后端先过 NormalizeWorkspacePath，容器后端也认
 // /work/… 的绝对路径）；受保护的运行时配置读不到，指向工作区外的软链接也读不到。
 func ReadStoreFile(ctx context.Context, store FileStore, raw string, limit int64) (string, []byte, error) {
-	if limit <= 0 {
-		return "", nil, fmt.Errorf("read limit must be positive")
+	if limit < 0 {
+		return "", nil, fmt.Errorf("read limit must not be negative")
+	}
+	if limit == 0 {
+		limit = math.MaxInt64 - 1 // 下面多读一个字节判断超限，留出这一位免得溢出。
 	}
 	rel, err := store.Resolve(raw)
 	if err != nil {
