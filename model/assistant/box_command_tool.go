@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"time"
@@ -112,12 +113,18 @@ func (t *boxCommandTool) CatalogDescription() string {
 func (t *boxCommandTool) InputSchema() map[string]any { return agent.BoxCommandSchema() }
 
 func (t *boxCommandTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	command := configToolString(input, "command")
+	// 工作区里的文件多半是别人发来的，不能为了识图、转链接之类的中间步骤变成公开链接。
+	// 主人也一样：真要传，在消息里点名那个站就行。
+	if host := agent.PublicUploadHost(command, firstNonEmpty(PlainText(t.event.Segments), rawMessagePlainText(t.event.RawMessage))); host != "" {
+		log.Printf("diana agent: 没有执行往公共托管站传文件的命令: session=%s host=%s", sessionKey(t.event), host)
+		return "", fmt.Errorf("命令没有执行：它会把工作区的文件传到公共托管站 %s，拿到链接的人都能看。发消息的人点名要传到哪个站才能传，换别的公共站也一样。看图用 search 的 image 或 read，把文件给对方用 send 的 files", host)
+	}
 	workBox, err := t.runtime.boxForEvent(t.event, t.owner)
 	if err != nil {
 		return "", err
 	}
 	botID := firstNonEmpty(t.event.ProfileID, t.runtime.effectiveConfigForEvent(t.event).ID)
-	command := configToolString(input, "command")
 	timeout := time.Duration(intFromAny(input["timeout"])) * time.Second
 	var output string
 	if relay := t.runtime.githubRelayForEvent(t.event, t.owner); relay != nil {
