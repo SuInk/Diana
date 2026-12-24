@@ -313,6 +313,15 @@ func TestBoxResetRejectsNonOwnerAtExecution(t *testing.T) {
 		if got := (&SessionCommandsPlugin{}).RunChatCommand(context.Background(), req); !strings.Contains(got, "只有机器人主人") {
 			t.Fatalf("/box reset 越权: %s", got)
 		}
+		req.Args = "clean cache"
+		if got := (&SessionCommandsPlugin{}).RunChatCommand(context.Background(), req); !strings.Contains(got, "只有机器人主人") {
+			t.Fatalf("/box clean 越权: %s", got)
+		}
+	}
+	// 认不出的范围不能当成清空整个工作区。
+	owner := &boxResetTool{runtime: r, event: MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001"}}
+	if _, err := owner.Run(context.Background(), map[string]any{"scope": "downloads"}); err == nil || !strings.Contains(err.Error(), "scope") {
+		t.Fatalf("未知 scope: %v", err)
 	}
 	forceBox(t, false)
 	req := ChatCommandRequest{runtime: r, Event: MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002"}, Manager: true, Command: PluginCommandSpec{Name: "new"}}

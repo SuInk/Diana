@@ -122,7 +122,7 @@ func TestSlashCommandsHelpStatusStopCompactBoxAndTask(t *testing.T) {
 		t.Fatalf("/box reset HandleEvent: %v", err)
 	}
 	sent = channel.sentSnapshot()
-	if len(sent) != 5 || sent[3].Text != "用法：/box reset" || sent[4].Text != "已重置当前会话的工作区容器，聊天上下文保留。" {
+	if len(sent) != 5 || sent[3].Text != boxCommandUsage || sent[4].Text != "已重置当前会话的工作区容器，聊天上下文保留。" {
 		t.Fatalf("unexpected /box replies: %+v", sent)
 	}
 	if len(runtime.contextHistory(groupBase)) != 3 {

@@ -149,17 +149,36 @@ type boxResetTool struct {
 
 func (t *boxResetTool) Name() string { return boxResetToolName }
 func (t *boxResetTool) Description() string {
-	return "仅主人明确要求清空时使用。停止本会话所有命令，永久删除工作区全部文件（含 keep 和回收站）。群内共享，其他会话不受影响。"
+	return "仅主人明确要求清理或清空时使用。scope=cache 停止本会话所有命令并清掉可重新下载的包缓存，scope=trash 永久清空回收站，两者都不动其他文件；不填或 all 停止所有命令，永久删除工作区全部文件（含 keep 和回收站）。群内共享，其他会话不受影响。"
 }
-func (t *boxResetTool) InputSchema() map[string]any { return toolObjectSchema(nil, map[string]any{}) }
+func (t *boxResetTool) InputSchema() map[string]any {
+	return toolObjectSchema(nil, map[string]any{
+		"scope": toolEnumParam("清理范围，默认 all", "all", string(agent.BoxCleanCache), string(agent.BoxCleanTrash)),
+	})
+}
 
-func (t *boxResetTool) Run(ctx context.Context, _ map[string]any) (string, error) {
+func (t *boxResetTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if !t.runtime.effectiveConfigForEvent(t.event).IsOwnerEvent(t.event) {
 		return "", errors.New("只有机器人主人可以清空本会话的工作区")
+	}
+	// 认不出的范围不能当成全清。
+	scope := strings.ToLower(strings.TrimSpace(configToolString(input, "scope")))
+	switch scope {
+	case "", "all", string(agent.BoxCleanCache), string(agent.BoxCleanTrash):
+	default:
+		return "", errors.New("scope 只能是 all、cache 或 trash")
 	}
 	workBox, err := t.runtime.boxForEvent(t.event, true)
 	if err != nil {
 		return "", err
+	}
+	if scope != "" && scope != "all" {
+		freed, err := workBox.Clean(ctx, agent.BoxCleanTarget(scope))
+		if err != nil {
+			return "", err
+		}
+		body, err := json.Marshal(map[string]any{"cleaned": scope, "freed": agent.FormatBoxBytes(freed), "freed_bytes": freed})
+		return string(body), err
 	}
 	if err := workBox.Reset(ctx); err != nil {
 		return "", err
@@ -179,6 +198,26 @@ func (r *Runtime) resetSessionBox(event MessageEvent) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	return workBox.Reset(ctx)
+}
+
+// cleanSessionBox 只清本会话 box 的包缓存或回收站，返回腾出的字节数。
+func (r *Runtime) cleanSessionBox(event MessageEvent, target agent.BoxCleanTarget) (int64, error) {
+	if !boxAvailable() {
+		return 0, errors.New("这台机器上工作区容器不可用")
+	}
+	workBox, err := workBoxFor(r.boxKey(event))
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	return workBox.Clean(ctx, target)
+}
+
+// CleanupBoxWorkspaces 按保留时长清所有会话在工作区容器里的过期文件。
+func CleanupBoxWorkspaces(ctx context.Context) (agent.BoxCleanupReport, error) {
+	agent.SetBoxStateDir(agent.DianaStateDir(AgentWorkspaceDir()))
+	return agent.CleanupBoxScopes(ctx, agent.DefaultWorkspaceCleanupPolicy)
 }
 
 // workBoxFor 返回 key 对应的会话范围。范围 uid 登记在工作目录的 .diana/ 里，第一次

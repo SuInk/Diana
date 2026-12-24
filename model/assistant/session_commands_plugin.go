@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -22,6 +23,8 @@ const sessionCommandsPluginID = "official.session-commands"
 // /status 用各插件共用的 commandAudienceSettingKey：这个键是从合并前的状态查询插件沿用下来的，
 // 升级上来的机器人原来怎么设的就还是怎么设。
 const sessionCommandAudienceSetting = "session_audience"
+
+const boxCommandUsage = "用法：/box reset 清空整个工作区；/box clean cache 只清包缓存；/box clean trash 只清回收站"
 
 // SessionCommandsPlugin 提供聊天里的会话指令：/new、/stop、/compact、/box reset、/task、
 // /model 管会话，/status 和 #diana 查状态。指令怎么认、群里要不要点名、谁能用由核心统一管
@@ -41,7 +44,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      sessionCommandsPluginID,
 		Name:    "会话指令",
-		Version: "0.2.1",
+		Version: "0.2.2",
 		Description: "聊天里管会话、查状态的一组指令，都不经过模型、不进上下文。" +
 			"/new、/stop、/compact、/box reset、/task、/model：开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
 			"/goal：设一个目标在后台做到完成。" +
@@ -55,7 +58,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并清空上下文（主人使用时同时清空工作区）", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "stop", Kind: PluginCommandSlash, Usage: "/stop", Description: "中断本会话正在进行的回复与后台任务（保留上下文）", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要", AudienceSetting: sessionCommandAudienceSetting},
-			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅主人可清空本会话工作区（保留上下文）"},
+			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset | /box clean cache|trash", Description: "仅主人可清空本会话工作区，或只清包缓存、回收站（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "goal", Kind: PluginCommandSlash, Usage: "/goal [预算 200k] <目标> | /goal [status] | /goal edit <新目标> | /goal clear", Description: "设一个目标在后台做到完成或卡住为止，可选 token 预算，重启后接着做（仅主人和管理员能设、能改）；不带参数看进度，edit 改目标，clear 结束", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
@@ -146,11 +149,30 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 		}
 		return r.runSlashCompact(event)
 	case "box":
-		if !strings.EqualFold(args, "reset") {
-			return "用法：/box reset"
+		var clean agent.BoxCleanTarget
+		switch strings.ToLower(strings.Join(strings.Fields(args), " ")) {
+		case "reset":
+		case "clean cache":
+			clean = agent.BoxCleanCache
+		case "clean trash":
+			clean = agent.BoxCleanTrash
+		default:
+			return boxCommandUsage
 		}
 		if !r.effectiveConfigForEvent(event).IsOwnerEvent(event) {
 			return "只有机器人主人可以清空本会话的工作区。"
+		}
+		if clean != "" {
+			freed, err := r.cleanSessionBox(event, clean)
+			if err != nil {
+				log.Printf("diana /box clean %s failed: %v", clean, err)
+				return "清理工作区失败，请稍后重试。"
+			}
+			label := "包缓存"
+			if clean == agent.BoxCleanTrash {
+				label = "回收站"
+			}
+			return "已清理本会话工作区的" + label + "，腾出 " + agent.FormatBoxBytes(freed) + "，其他文件保留。"
 		}
 		if err := r.resetSessionBox(event); err != nil {
 			log.Printf("diana /box reset failed: %v", err)
