@@ -79,3 +79,36 @@ func ReplaceInterruptedToolResult(executed *ExecutedTools, tool, content string,
 	}
 	return true
 }
+
+// InterruptToolResult 把提到 marker（比如任务 ID）的那条工具结果改成被关停打断，对应的
+// 步骤一起改。用在结果当时是真的、重启后不再成立的调用上。找到返回 true。
+func InterruptToolResult(executed *ExecutedTools, marker string) bool {
+	if executed == nil || marker == "" {
+		return false
+	}
+	found := false
+	for index := range executed.Messages {
+		message := &executed.Messages[index]
+		if len(message.ToolCalls) > 0 || !strings.Contains(message.Content, marker) {
+			continue
+		}
+		rest, ok := strings.CutPrefix(message.Content, "工具 ")
+		if !ok {
+			continue
+		}
+		tool, _, ok := strings.Cut(rest, " 执行")
+		if !ok {
+			continue
+		}
+		message.Content = ToolObservationText(tool, ShutdownInterruptedToolError, false)
+		message.ToolError = true
+		found = true
+	}
+	for index := range executed.Steps {
+		step := &executed.Steps[index]
+		if strings.Contains(step.Output, marker) {
+			step.Output, step.Error, step.Interrupted = "", ShutdownInterruptedToolError, true
+		}
+	}
+	return found
+}

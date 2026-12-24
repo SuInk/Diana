@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ import (
 //     同一批里已经做完的（尤其中途 send）不会再做。
 //   - 工作区命令关停时不杀（agent.BoxRunDetachedError），登记在检查点里；续跑前先等它
 //     跑完、读它的 .output 日志和退出码，换掉那一步被打断的结果。
+//   - 受理了、等回复发出去才启动的后台任务（生图、转后台的子任务）没有启动过，重启就丢了：
+//     续跑时把那条「在后台画」换成被打断，模型重新调。
 //   - 已经送达的分片和媒体本来就记在出站账本里（outbound_idempotency.go），续跑时照样跳过。
 //
 // 事件走到终态时检查点和出站账本一起清掉（clearOutboundSteps）；不是关停导致的失败
@@ -56,6 +59,8 @@ type turnCheckpointPayload struct {
 	Steps    []agent.Step        `json:"steps,omitempty"`
 	// Runs 是关停时还在工作区里跑、没有杀掉的命令。
 	Runs []detachedBoxRun `json:"runs,omitempty"`
+	// Deferred 是受理了、等回复发出去才启动的后台任务 ID，进程一停就没了。
+	Deferred []string `json:"deferred,omitempty"`
 }
 
 // checkpointMessage 是 llm.Message 加上它不进 JSON 的那几样：上下文裁剪要的优先级，
@@ -163,24 +168,46 @@ func (r *Runtime) withTurnCheckpoint(ctx context.Context, inboundEventID string)
 		return ctx
 	}
 	c := &turnCheckpointer{r: r, id: inboundEventID}
+	if saved := loadTurnCheckpoint(ctx, store, inboundEventID); saved != nil {
+		c.resume = saved
+		c.current = *saved
+	}
+	return context.WithValue(ctx, turnCheckpointKey{}, c)
+}
+
+// loadTurnCheckpoint 读上一个进程留下的检查点；没有、读不懂、过了期或里面没东西可接时
+// 返回 nil。
+func loadTurnCheckpoint(ctx context.Context, store TurnCheckpointStore, inboundEventID string) *turnCheckpointPayload {
 	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	payload, ok, err := store.LoadTurnCheckpoint(loadCtx, inboundEventID)
 	cancel()
-	switch {
-	case err != nil:
+	if err != nil {
 		log.Printf("diana turn checkpoint load failed for %s: %v", inboundEventID, err)
-	case ok:
-		var saved turnCheckpointPayload
-		if err := json.Unmarshal(payload, &saved); err != nil || saved.Version != turnCheckpointVersion {
-			log.Printf("diana turn checkpoint for %s ignored: unreadable (version=%d err=%v)", inboundEventID, saved.Version, err)
-		} else if time.Since(saved.SavedAt) > turnCheckpointMaxAge {
-			log.Printf("diana turn checkpoint for %s ignored: saved %s ago", inboundEventID, time.Since(saved.SavedAt).Round(time.Second))
-		} else if len(saved.Messages) > 0 || len(saved.Runs) > 0 {
-			c.resume = &saved
-			c.current = saved
-		}
+		return nil
 	}
-	return context.WithValue(ctx, turnCheckpointKey{}, c)
+	if !ok {
+		return nil
+	}
+	var saved turnCheckpointPayload
+	if err := json.Unmarshal(payload, &saved); err != nil || saved.Version != turnCheckpointVersion {
+		log.Printf("diana turn checkpoint for %s ignored: unreadable (version=%d err=%v)", inboundEventID, saved.Version, err)
+		return nil
+	}
+	if age := time.Since(saved.SavedAt); age > turnCheckpointMaxAge {
+		log.Printf("diana turn checkpoint for %s ignored: saved %s ago", inboundEventID, age.Round(time.Second))
+		return nil
+	}
+	if len(saved.Messages) == 0 && len(saved.Runs) == 0 {
+		return nil
+	}
+	return &saved
+}
+
+// hasResumableTurn 报告这条入站事件有没有做到一半、还能接着跑的一轮。
+func (r *Runtime) hasResumableTurn(ctx context.Context, inboundEventID string) bool {
+	store := r.turnCheckpointStore()
+	inboundEventID = strings.TrimSpace(inboundEventID)
+	return store != nil && inboundEventID != "" && loadTurnCheckpoint(ctx, store, inboundEventID) != nil
 }
 
 func turnCheckpointFromContext(ctx context.Context) *turnCheckpointer {
@@ -229,6 +256,36 @@ func (c *turnCheckpointer) noteDetachedRun(run detachedBoxRun) {
 	c.current.Runs = append(c.current.Runs, run)
 	c.persistLocked()
 	c.mu.Unlock()
+}
+
+// noteDeferredTasks 记下押到回复发出后才启动的任务。不用马上写盘：受理结果随
+// saveExecuted 落盘时一起写，结果没落盘的话续跑也看不到它。
+func (c *turnCheckpointer) noteDeferredTasks(reservation pluginTaskReservation) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, item := range reservation.reserved {
+		c.current.Deferred = append(c.current.Deferred, item.id)
+	}
+}
+
+// forgetDeferredTasks 在任务真正启动时把它们从检查点里去掉。
+func (c *turnCheckpointer) forgetDeferredTasks(reservation pluginTaskReservation) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	kept := slices.DeleteFunc(slices.Clone(c.current.Deferred), func(id string) bool {
+		return slices.ContainsFunc(reservation.reserved, func(item reservedSubagentTask) bool { return item.id == id })
+	})
+	if len(kept) == len(c.current.Deferred) {
+		return
+	}
+	c.current.Deferred = kept
+	c.persistLocked()
 }
 
 func (c *turnCheckpointer) persistLocked() {
@@ -282,6 +339,12 @@ func (r *Runtime) resumeTurnCheckpoint(ctx context.Context, c *turnCheckpointer,
 	for _, message := range saved.Messages {
 		executed.Messages = append(executed.Messages, message.message())
 	}
+	for _, id := range saved.Deferred {
+		// 没启动过，重启就丢了：结果里那句「在后台画」不能再当真，让模型重新调。
+		if agent.InterruptToolResult(executed, id) {
+			log.Printf("diana turn resume %s: background task %s was lost at shutdown before it started", c.id, id)
+		}
+	}
 	adopt := r.adoptBoxRun
 	if adopt == nil {
 		adopt = r.adoptDetachedBoxRun
@@ -309,10 +372,11 @@ func (r *Runtime) resumeTurnCheckpoint(ctx context.Context, c *turnCheckpointer,
 		content := agent.ToolObservationText(run.Tool, firstNonEmpty(step.Output, step.Error), success)
 		agent.ReplaceInterruptedToolResult(executed, run.Tool, content, step)
 	}
-	if len(saved.Runs) > 0 {
+	if len(saved.Runs) > 0 || len(saved.Deferred) > 0 {
 		// 接上的结果写回去：后面再被打断时不用再等一遍。
 		c.mu.Lock()
 		c.current.Runs = nil
+		c.current.Deferred = nil
 		c.mu.Unlock()
 		c.saveExecuted(*executed)
 	}

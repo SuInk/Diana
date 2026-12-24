@@ -972,7 +972,10 @@ func (r *Runtime) processInboundQueueItem(ctx context.Context, item InboundQueue
 		r.record(record)
 		return "backfill_history_only", nil
 	}
-	if r.inboundEventIsStale(item.Event, time.Now()) {
+	// 被重启打断、留着检查点的那一轮不算过期：过期按断线前 30 分钟算，跑得比这久的任务
+	// 会先在这里被丢掉，轮不到续跑（12-23 解包任务跑了 46 分钟，更新重启后没了下文）。
+	// 它早就开始回了，期限看检查点自己的。
+	if r.inboundEventIsStale(item.Event, time.Now()) && !r.hasResumableTurn(ctx, item.ID) {
 		return "ignored_stale", nil
 	}
 	// 断线回补、重启重放的消息没经过入站登记，这里补上；这一轮收尾时注销。

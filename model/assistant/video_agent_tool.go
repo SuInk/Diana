@@ -243,11 +243,7 @@ func (t *dianaVideoTool) enqueue(ctx context.Context, request dianaVideoRequest)
 	if len(reservation.reserved) > 0 {
 		result.TaskID = reservation.reserved[0].id
 		result.Note = "任务已受理，视频还没生成出来；完成后运行时会自动发送。回复里只说准备生成什么，不要描述成品。"
-		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
-			sink.deferTask(
-				func() { t.runtime.startPluginTaskReservation(reservation) },
-				func() { t.runtime.cancelPluginTaskReservation(reservation) },
-			)
+		if t.runtime.deferTasksUntilReply(ctx, reservation, nil) {
 			return result, noopStart, nil
 		}
 		return result, func() { t.runtime.startPluginTaskReservation(reservation) }, nil

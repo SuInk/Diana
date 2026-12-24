@@ -808,12 +808,7 @@ func (t *dianaMusicTool) enqueueCover(ctx context.Context, cfg musicConfig, foun
 	switch {
 	case len(reservation.reserved) > 0:
 		result.TaskID = reservation.reserved[0].id
-		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
-			sink.deferTask(
-				func() { runtime.startPluginTaskReservation(reservation) },
-				func() { runtime.cancelPluginTaskReservation(reservation) },
-			)
-		} else {
+		if !runtime.deferTasksUntilReply(ctx, reservation, nil) {
 			runtime.startPluginTaskReservation(reservation)
 		}
 	case len(reservation.duplicates) > 0:
