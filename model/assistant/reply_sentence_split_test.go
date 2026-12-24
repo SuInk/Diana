@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestMaiBotSentenceFallback(t *testing.T) {
+func TestChatSentenceFallback(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
 	ev := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform}
 	const line = "都给我什么呀，锅嘛？那我可不收，退货！"
@@ -42,7 +42,27 @@ func TestMaiBotSentenceFallback(t *testing.T) {
 	}
 }
 
-func TestMaiBotLongPlainLine(t *testing.T) {
+func TestChatProseProtectsEmbeddedText(t *testing.T) {
+	for _, text := range []string{
+		"他说「问问大家（周六来吗？周日来吗？）再定」就走了",
+		"改成 `if ok { send(“收到啦！今天就到”) }` 就行",
+		"详细说明在 https://example.org/info?q=how，链接里的参数请保留原样",
+	} {
+		if got := splitChatProse(text, 4, false); len(got) != 1 || got[0] != text {
+			t.Errorf("changed embedded text: %q", got)
+		}
+	}
+	const sentence = "我先把放在门口的快递送到二楼。"
+	text := strings.Repeat(sentence, 6)
+	for _, limit := range []int{1, 2, 3} {
+		got := splitChatProse(text, limit, false)
+		if len(got) != limit || strings.Join(got, "") != text {
+			t.Errorf("limit=%d: %q", limit, got)
+		}
+	}
+}
+
+func TestChatLongPlainLine(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
 	ev := MessageEvent{Kind: EventKindPrivate}
 	for _, sep := range []string{"，", " "} {
@@ -54,7 +74,7 @@ func TestMaiBotLongPlainLine(t *testing.T) {
 	}
 }
 
-func TestMaiBotFallbackDeliveryMatchesPreview(t *testing.T) {
+func TestChatFallbackDeliveryMatchesPreview(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11, BotAccount: "42", SendChunkIntervalMS: 1}.WithDefaults()
 	channel := &recordingChannel{}
 	r := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
@@ -74,7 +94,7 @@ func TestMaiBotFallbackDeliveryMatchesPreview(t *testing.T) {
 	}
 }
 
-func TestMaiBotPauseThresholds(t *testing.T) {
+func TestChatPauseThresholds(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
 	ev := MessageEvent{Kind: EventKindGroup}
 	for _, sep := range []string{"，", " "} {

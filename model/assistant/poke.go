@@ -196,7 +196,7 @@ func (t *dianaPokeTool) CatalogDescription() string {
 }
 
 func (t *dianaPokeTool) Description() string {
-	return chatLunaPokeAction + "\nid 对应 user_id，默认当前发送者。超频会被拒，拒了别重试。"
+	return "给当前发送者发一次戳一戳。要戳被引用或被 @ 的人，用 user_id 指定账号。遇到频率限制不要重试。"
 }
 
 func (t *dianaPokeTool) InputSchema() map[string]any {

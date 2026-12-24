@@ -101,16 +101,17 @@ func TestPokeFallsBackToSendPoke(t *testing.T) {
 	}
 }
 
-func TestPokeToolUsesChatLunaWording(t *testing.T) {
-	const original = `    - 不知道该说什么好：
-      - 发送空内容的消息
-      - 戳一戳：id为你想戳的人的ID。没什么用，但是很好玩，可能还能用来叫人/指出某个人（大概）`
-	if chatLunaPokeChoices != original {
-		t.Fatal("ChatLuna 戳一戳原文被改写")
-	}
+func TestPokeToolDocumentsTargetAndRateLimit(t *testing.T) {
 	description := newDianaPokeTool(nil, MessageEvent{}).Description()
-	if !strings.Contains(description, chatLunaPokeAction) || !strings.Contains(description, "user_id") {
-		t.Fatalf("普通聊天的戳一戳工具缺少原文或参数说明：%s", description)
+	for _, want := range []string{"当前发送者", "user_id", "不要重试"} {
+		if !strings.Contains(description, want) {
+			t.Fatalf("missing %q in %q", want, description)
+		}
+	}
+	for _, want := range []string{"social", "poke", "user_id", "<silent"} {
+		if !strings.Contains(pokeResponseOptions, want) {
+			t.Fatalf("missing %q in %q", want, pokeResponseOptions)
+		}
 	}
 }
 

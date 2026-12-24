@@ -4172,7 +4172,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	ctx, _ = withFinalizeQQExtras(ctx)
 	// 本轮调过的工具挂到随后发出的第一条消息上，见 tool_call_memory.go。
 	ctx = withReplyToolTrace(ctx)
-	// maibot 回复器的语气改写和发送前审核并行，见 reply_tone_parallel.go。
+	// 语气改写和发送前审核并行，见 reply_tone_parallel.go。
 	ctx, deferredTone := withDeferredReplyTone(ctx)
 	defer deferredTone.stop()
 	if transcriptUndoFromContext(ctx) == nil {
@@ -4318,7 +4318,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		preparedSticker = r.startFinalizeSticker(ctx, event, stickerQuery, stickerFirst)
 		defer preparedSticker.stop()
 	}
-	// maibot 的语气改写此时在后台跑着，审核拿草稿同时进行，放行后再换上改写稿。
+	// 语气改写此时在后台跑着，审核拿草稿同时进行，放行后再换上改写稿。
 	// 没有要拦当前这条的判断时（关了账号安全审核），审核挪到发送之后，见
 	// prepareReplyAuditOrDefer。转发卡片那条路自己收尾，不挪。
 	prepared := r.prepareReplyAuditOrDefer(ctx, event, cleanText, reply, cfg, proactiveTriggered, nestedForwardPluginResponse(pluginResponses) == nil)
@@ -4596,7 +4596,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if _, initialized := identityPrivacyStateFromContext(ctx); !initialized {
 		ctx = r.withIdentityPrivacyContext(ctx, event, r.contextHistory(event))
 	}
-	// MaiBot mode keeps Diana's content/tool pass private, then exposes only the
+	// Tone rewriting keeps Diana's content/tool pass private, then exposes only the
 	// final replyer output to streaming drafts.
 	replyerCtx := ctx
 	if cfg.ReplyComposer == "maibot" {

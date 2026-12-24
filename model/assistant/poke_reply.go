@@ -32,18 +32,10 @@ const (
 	pokeCurrentMessageText = "[戳一戳] 戳了戳 你"
 )
 
-// ChatLuna Character 的戳一戳预设原文。Diana 的工具协议和本轮事实单独提供。
-// https://github.com/ChatLunaLab/chatluna-character/blob/174a64cd9f9cee86bd0505d5f4f85ba6535fff84/resources/presets/default-tool-call.yml#L113-L115
-const chatLunaPokeChoices = `    - 不知道该说什么好：
-      - 发送空内容的消息
-      - ` + chatLunaPokeAction
+// 戳一戳的回应选项仅对当前事件生效。
+const pokeResponseOptions = `结合刚才的对话，决定要不要回应这次戳一戳。想说话就直接回复。想戳回去就调用 social，action 选 poke，默认目标是发送者，需要指定时填 user_id。想保持安静就输出 <silent reason="..."/>。`
 
-const chatLunaPokeAction = "戳一戳：id为你想戳的人的ID。没什么用，但是很好玩，可能还能用来叫人/指出某个人（大概）"
-
-// 只放在本轮末尾，后续普通聊天不沿用这次戳一戳的提示。
-const pokeNoticeEnd = chatLunaPokeChoices + `
-空内容用 <silent reason="..."/> 表示。戳一戳调用 social，action 为 poke，id 对应 user_id，省略时戳当前发送者。
-</poke_notice>`
+const pokeNoticeEnd = pokeResponseOptions + "\n</poke_notice>"
 
 const standalonePokeTurnStatus = "<poke_notice>\n" + pokeNoticeEnd
 

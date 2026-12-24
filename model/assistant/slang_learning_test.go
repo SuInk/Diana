@@ -277,7 +277,7 @@ func TestSlangResearchWritesConfirmedTermToNotebook(t *testing.T) {
 	}
 	// 裸词推断只给词本身，不能带群聊原话或搜索结果，否则就不是「不靠语境也懂」了。
 	bare := lastSlangMessage(provider.requests[1])
-	if !strings.Contains(bare, "请仅根据这个词条本身") || strings.Contains(bare, "被开盒了") || strings.Contains(bare, "网络用语，指公开") {
+	if !strings.Contains(bare, `"开盒"`) || strings.Contains(bare, "被开盒了") || strings.Contains(bare, "网络用语，指公开") {
 		t.Fatalf("bare prompt = %q", bare)
 	}
 	if compare := lastSlangMessage(provider.requests[2]); !strings.Contains(compare, "把别人的隐私信息扒出来公开") || !strings.Contains(compare, "打开盒子") {

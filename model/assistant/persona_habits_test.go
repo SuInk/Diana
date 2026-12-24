@@ -10,8 +10,7 @@ import (
 
 // 说话习惯从主聊天规则挪进了 SOUL.md：默认人设要带上，代码规则里不再重复。
 func TestBuiltinPersonasCarryMovedHabits(t *testing.T) {
-	// 只要求默认人设带齐；其他内置人设各有写法（真人感照搬 ChatLuna「回复不超过30字」，
-	// 篇幅那条「该展开就讲透」和它打架），不强制。
+	// 其他人设有各自的篇幅要求，只校验默认人设。
 	for _, persona := range BuiltinPersonas() {
 		if persona.ID != "builtin:default" {
 			continue
