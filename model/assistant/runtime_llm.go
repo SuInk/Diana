@@ -889,8 +889,8 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	// 模型身份不对这个人公开时要明说不透露，随发言者是不是主人分叉，进 tail。「被问模型
 	// 就去查」写在 runtime_model 的描述和 info 族说明里，不再单独成段：这里拼提示词时
 	// runtime_model 还没注册（generateReply 里才挂），那条规则在回复路径上从没注入过。
-	if !modelDisclosedTo(cfg, tools.Owner) {
-		speakerRules.WriteString("\n" + cfg.prompt(promptModelUndisclosedSpec))
+	if rule := modelUndisclosedPrompt(cfg, tools.Owner); rule != "" {
+		speakerRules.WriteString("\n" + rule)
 	}
 	// 项目地址不对这个人公开时要明说不给链接，随发言者是不是主人分叉，进 tail；
 	// 只答问到的那一项写在 version 的描述里。

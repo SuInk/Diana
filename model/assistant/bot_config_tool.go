@@ -60,6 +60,11 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		return "", fmt.Errorf("机器人运行时不可用")
 	}
 	op := t.CanonicalOperation(input)
+	// catalog 只列有哪些字段，不含当前值。
+	if op != "catalog" && !t.admin {
+		event := t.event
+		defer func() { out = t.runtime.hideModelConfig(ctx, event, out) }()
+	}
 	switch op {
 	case "update":
 		lifted, err := liftBotConfigSettingKeys(input)

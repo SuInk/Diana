@@ -304,12 +304,11 @@ func (r *Runtime) renderSlashStatus(ctx context.Context, event MessageEvent, ful
 		contextLine = fmt.Sprintf("0 / %d tokens（尚无本会话请求）%s", window, summaryTag)
 	}
 
-	lines := []string{
-		card,
-		"当前模型：" + modelLine,
-		"缓存命中率：" + cacheLine,
-		"上下文占用：" + contextLine,
+	lines := []string{card}
+	if modelDisclosedTo(cfg, full) {
+		lines = append(lines, "当前模型："+modelLine)
 	}
+	lines = append(lines, "缓存命中率："+cacheLine, "上下文占用："+contextLine)
 	if full {
 		lines = append(lines, fmt.Sprintf("活跃回复协程：%d", r.activeCount()))
 	}

@@ -104,6 +104,8 @@ func pruneFailedSubagentTasks(items []failedSubagentTask, now time.Time) []faile
 }
 
 func (r *Runtime) recordFailedSubagentTask(item reservedSubagentTask, reason string) {
+	// 原因会写进之后的提示词，机器人照着说给群友听。
+	reason = r.hideModelIdentity(item.event, reason)
 	reason = truncateRunes(strings.Join(strings.Fields(strings.TrimRight(reason, "。")), " "), failedSubagentReasonMaxRunes)
 	r.failedTasks.record(item.event, failedSubagentTask{
 		id:     item.id,

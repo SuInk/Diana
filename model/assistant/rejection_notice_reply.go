@@ -109,6 +109,7 @@ func (r *Runtime) rewriteNoticeText(ctx context.Context, event MessageEvent, sou
 	if ctx.Err() != nil || strings.TrimSpace(source) == "" {
 		return "", false
 	}
+	source = r.hideModelIdentity(event, source)
 	callCtx := withLLMUsagePurpose(withLLMUsageContext(ctx, event), purpose)
 	messages := r.withUserFacingPersona(event, []llm.Message{
 		{Role: llm.RoleSystem, Content: prompt},

@@ -73,6 +73,16 @@ type subtaskAgentBatch struct {
 	run   subtaskAgentRunner
 	// save 把一个子 agent 的完整结果存进工作目录，返回路径；存不了返回空。
 	save func(name string, data []byte) string
+	// hide 去掉失败原因里不能透露给发起人的模型身份，留空就原样用。
+	hide func(string) string
+}
+
+func (b subtaskAgentBatch) errorText(err error) string {
+	text := publicTaskErrorMessage(err)
+	if b.hide != nil {
+		text = b.hide(text)
+	}
+	return text
 }
 
 func (b subtaskAgentBatch) stallTimeout() time.Duration {
@@ -181,7 +191,7 @@ func runSubtaskAgentBatch(ctx context.Context, batch subtaskAgentBatch, report f
 	for index, outcome := range outcomes {
 		switch {
 		case outcome.err != nil && outcome.path == "":
-			lines = append(lines, fmt.Sprintf("%s：没做成（%s）", batch.tasks[index].ID, publicTaskErrorMessage(outcome.err)))
+			lines = append(lines, fmt.Sprintf("%s：没做成（%s）", batch.tasks[index].ID, batch.errorText(outcome.err)))
 		case outcome.path != "":
 			lines = append(lines, fmt.Sprintf("%s：结果在 %s", batch.tasks[index].ID, outcome.path))
 		default:
@@ -190,7 +200,7 @@ func runSubtaskAgentBatch(ctx context.Context, batch subtaskAgentBatch, report f
 	}
 	reason := "没有写出回复"
 	if err != nil {
-		reason = publicTaskErrorMessage(err)
+		reason = batch.errorText(err)
 	}
 	return PluginTaskResult{Reply: fmt.Sprintf("子 agent 都结束了，但最后合并交付那一步没做成（%s）。各部分的情况：\n%s", reason, strings.Join(lines, "\n"))}, nil
 }
@@ -213,7 +223,7 @@ func renderSubtaskAgentResults(batch subtaskAgentBatch, outcomes []subtaskAgentO
 		task := batch.tasks[index]
 		status := "已完成"
 		if outcome.err != nil {
-			status = "没做成：" + publicTaskErrorMessage(outcome.err)
+			status = "没做成：" + batch.errorText(outcome.err)
 		}
 		fmt.Fprintf(&builder, "\n子 agent %d（id=%s）：%s\n任务：%s\n", index+1, task.ID, status, task.Objective)
 		if outcome.path != "" {
@@ -260,6 +270,7 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 	if batch.run == nil {
 		batch.run = t.runtime.runSubtaskAgent
 	}
+	batch.hide = func(text string) string { return t.runtime.hideModelIdentity(event, text) }
 	batch.save = func(name string, data []byte) string {
 		saved, err := t.runtime.saveWorkspacePayload(event, workspaceMediaPayload{data: data, kind: "file", generated: true}, dir+"/"+name, false, time.Now())
 		if err != nil {

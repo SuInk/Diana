@@ -129,7 +129,7 @@ func (r *Runtime) runBackgroundJob(ctx context.Context, state *backgroundAgentSt
 		return PluginTaskResult{Reply: reply}, nil
 	}
 	if err != nil {
-		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "failed", publicTaskErrorMessage(err), handoff)
+		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "failed", r.hideModelIdentity(state.Event, publicTaskErrorMessage(err)), handoff)
 		return PluginTaskResult{Reply: reply}, nil
 	}
 	reply := r.finalizeBackgroundTaskDelivery(ctx, state, "completed", output, handoff)

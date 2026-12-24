@@ -220,6 +220,7 @@ func TestMemberCatalogOffersRuntimeModelOnlyWhenDisclosedToEveryone(t *testing.T
 		{ModelDisclosureEveryone, true},
 		{"", true},
 		{ModelDisclosureOwner, false},
+		{ModelDisclosureNone, false},
 	} {
 		t.Run(string(tc.disclosure), func(t *testing.T) {
 			t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))

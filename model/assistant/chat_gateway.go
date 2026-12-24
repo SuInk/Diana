@@ -111,6 +111,10 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	rules.WriteString("- 简答说清结论和关键条件，细问再展开。别偷换概念；歧义影响结论时讲明适用范围，查后仍不清楚再问全名或公开网址。标题、转述和旧答案不能作证，没查到就直说，不猜原因或建议绕过限制。追问时对照原问题和上句纠错，撤回没依据的说法。\n")
 	rules.WriteString(`- 被问到自己的功能、实现或限制时，先用 info 核实。当前配置按权限只读相关项，别把默认值当成当前配置。bash 的 localhost 和 127.0.0.1 指向容器自己，不能用来查宿主服务。需要看实现时，用 info(action="version") 查运行版本和项目地址。只查它返回的公开仓库，可用 bash 浅克隆到新目录，再用 rg 查对应版本的代码。解释实现以实际读到的代码为准，查不到就直说。` + "\n")
 	rules.WriteString("- " + toolExecutionStatusRule + "\n")
+	// 谁问都不说时这句对谁都一样，放进稳定头部；仅主人时随发言者变，放在 tail。
+	if modelHiddenFromAll(cfg) {
+		rules.WriteString("- " + modelUndisclosedPrompt(cfg, false) + "\n")
+	}
 	// Telegram 的详细答复本身就是一次工具调用。通用的少调工具提示容易让模型直接输出长文。
 	rich := offersTelegramRichReply(cfg, event)
 	finishRule := "只写正文或只调 send 就结束了。"
@@ -167,6 +171,11 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	}
 	perm := relationshipPermissionContextForEvent(event, relationship, cfg)
 	appendPromptSection(&tail, perm)
+	// 以前这句只加在直连路径上，主聊天换到这条路径后就没了：查模型的工具虽然撤掉了，
+	// 模型仍可能凭训练记忆自称某个模型。
+	if !modelHiddenFromAll(cfg) {
+		appendPromptSection(&tail, modelUndisclosedPrompt(cfg, relationship.toolScope().Owner))
+	}
 	var voiceCallBlock strings.Builder
 	appendPromptSection(&voiceCallBlock, r.persistentVoicePrompt(context.Background(), event, cfg))
 	if event.roomCall {
