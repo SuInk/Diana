@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -976,6 +977,37 @@ func (m *Manager) ResolveVoice(voiceID string) (VoicePack, string, bool) {
 	return VoicePack{}, "", false
 }
 
+// edgeVoiceNamePattern 匹配 Edge / Azure 朗读的音色名，长短两种写法都认：
+// zh-CN-XiaoyiNeural、zh-CN-liaoning-XiaobeiNeural、
+// Microsoft Server Speech Text to Speech Voice (zh-CN, XiaoyiNeural)。
+var edgeVoiceNamePattern = regexp.MustCompile(`(?i)^(?:[a-z]{2,3}(?:-[a-z0-9]+)+-[a-z0-9:]+Neural|Microsoft Server Speech Text to Speech Voice \(.+\))$`)
+
+// resolveSpeechVoice 为语音合成挑声音卡。TTS 的 voice 参数由主引擎和 Edge 兜底共用，
+// 从 Edge 切过来时会留着 Edge 音色名，这种值改用默认声音卡；其他对不上的名字照实报错，
+// 免得填错名字时悄悄换了声音。
+func (m *Manager) resolveSpeechVoice(voiceID string) (VoicePack, string, error) {
+	name := strings.TrimSpace(voiceID)
+	pack, wavPath, ok := m.ResolveVoice(name)
+	if !ok && edgeVoiceNamePattern.MatchString(name) {
+		name = ""
+		pack, wavPath, ok = m.ResolveVoice(name)
+	}
+	if ok {
+		return pack, wavPath, nil
+	}
+	m.mu.Lock()
+	uploaded := len(m.voices) > 0
+	m.mu.Unlock()
+	switch {
+	case !uploaded:
+		return VoicePack{}, "", errors.New("尚未上传角色参考音频，请在“模型提供商 → 本地语音与唱歌引擎”上传一段 3～15 秒干音")
+	case name != "":
+		return VoicePack{}, "", fmt.Errorf("找不到声音卡“%s”，请核对音色里填的名称或 ID，留空则用默认声音卡", name)
+	default:
+		return VoicePack{}, "", errors.New("默认声音卡的参考音频文件不存在，请在“模型提供商 → 本地语音与唱歌引擎”换一张声音卡或重新上传")
+	}
+}
+
 // SaveVoice 上传并规整一段角色参考音频（自动转 24kHz 单声道 WAV，截取前 25 秒）。
 func (m *Manager) SaveVoice(ctx context.Context, name, promptText string, rawAudio []byte) (VoicePack, error) {
 	if len(rawAudio) == 0 {
@@ -1062,9 +1094,9 @@ func (m *Manager) SynthesizeCosyVoice(ctx context.Context, text, voiceID, instru
 	if text == "" {
 		return nil, errors.New("合成文本不能为空")
 	}
-	pack, wavPath, ok := m.ResolveVoice(voiceID)
-	if !ok {
-		return nil, errors.New("尚未上传角色参考音频，请在“模型提供商 → 本地语音与唱歌引擎”上传一段 3～15 秒干音")
+	pack, wavPath, err := m.resolveSpeechVoice(voiceID)
+	if err != nil {
+		return nil, err
 	}
 
 	endpoint, release, err := m.cosyDaemon.Acquire(ctx)
