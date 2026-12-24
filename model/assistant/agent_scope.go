@@ -142,6 +142,15 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 		registry.Remove("browser_screenshot")
 	}
 	allowed := r.allowedAgentToolNamesForEvent(event, relationship)
+	if allowed["read"] && agentCfg.Files == nil {
+		// 工作区在宿主上时里面还有主人和别的群的文件，群成员的 read 换成只认本群访问记录的。
+		registry.Register(agent.NewReadFileTool(newMemberFileStore(r, event)))
+	}
+	if tool, ok := registry.Get("read"); ok && !isAdminChatRun(ctx) {
+		if read, ok := tool.(*agent.ReadFileTool); ok {
+			registry.Register(read.WithAvatars(r.avatarSourceForRead(event)))
+		}
+	}
 	if allowed != nil && !agentCfg.BrowserScreenshotDisabled {
 		allowed["browser_screenshot"] = true
 	}
@@ -497,6 +506,8 @@ func (r *Runtime) allowedAgentToolNamesForEvent(event MessageEvent, relationship
 	allowed := relationship.allowedAgentToolNames()
 	if allowed != nil && r != nil && r.workspaceGroupScope(event) != "" {
 		allowed[dianaSaveToWorkspaceToolName] = true
+		// 只读得到本群的文件：容器里是本会话的目录，宿主上由 memberFileStore 逐个核对。
+		allowed["read"] = true
 	}
 	if allowed != nil && r.boxExposed(event, relationship.Owner) {
 		allowed[boxCommandToolName] = true

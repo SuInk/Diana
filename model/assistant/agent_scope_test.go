@@ -319,7 +319,7 @@ func TestMemberMCPPermissionIsOptInPerRobot(t *testing.T) {
 	if _, ok := opened.Get("mcp__probe__ping"); !ok {
 		t.Fatal("放开后群成员仍然拿不到 MCP 工具")
 	}
-	if _, ok := opened.Get("read"); ok {
+	if _, ok := opened.Get("list_files"); ok {
 		t.Fatal("放开一个 MCP 把本地文件工具也带了出来")
 	}
 
