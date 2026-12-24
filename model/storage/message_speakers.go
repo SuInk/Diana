@@ -173,6 +173,7 @@ func (s *SQLiteStore) BackfillMessageSpeakers(ctx context.Context) error {
 
 // ListMessageSpeakers 在名录里按昵称（含旧昵称）、@用户名或账号找人。Name 为空时
 // 按最近发言列出会话里的人。同一账号的多个昵称合并成一条，最近用的排前面。
+// 昵称先认大小写完全一致的：有人正好叫 Name 时，只差大小写的别人不算精确命中。
 // ByUserID 时按账号升序、从 AfterUserID 之后分页取，调用方一页页翻完。
 func (s *SQLiteStore) ListMessageSpeakers(ctx context.Context, query assistant.MessageSpeakerQuery) ([]assistant.MessageSpeaker, error) {
 	defer s.observeStorage(ctx, "ListMessageSpeakers", "read")()
@@ -259,6 +260,9 @@ ORDER BY last_seen DESC`, append(scopeArgs, ids...)...)
 	}
 	defer func() { _ = rows.Close() }()
 	byID := map[string]*assistant.MessageSpeaker{}
+	wanted := strings.TrimSpace(query.Name)
+	sameCase := false
+	var foldedOnly []*assistant.MessageSpeaker
 	for rows.Next() {
 		var userID, senderName, username string
 		var first, last int64
@@ -278,12 +282,26 @@ ORDER BY last_seen DESC`, append(scopeArgs, ids...)...)
 		}
 		speaker.FirstSeen = min(speaker.FirstSeen, first)
 		speaker.LastSeen = max(speaker.LastSeen, last)
-		if name != "" && (strings.EqualFold(senderName, strings.TrimSpace(query.Name)) || (handle != "" && strings.EqualFold(username, handle)) || userID == strings.TrimSpace(query.Name)) {
+		if name == "" {
+			continue
+		}
+		switch {
+		case senderName == wanted:
+			speaker.ExactMatch, sameCase = true, true
+		case userID == wanted, handle != "" && strings.EqualFold(username, handle):
+			// 平台用户名本来就不分大小写，和账号一样直接算精确命中。
 			speaker.ExactMatch = true
+		case strings.EqualFold(senderName, wanted):
+			foldedOnly = append(foldedOnly, speaker)
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if !sameCase {
+		for _, speaker := range foldedOnly {
+			speaker.ExactMatch = true
+		}
 	}
 	out := make([]assistant.MessageSpeaker, 0, len(byID))
 	for _, speaker := range byID {

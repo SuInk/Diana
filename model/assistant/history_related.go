@@ -300,13 +300,22 @@ func (t *historyRelatedLookup) recallProfiles(ctx context.Context, query, user s
 	} else if looksLikeOpaqueOrNumericUserID(user) {
 		addID(user)
 	}
-	// 从近期上下文里按昵称匹配目标人。
+	// 从近期上下文里按昵称匹配目标人：先认大小写一致的，一个都没有再忽略大小写。
 	if user != "" {
 		userLower := strings.ToLower(user)
+		var sameCase, folded []string
 		for _, item := range t.runtime.contextHistory(t.event) {
-			if strings.Contains(strings.ToLower(strings.TrimSpace(item.SenderName)), userLower) {
-				addID(item.UserID)
+			if strings.Contains(item.SenderName, user) {
+				sameCase = append(sameCase, item.UserID)
+			} else if strings.Contains(strings.ToLower(item.SenderName), userLower) {
+				folded = append(folded, item.UserID)
 			}
+		}
+		if len(sameCase) == 0 {
+			sameCase = folded
+		}
+		for _, id := range sameCase {
+			addID(id)
 		}
 	}
 	for _, id := range chatResolvedUsers {

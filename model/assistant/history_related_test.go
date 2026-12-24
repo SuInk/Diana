@@ -63,6 +63,39 @@ func TestHistoryRelatedProfilesFollowRelationshipVisibility(t *testing.T) {
 	}
 }
 
+// 两个人的昵称只差大小写时，按原样写的只带出那一个人的画像；都不一致才忽略大小写。
+func TestHistoryRelatedProfilesPreferSameCaseName(t *testing.T) {
+	memory := newMemoryUserMemoryStore()
+	event := MessageEvent{Kind: EventKindGroup, SelfID: "10000", GroupID: "20002", UserID: "10009"}
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "10000"}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetUserMemoryStore(memory)
+	for _, member := range []struct{ id, name string }{{"10005", "Maple"}, {"10006", "mApLe"}, {"10007", "Cedar"}} {
+		memory.profiles[member.id] = UserMemoryProfile{
+			UserID: member.id, DisplayName: member.name,
+			Portrait: []UserPortraitTrait{{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: PortraitSourceStated}},
+		}
+		runtime.history[sessionKey(event)] = append(runtime.history[sessionKey(event)], MessageEvent{
+			Kind: EventKindGroup, SelfID: "10000", GroupID: "20002", UserID: member.id, SenderName: member.name, RawMessage: "嗨",
+		})
+	}
+	for user, want := range map[string]string{
+		"Maple": "10005",
+		"mApLe": "10006",
+		"maple": "10005,10006",
+		"cedar": "10007",
+	} {
+		var got []string
+		if related := (&historyRelatedLookup{runtime: runtime, event: event}).lookup(context.Background(), "", user, nil); related != nil {
+			for _, profile := range related.Profiles {
+				got = append(got, profile.UserID)
+			}
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("user=%q profiles = %v, want %s", user, got, want)
+		}
+	}
+}
+
 // 读消息翻页用 cursor：range/search 以前收到 offset 一声不吭地忽略，模型拿 offset
 // 循环读，每次读回第一页。现在直接报错并指向 cursor；speakers/reactions 照旧认 offset。
 func TestHistoryRejectsOffsetOutsideStats(t *testing.T) {

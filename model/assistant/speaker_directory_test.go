@@ -173,6 +173,31 @@ func TestMentionedSubjectUserIDs(t *testing.T) {
 	}
 }
 
+// 两个人的昵称只差大小写时，正文原样写了谁就只算谁；谁都没原样写出才忽略大小写。
+func TestMentionedSubjectUserIDsPrefersSameCase(t *testing.T) {
+	store := &speakerHistoryStore{speakers: []MessageSpeaker{
+		{UserID: "50001", Names: []string{"Maple"}},
+		{UserID: "50002", Names: []string{"mApLe"}},
+		{UserID: "50003", Names: []string{"Cedar"}},
+	}}
+	runtime := newSpeakerTestRuntime(t, store)
+	for _, tc := range []struct{ sender, text, want string }{
+		{"40000", "Maple 喜欢什么", "50001"},
+		{"40000", "mApLe 喜欢什么", "50002"},
+		{"40000", "maple 喜欢什么", "50001,50002"},
+		{"40000", "Maple 和 mApLe 是两个人", "50001,50002"},
+		// 一个名字原样写对了，不影响另一个名字随手打成小写。
+		{"40000", "Maple 和 cedar 谁更高", "50001,50003"},
+		// 发言者写的是自己的昵称，不该算成点到只差大小写的那个人。
+		{"50002", "我是 mApLe", ""},
+	} {
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "-10042", UserID: tc.sender, SelfID: "90000"}
+		if got := strings.Join(runtime.mentionedSubjectUserIDs(context.Background(), event, tc.text), ","); got != tc.want {
+			t.Errorf("sender=%s text=%q mentioned = %q, want %q", tc.sender, tc.text, got, tc.want)
+		}
+	}
+}
+
 // 问「小明喜欢什么」：小明名下的偏好正文不带他名字，也要因为被点到而进结果。
 func TestRankStructuredMemoriesBoostsMentionedSubject(t *testing.T) {
 	now := time.Now()
