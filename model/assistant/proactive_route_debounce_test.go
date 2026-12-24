@@ -46,14 +46,15 @@ func TestProactiveReplyTranscriptNumbersBurst(t *testing.T) {
 		`[8秒前 #m2] Bob（u2）[burst=2]: 那你帮我看看` + "\n",
 		`[刚刚] Carol[current]: 重启试试`,
 		`burst_k: {"reason":`,
-		`是不是在跟本人（嘉然）说话`,
+		`"directed": true 或 false, "expects_reply": true 或 false}`,
+		`是不是在跟本人（嘉然）说话、是不是在等本人回应`,
 		`只标了 [reply:某人]、[at:某人] 而没有 [reply:you]、[at:you] 的是在找别人`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("对话稿缺 %q：\n%s", want, got)
 		}
 	}
-	if strings.Index(got, `burst_k: {"reason":`) > strings.Index(got, `"directed": true 或 false}`) {
+	if strings.Index(got, `burst_k: {"reason":`) > strings.Index(got, `"directed": true 或 false`) {
 		t.Fatalf("burst_k 格式示例应把 reason 放在 directed 之前，避免非思考模型先拍板再圆场：\n%s", got)
 	}
 	payload.Candidates = nil
