@@ -327,6 +327,9 @@ func TestManagerVoicesWhisperAndSynthesisIntegration(t *testing.T) {
 	if err != nil || !cosyTest.OK || cosyTest.AudioBase64 == "" {
 		t.Fatalf("TestEngine CosyVoice failed: err=%v res=%+v", err, cosyTest)
 	}
+	if wav, err := mgr.SynthesizeCosyVoice(context.Background(), "切换引擎后的残留音色", "zh-CN-XiaoyiNeural", "", 1); err != nil || len(wav) == 0 {
+		t.Fatalf("SynthesizeCosyVoice with leftover Edge voice: len=%d err=%v", len(wav), err)
+	}
 	seedTest, err := mgr.TestEngine(context.Background(), EngineSeedVC, "", "", nil)
 	if err != nil || !seedTest.OK || seedTest.AudioBase64 == "" {
 		t.Fatalf("TestEngine SeedVC failed: err=%v res=%+v", err, seedTest)
@@ -354,6 +357,64 @@ func TestManagerVoicesWhisperAndSynthesisIntegration(t *testing.T) {
 	}
 	if mgr.SeedVCInstalled() {
 		t.Fatal("SeedVC should not report installed after Uninstall")
+	}
+}
+
+func TestResolveSpeechVoice(t *testing.T) {
+	mgr := NewManager(Options{RootDir: t.TempDir()})
+	defer mgr.Close()
+
+	const edgeVoice = "zh-CN-XiaoyiNeural"
+	for _, voice := range []string{"", edgeVoice, "御姐音"} {
+		if _, _, err := mgr.resolveSpeechVoice(voice); err == nil || !strings.Contains(err.Error(), "尚未上传角色参考音频") {
+			t.Fatalf("voice %q without uploads: err=%v", voice, err)
+		}
+	}
+
+	wavRaw := buildTestWAV(24000, 24000*4)
+	save := func(name string) VoicePack {
+		t.Helper()
+		pack, err := mgr.SaveVoice(context.Background(), name, "", wavRaw)
+		if err != nil {
+			t.Fatalf("SaveVoice %s: %v", name, err)
+		}
+		return pack
+	}
+	active, other := save("猫娘音"), save("御姐音")
+
+	for voice, want := range map[string]string{
+		"":                             active.ID,
+		other.ID:                       other.ID,
+		" 御姐音 ":                        other.ID,
+		edgeVoice:                      active.ID,
+		"zh-CN-liaoning-XiaobeiNeural": active.ID,
+		"en-US-AvaMultilingualNeural":  active.ID,
+		"Microsoft Server Speech Text to Speech Voice (zh-CN, XiaoyiNeural)": active.ID,
+	} {
+		pack, wavPath, err := mgr.resolveSpeechVoice(voice)
+		if err != nil || pack.ID != want || wavPath != mgr.voiceWavPath(want) {
+			t.Fatalf("voice %q: got %q %q err=%v, want %q", voice, pack.ID, wavPath, err, want)
+		}
+	}
+
+	for _, voice := range []string{"御姐", "voice_missing", "alloy", "My-Neural"} {
+		_, _, err := mgr.resolveSpeechVoice(voice)
+		if err == nil || !strings.Contains(err.Error(), "找不到声音卡“"+voice+"”") || strings.Contains(err.Error(), "尚未上传") {
+			t.Fatalf("unknown voice %q: err=%v", voice, err)
+		}
+	}
+
+	// 声音卡恰好起了 Edge 音色的名字时，按名字用这张卡，不回退。
+	named := save(edgeVoice)
+	if pack, _, err := mgr.resolveSpeechVoice(edgeVoice); err != nil || pack.ID != named.ID {
+		t.Fatalf("card named like an Edge voice: got %q err=%v, want %q", pack.ID, err, named.ID)
+	}
+
+	if err := os.Remove(mgr.voiceWavPath(active.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := mgr.resolveSpeechVoice(""); err == nil || !strings.Contains(err.Error(), "默认声音卡的参考音频文件不存在") {
+		t.Fatalf("active card without audio: err=%v", err)
 	}
 }
 
