@@ -778,6 +778,8 @@ type BoxDiskUsage struct {
 	LimitBytes int64
 	// Refused 表示命令还没开始就被拒绝：开始前已经超过上限。
 	Refused bool
+	// Largest 是范围目录顶层占用最大的几项，写成「名字 大小」。
+	Largest []string
 }
 
 // DefaultBoxDiskLimitBytes 是每个会话范围目录的默认上限。
@@ -820,22 +822,25 @@ const boxOutputKeep = 20
 // 日志不会被删。
 //
 // 磁盘上限（$6，KiB）：Docker 的 local 卷驱动没有通用的大小配额，所以在容器里自己管，
-// 按范围目录（$8）算。开始前 du 一次，已经超限就不跑（写 /tmp/.diskfull-<runID>、退出
-// 75）；运行中后台每 $7 秒 du 一次，超限就杀掉整个进程组并留下同样的标记；ulimit -f
+// 按范围目录（$8）算。开始前 du 一次，已经超限就先清包缓存（见 boxReclaimFuncs），还是
+// 超限才不跑（写 /tmp/.diskfull-<runID>、退出 75）；运行中后台每 $7 秒 du 一次，超限就杀掉整个进程组并留下同样的标记；ulimit -f
 // 再兜住单个文件（dash 的单位是 512 字节）。.output 在范围目录里，一起算。后台检查不能
 // 继承 docker exec 的 stdout：继承了的话客户端要等它关掉才返回，每条命令都会拖到超时。
 // 进程数（$9）按 uid 限（dash 的 ulimit -p，bash 叫 -u）。
-const boxExecScript = `mkdir -p "$8/.output"
+const boxExecScript = boxReclaimFuncs + `mkdir -p "$8/.output"
 ls -1t "$8"/.output/*.log 2>/dev/null | tail -n +$5 | while IFS= read -r f; do
   id=${f##*-}; id=${id%.log}
   [ -e "/tmp/.run-$id" ] || rm -f -- "$f" "$f.exit"
 done
-used=$(du -sxk "$8" 2>/dev/null | cut -f1)
+locked=0
+box_lock "$8" && locked=1
+box_measure "$8" 0 "$6"
 if [ "${used:-0}" -ge "$6" ]; then echo "$used" > "/tmp/.diskfull-$1"; exit 75; fi
 echo $$ > "/tmp/.run-$1" || exit 1
+exec 9>&-
 ( while sleep "$7"; do
     [ -e "/tmp/.run-$1" ] || exit 0
-    used=$(du -sxk "$8" 2>/dev/null | cut -f1)
+    used=$(box_used "$8")
     if [ "${used:-0}" -gt "$6" ]; then
       echo "$used" > "/tmp/.diskfull-$1"
       env kill -KILL -- "-$(cat "/tmp/.run-$1")" 2>/dev/null
@@ -903,7 +908,8 @@ func (b *WorkBox) exec(ctx context.Context, command string, timeout time.Duratio
 		call := dockerCall{
 			args: append(b.execArgs(relay != nil), "/bin/sh", "-c", boxExecScript, "sh", runID, strconv.Itoa(int(timeout/time.Second)), command, outputPath,
 				strconv.Itoa(boxOutputKeep), strconv.FormatInt(limitKiB, 10), strconv.Itoa(boxDiskCheckInterval), b.Root(), strconv.Itoa(b.scopeProcLimit())),
-			timeout: timeout + 15*time.Second,
+			// 开始前可能要等锁、清几个 GB 的包缓存，都不算在命令自己的超时里。
+			timeout: timeout + 2*time.Minute,
 		}
 		var stopRelay func()
 		if relay != nil {
@@ -940,7 +946,7 @@ func (b *WorkBox) exec(ctx context.Context, command string, timeout time.Duratio
 		usage, hasKeep := strings.CutPrefix(strings.TrimSpace(string(cleanup.stdout)), "K")
 		result.keepPresent = hasKeep
 		if usedKiB, err := strconv.ParseInt(usage, 10, 64); err == nil {
-			result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: res.code == boxDiskRefusedExit}
+			result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: res.code == boxDiskRefusedExit, Largest: b.largest(ctx)}
 			return result, nil
 		}
 		result.TimedOut = res.code == 124 || res.timedOut || (res.code == 137 && duration >= timeout)
@@ -1041,7 +1047,7 @@ func (b *WorkBox) finishAdoptedRun(run BoxRunDetachedError, code int, timeout ti
 	result.keepPresent = hasKeep
 	if usedKiB, err := strconv.ParseInt(usage, 10, 64); err == nil {
 		limit := b.diskLimitBytes()
-		result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: code == boxDiskRefusedExit}
+		result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: code == boxDiskRefusedExit, Largest: b.largest(context.Background())}
 		return result
 	}
 	result.TimedOut = code == 124 || (code == 137 && duration >= timeout)
@@ -1156,16 +1162,16 @@ func (b *WorkBox) ResolvePath(p string) (string, error) {
 }
 
 // boxDiskRefusal 认出写入脚本因范围目录超限而拒绝（退出 75，stdout 是已用 KiB），
-// 或者写到一半撞上 ulimit -f，返回给模型看的超限说明；别的情况返回 nil。
-func boxDiskRefusal(res dockerResult, limit int64) error {
+// 或者写到一半撞上 ulimit -f，返回当时的占用；别的情况返回 nil。
+func boxDiskRefusal(res dockerResult, limit int64) *BoxDiskUsage {
 	if res.code != boxDiskRefusedExit && (res.code == 0 || !strings.Contains(strings.ToLower(res.stderr), "file too large")) {
 		return nil
 	}
-	usage := BoxDiskUsage{LimitBytes: limit, Refused: true}
+	usage := &BoxDiskUsage{LimitBytes: limit, Refused: true}
 	if usedKiB, err := strconv.ParseInt(strings.TrimSpace(string(res.stdout)), 10, 64); err == nil {
 		usage.UsedBytes = usedKiB << 10
 	}
-	return boxErrorf("%s", usage.Message())
+	return usage
 }
 
 // Message 是写给模型和用户的超限说明：用了多少、上限多少、怎么清理。
@@ -1174,11 +1180,15 @@ func (u BoxDiskUsage) Message() string {
 	if u.UsedBytes > 0 {
 		used = "已用 " + FormatBoxBytes(u.UsedBytes)
 	}
-	action := "这条命令被停掉了"
+	action := "这条命令被停掉了，下一条命令开始前会先自动清掉可重新下载的包缓存"
 	if u.Refused {
-		action = "这次没有执行"
+		action = "这次没有执行。没有命令在跑时已经先自动清过包缓存，仍然不够"
 	}
-	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。请主人先备份需要的文件，再决定是否用 sh_reset 或 /box reset 清空工作区（含长期区和回收站）。", used, FormatBoxBytes(u.LimitBytes), action)
+	largest := ""
+	if len(u.Largest) > 0 {
+		largest = "占用最大的是：" + strings.Join(u.Largest, "、") + "。"
+	}
+	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。%s请主人决定：用 sh_reset 的 scope=cache、scope=trash（或 /box clean cache、/box clean trash）只清包缓存或回收站；在机器人设置里调高「工作区磁盘上限」；或者备份需要的文件后用 sh_reset、/box reset 清空整个工作区（含长期区和回收站）。", used, FormatBoxBytes(u.LimitBytes), action, largest)
 }
 
 // FormatBoxBytes 把字节数写成人读的 MB / GB。

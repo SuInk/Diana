@@ -28,7 +28,7 @@ type StorageCleanupReport struct {
 }
 
 // cleanupDianaStorage 立即跑一遍每日存储维护里只动 Diana 自己文件的那几步：下载缓存、
-// Agent 工作目录的过期文件、系统临时目录残留、超出保留策略的历史媒体。
+// Agent 工作目录和工作区容器的过期文件、系统临时目录残留、超出保留策略的历史媒体。
 //
 // 和每日维护用同一套规则（保留时长、容量上限），不会因为是手动触发就删得更狠：
 // 主人要的是「现在就把该清的清掉」，不是另一套更激进的策略。数据库里的日志和调试
@@ -69,6 +69,13 @@ func (r *Runtime) cleanupDianaStorage(ctx context.Context, now time.Time) Storag
 	report.LooseFiles = len(workspace.LooseFiles)
 	report.IdleCodingSpaces = len(workspace.IdleCoding)
 	report.Steps["workspace"] = map[string]any{"deleted_files": workspace.DeletedFiles, "freed_bytes": workspace.DeletedBytes}
+
+	boxes, err := CleanupBoxWorkspaces(ctx)
+	if err != nil {
+		fail("box_workspaces", err)
+	}
+	report.FreedBytes += boxes.FreedBytes
+	report.Steps["box_workspaces"] = map[string]any{"cleaned_sessions": boxes.Scopes, "freed_bytes": boxes.FreedBytes}
 
 	sweep, err := SweepDianaTempDirs(now)
 	if err != nil {

@@ -154,6 +154,10 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 				log.Printf("storage maintenance: deleted %d completed memory jobs", count)
 			}
 			stopJobs()
+			// 放在最后：要拉起工作区容器，Docker 慢的时候不拖住前面的清理。
+			boxCtx, stopBox := context.WithTimeout(ctx, 10*time.Minute)
+			runBoxWorkspaceMaintenance(boxCtx, store)
+			stopBox()
 			select {
 			case <-ctx.Done():
 				return
@@ -240,6 +244,35 @@ func runWorkspaceMaintenance(ctx context.Context, logs applog.Writer, now time.T
 		Metadata: metadata,
 	}); err != nil {
 		log.Printf("storage maintenance: workspace cleanup log skipped: %v", err)
+	}
+}
+
+// runBoxWorkspaceMaintenance 清工作区容器里各会话过期的临时文件、下载、产出和回收站。
+// 宿主机上的 workspace/ 清理管不到容器的卷。
+func runBoxWorkspaceMaintenance(ctx context.Context, logs applog.Writer) {
+	report, err := assistant.CleanupBoxWorkspaces(ctx)
+	if err != nil && ctx.Err() == nil {
+		log.Printf("storage maintenance: box workspace cleanup: %v", err)
+	}
+	if report.FreedBytes == 0 {
+		return
+	}
+	message := fmt.Sprintf("工作区容器清理：%d 个会话的过期文件，腾出 %s", report.Scopes, formatMaintenanceBytes(report.FreedBytes))
+	log.Printf("storage maintenance: %s", message)
+	if logs == nil {
+		return
+	}
+	appendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := logs.AppendLog(appendCtx, applog.Entry{
+		Kind:     applog.KindOperation,
+		Level:    applog.LevelInfo,
+		Action:   "workspace_cleanup",
+		Message:  message,
+		Target:   agent.BoxWorkDir,
+		Metadata: map[string]any{"box_sessions": report.Scopes, "deleted_bytes": report.FreedBytes},
+	}); err != nil {
+		log.Printf("storage maintenance: box workspace cleanup log skipped: %v", err)
 	}
 }
 

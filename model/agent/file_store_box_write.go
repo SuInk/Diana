@@ -32,7 +32,9 @@ a="$d/$(basename -- "$1")"
 
 // boxQuotaScript 在写入 $N 字节之前看范围目录还剩多少；够的话用 ulimit -f 把这次写入
 // 限在剩余空间内。$L 是上限 KiB。
-const boxQuotaScript = `used=$(du -sxk "$R" 2>/dev/null | cut -f1)
+//
+// 不够时先清包缓存再看一次，见 boxReclaimFuncs。
+const boxQuotaScript = boxReclaimFuncs + `box_measure_write "$R" $(( $N / 1024 )) "$L"
 if [ $(( ${used:-0} + $N / 1024 )) -ge "$L" ]; then echo "${used:-0}"; exit 75; fi
 ulimit -f $(( ($L - ${used:-0}) * 2 ))
 `
@@ -99,7 +101,7 @@ find "$p" -type f -printf '%s\n'`
 
 // boxImportScript：$1 目标目录、$2 范围目录、$3 上限 KiB、$4 字节数；tar 从 stdin 来。
 // 目标必须不存在或是空目录；解包失败时把放进去的东西清掉。
-const boxImportScript = `R=$2 L=$3 N=$4
+const boxImportScript = boxReclaimFuncs + `R=$2 L=$3 N=$4
 [ -L "$1" ] && exit 8
 p=$(realpath -m -- "$1") || exit 4
 case "$p" in "$R"/*) ;; *) exit 4;; esac
@@ -113,7 +115,7 @@ else
 fi
 q=$(realpath -e -- "$p") || exit 4
 case "$q" in "$R"/*) ;; *) exit 4;; esac
-used=$(du -sxk "$R" 2>/dev/null | cut -f1)
+box_measure_write "$R" $(( $N / 1024 )) "$L"
 if [ $(( ${used:-0} + $N / 1024 )) -ge "$L" ]; then
   [ $made = 1 ] && rmdir -- "$q"
   echo "${used:-0}"; exit 75
@@ -136,8 +138,9 @@ func (s *boxFileStore) runWrite(ctx context.Context, op, rel, script string, std
 	if res.code == 0 {
 		return res, nil
 	}
-	if err := boxDiskRefusal(res, b.diskLimitBytes()); err != nil {
-		return res, err
+	if usage := boxDiskRefusal(res, b.diskLimitBytes()); usage != nil {
+		usage.Largest = b.largest(ctx)
+		return res, boxErrorf("%s", usage.Message())
 	}
 	switch res.code {
 	case 5:
