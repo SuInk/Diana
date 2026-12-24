@@ -349,8 +349,9 @@ func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 		t.Fatalf("tool and system prefix must be identical across speakers and turns:\n%s\n%s", owner, member)
 	}
 	for _, prefix := range []string{owner, member} {
-		if strings.Contains(prefix, "<tools_catalog>") || strings.Contains(prefix, "- write: ") {
-			t.Fatal("native tool definitions should not duplicate a deferred catalog")
+		// 少用的工具只在目录里各占一行，常用工具不重复进目录。
+		if strings.Count(prefix, "<tools_catalog>") != 1 || !strings.Contains(prefix, "\n- "+dianaAdminFamilyName+"(") || strings.Contains(prefix, "\n- write(") {
+			t.Fatalf("the catalog must list only the deferred tools:\n%s", prefix)
 		}
 	}
 	if strings.Contains(member, promptTaskRepositoryWatch) {
@@ -361,9 +362,14 @@ func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 		for _, def := range req.Tools {
 			names[def.Name] = true
 		}
-		for _, name := range []string{"write", "edit", hostAccessToolName, dianaAdminFamilyName, dianaSocialFamilyName, dianaCronFamilyName} {
+		for _, name := range []string{"write", "edit", dianaSocialFamilyName, dianaCronFamilyName, agent.SearchFamilyName, dianaNotesFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName} {
 			if !names[name] {
 				t.Fatalf("shared declaration lacks %s: %v", name, names)
+			}
+		}
+		for _, name := range mainChatDeferredTools {
+			if names[name] {
+				t.Fatalf("%s must only appear in the catalog", name)
 			}
 		}
 	}

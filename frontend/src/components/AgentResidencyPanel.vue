@@ -9,7 +9,7 @@
     <header class="rz-head">
       <div>
         <h3>工具和 Skill 的加载方式</h3>
-        <span class="rz-sub">主聊天每一步都会带上当前发言者可用的全部工具。下面的工具名单只影响启用了延迟加载的任务，勾选后每步都带完整定义。勾选 Skill 可让正文常驻。</span>
+        <span class="rz-sub">主聊天带大部分工具的完整定义，机器人配置、桌面操作这类少用的只在目录里各留一行，用到时再取。下面勾选的工具每步都带完整定义，主聊天和按需加载的任务都算。勾选 Skill 可让正文常驻。</span>
       </div>
       <button v-if="profileID && items.length" class="btn small" type="button" :aria-expanded="panelOpen" @click="panelOpen = !panelOpen">
         {{ panelOpen ? "收起" : "展开名单" }}

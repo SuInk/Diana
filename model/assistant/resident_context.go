@@ -182,7 +182,7 @@ func (r *Runtime) appendAgentFootprintBlocks(snapshot *ResidentContextSnapshot, 
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockAgentTools, Label: "常驻工具定义", Content: strings.Join(footprint.toolNames, "\n"),
 		Tokens: footprint.toolTokens,
-		Note:   "主聊天每步都带上该发言者可用的全部工具。这里只列工具名，数字按完整定义估算，权限或插件变化会影响开销。",
+		Note:   "主聊天每步都带上这些工具的完整定义，少用的工具不在这里，只在「Agent 补充说明」的目录里各占一行。这里只列工具名，数字按完整定义估算，权限或插件变化会影响开销。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockSkills, Label: "Skill 目录与常驻正文", Content: footprint.skillsCatalog,

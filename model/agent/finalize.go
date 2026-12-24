@@ -524,7 +524,7 @@ func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 func (r *Runner) ToolDefinitions() []llm.ToolDefinition {
 	if r.loader == nil {
 		probe := *r
-		probe.loader = newDeferredToolLoader(r.registry, r.cfg.CoreTools, r.cfg.SharedTools, r.cfg.FeaturedTools)
+		probe.loader = newRunToolLoader(r.registry, r.cfg)
 		return probe.turnDefinitions(false)
 	}
 	return r.turnDefinitions(false)

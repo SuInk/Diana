@@ -4696,6 +4696,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 		// 再把历史里的抹掉就是 0/185。界面上改过「不用 emoji」的措辞时不动历史，那可能就是想要 emoji。
 		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
 		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
+		runCfg.DeferredTools = r.mainChatDeferredTools(event, registry)
 		// 被戳时，模型有时把动作旁白和回戳放在同一步。别在执行工具前
 		// 就把旁白当成进度发出去。单独的文字回复仍按原路径发送。
 		if isPokeHistoryEvent(event) {
@@ -4979,7 +4980,7 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 }
 
 // replyAgentCoreTools 是启用延迟加载的任务默认采用的常驻名单。主聊天在
-// prepareChatGatewayRun 里清空名单，每步都用当前发言者的全部原生工具。
+// prepareChatGatewayRun 里清空名单，另用 mainChatDeferredTools 收起少用的工具。
 var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyName, dianaNotesFamilyName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。

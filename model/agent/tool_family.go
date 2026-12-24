@@ -71,6 +71,9 @@ type ToolCallRedirect struct {
 // toolFamilyActionField 是族工具区分动作的参数名。
 const toolFamilyActionField = "action"
 
+// familyActionListHeader 之后每行一个动作：「- 动作（必填 …）：用途」，见 toolFamilyTool.Description。
+const familyActionListHeader = "\n" + toolFamilyActionField + " 可选："
+
 // RegisterFamily 登记一个工具族。同名的后登记覆盖先登记。
 func (r *ToolRegistry) RegisterFamily(family ToolFamily) {
 	if r == nil || strings.TrimSpace(family.Name) == "" || len(family.Members) == 0 {
@@ -334,7 +337,7 @@ func (t *toolFamilyTool) CatalogDescription() string {
 func (t *toolFamilyTool) Description() string {
 	var builder strings.Builder
 	builder.WriteString(strings.TrimSpace(t.family.Description))
-	builder.WriteString("\n" + toolFamilyActionField + " 可选：")
+	builder.WriteString(familyActionListHeader)
 	for _, member := range t.members {
 		builder.WriteString("\n- " + member.action)
 		var required []string

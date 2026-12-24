@@ -562,8 +562,32 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 	return out
 }
 
-// prepareChatGatewayRun 只让主聊天走全量原生工具。每个规划步从当前发言者的注册表
-// 取全部定义，工具族按可用成员列出动作，权限变化和运行中注册的工具在下一步生效。
+// mainChatDeferredTools 是主聊天里改成按需的工具：只在系统提示词目录里各留一行，用到时经
+// tools_execute 调用。按 2026-12 两周的真实调用挑，这些加起来不到全部调用的 1%，定义却占
+// 四成。搜索、读网页、查记录、发文件这类不能放进来：模型看不到完整定义时容易只答应「稍等
+// 翻翻」就收尾。定义本来就只有几百字的（打电话、装包）放进目录省不了多少，也不放。
+var mainChatDeferredTools = []string{
+	dianaAdminFamilyName, dianaWorkFamilyName, agent.ExtensionsFamilyName, "sandbox_browser",
+	dianaCodingToolName, hostAccessToolName, dianaWalletToolName, callScreenToolName,
+	agent.SkillRunScriptToolName, dianaOneBotRequestsToolName, replyBlockToolName, dianaRoomToolName,
+	"desktop_windows", "desktop_screenshot", "desktop_click", "desktop_type", "desktop_elements",
+	"desktop_scroll", "desktop_key", "desktop_job_create", "desktop_job_status", "desktop_job_pause",
+	"desktop_job_resume", "desktop_job_wait_confirm", "desktop_job_finish", "desktop_job_cancel",
+}
+
+// mainChatDeferredTools 去掉这台机器人自己列进常驻名单的那些。只看机器人配置，不看发言者，
+// 同一个群里对谁都是同一份。
+func (r *Runtime) mainChatDeferredTools(event MessageEvent, registry *agent.ToolRegistry) []string {
+	overrides, err := agent.LoadExtensionOverrides(AgentWorkspaceDir(), event.ProfileID)
+	if err != nil {
+		return mainChatDeferredTools
+	}
+	return registry.DeferredExceptResident(mainChatDeferredTools, overrides)
+}
+
+// prepareChatGatewayRun 让主聊天直接用原生工具。每个规划步从当前发言者的注册表取定义，
+// 工具族按可用成员列出动作，权限变化和运行中注册的工具在下一步生效。少用的那些由
+// mainChatDeferredTools 收进目录。
 func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, registry *agent.ToolRegistry, stripEmoji bool) (agent.Config, []llm.Message) {
 	runCfg := agentCfg
 	runCfg.PlainTextReplyMode = true
@@ -574,7 +598,7 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 	// 主聊天不设工具调用次数上限（MaxSteps=0）：一设上限，用满时收尾提示写着「工具预算
 	// 已耗尽」，模型就会跟群友说「这轮工具预算用完了」，活也干一半就停。
 	runCfg.MaxSteps = 0
-	// CoreTools 为空关闭延迟加载。主人的目录快照不能代替当前发言者的可用工具。
+	// 常驻名单和主人目录快照是延迟加载任务的，主聊天不用。
 	runCfg.CoreTools = nil
 	runCfg.SharedTools = nil
 	runCfg.OwnerTools = nil

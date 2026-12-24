@@ -27,6 +27,8 @@ const maxLoadedContractChars = 128 * 1024
 type deferredToolLoader struct {
 	registry *ToolRegistry
 	core     map[string]bool
+	// deferred 非 nil 时是主聊天那种用法：只有它列出的按需，见 native_deferred.go。
+	deferred map[string]bool
 	// shared 为 nil 时所有工具都算公共；见 Config.SharedTools。
 	shared   map[string]bool
 	featured map[string]bool
@@ -111,13 +113,16 @@ func (l *deferredToolLoader) browserPublicCatalog() bool {
 
 // catalog 列出公共的非常驻工具，不看本轮已加载的状态：系统提示词要保持稳定才能命中缓存。
 func (l *deferredToolLoader) catalog() string {
+	if l.native() {
+		return l.nativeCatalog()
+	}
 	var builder strings.Builder
 	for _, name := range l.registry.PresentedNames() {
 		if name == BrowserToolFamilyName && l.browserPublicCatalog() {
 			builder.WriteString("- browser(" + catalogSignatureOverflow + "): 公网读页、浏览器操作与截图，按当前会话授权。\n")
 			continue
 		}
-		if l.core[name] || !l.isShared(name) {
+		if l.isCore(name) || !l.isShared(name) {
 			continue
 		}
 		tool, ok := l.registry.Get(name)
@@ -209,7 +214,7 @@ func (l *deferredToolLoader) catalogLine(name string, tool Tool) string {
 // 名字本身也得在目录里：按工具族成员名加载时，目录列的是族名，成员名不在目录里。
 func (l *deferredToolLoader) catalogShowsFullDescription(name string, tool Tool) bool {
 	// 「仅主人可用」那一段只列一句用途（见 ownerCatalogPurpose），不算目录里的完整描述。
-	if l.core[name] || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
+	if l.isCore(name) || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
 		return false
 	}
 	full := strings.Join(strings.Fields(tool.Description()), " ")
@@ -248,9 +253,12 @@ func (l *deferredToolLoader) filter(definitions []llm.ToolDefinition) []llm.Tool
 	if l == nil {
 		return definitions
 	}
+	if l.native() {
+		return l.filterNative(definitions)
+	}
 	out := make([]llm.ToolDefinition, 0, len(definitions)+2)
 	for _, definition := range definitions {
-		if !l.core[definition.Name] && definition.Name != finalizeToolName {
+		if !l.isCore(definition.Name) && definition.Name != finalizeToolName {
 			continue
 		}
 		if definition.Name == BrowserToolFamilyName {
@@ -270,10 +278,15 @@ func (l *deferredToolLoader) filter(definitions []llm.ToolDefinition) []llm.Tool
 		}
 		out = append(out, definition)
 	}
-	return append(out,
-		llm.ToolDefinition{Name: ToolsLoadToolName, Description: l.Description(), Parameters: l.InputSchema()},
-		llm.ToolDefinition{Name: ToolsExecuteToolName, Description: "执行按需目录里的工具：name 填目录里的名字，input 按目录里括号内的参数签名填（? 结尾的可省）。签名写着“参数多，先 tool_search 取定义”的，先 tool_search 再调。", Parameters: executeInputSchema()},
-	)
+	return append(out, l.entryDefinitions()...)
+}
+
+// entryDefinitions 是取定义和执行按需工具的两个固定入口。
+func (l *deferredToolLoader) entryDefinitions() []llm.ToolDefinition {
+	return []llm.ToolDefinition{
+		{Name: ToolsLoadToolName, Description: l.Description(), Parameters: l.InputSchema()},
+		{Name: ToolsExecuteToolName, Description: "执行按需目录里的工具：name 填目录里的名字，input 按目录里括号内的参数签名填（? 结尾的可省）。签名写着“参数多，先 tool_search 取定义”的，先 tool_search 再调。", Parameters: executeInputSchema()},
+	}
 }
 
 func (l *deferredToolLoader) restore(names []string) {
@@ -288,7 +301,7 @@ func (l *deferredToolLoader) restore(names []string) {
 				name = family.Name
 			}
 		}
-		if name == "" || l.core[name] {
+		if name == "" || l.isCore(name) {
 			continue
 		}
 		tool, allowed := l.registry.Get(name)
@@ -313,7 +326,7 @@ type loadedContract struct {
 }
 
 func (l *deferredToolLoader) catalogShowsOutputSignature(name string, tool Tool) bool {
-	if l.core[name] || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
+	if l.isCore(name) || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
 		return false
 	}
 	maxRunes := catalogSignatureMaxRunes
@@ -376,7 +389,15 @@ func executeInputSchema() map[string]any {
 func (l *deferredToolLoader) Name() string { return ToolsLoadToolName }
 
 func (l *deferredToolLoader) Description() string {
-	return "取得按需加载的工具的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；只在签名写着参数多、或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。取过的在本会话后续保留。"
+	return "取得按需加载的工具的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；只在签名写着参数多、或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。" + l.retentionNote("取过的在本会话后续保留。")
+}
+
+// retentionNote 只在会把已加载工具记进会话时说明会保留；主聊天不记。
+func (l *deferredToolLoader) retentionNote(note string) string {
+	if l.native() {
+		return ""
+	}
+	return note
 }
 
 // toolSearchQueryLimit 是按关键词搜时最多返回几个工具。
@@ -452,11 +473,11 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 			return "", fmt.Errorf("工具 %q 的 inputSchema 无效", name)
 		}
 		contracts = append(contracts, contract{name, tool.Description(), schema, snapshotToolOutputSchema(tool)})
-		if !l.core[name] {
+		if !l.isCore(name) {
 			snapshots[name] = schema
 		}
 	}
-	payload := map[string]any{"loaded": contracts, "instruction": "使用 tools_execute，把目标工具名放入 name、参数对象放入 input；当前群会话后续运行会保留加载状态。"}
+	payload := map[string]any{"loaded": contracts, "instruction": "使用 tools_execute，把目标工具名放入 name、参数对象放入 input" + l.retentionNote("；当前群会话后续运行会保留加载状态") + "。"}
 	if len(skills) > 0 {
 		payload["skills"] = skills
 		payload["skill_instruction"] = "skills 里是技能的 SKILL.md，按其中的说明去调用它提到的工具；正文太长没给全时，用 read_skill 带 offset 接着读。"
@@ -467,6 +488,9 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 	}
 	if len([]rune(string(result))) > maxLoadedContractChars {
 		return "", fmt.Errorf("完整工具契约超过 %d 字符，请减少加载数量；单个工具超限需缩小其 schema 或描述", maxLoadedContractChars)
+	}
+	if l.native() {
+		return string(result), nil
 	}
 	// Commit only after all contracts fit; never mark a truncated/unseen schema loaded.
 	for _, name := range requested {
@@ -594,7 +618,7 @@ func (r *ToolRegistry) nativeAction(action llmAction) (llmAction, error) {
 	if schema := memberSchema(tool); schema != nil {
 		action.Input = coerceToolInputArrays(schema, action.Input)
 		if err := validateToolInput(schema, action.Input); err != nil {
-			return action, fmt.Errorf("工具 %q 参数不对：%w", action.Tool, err)
+			return action, &toolInputError{tool: action.Tool, err: err}
 		}
 	}
 	return action, nil
@@ -621,7 +645,7 @@ func (l *deferredToolLoader) dispatch(action llmAction) (llmAction, error) {
 		// 族成员名（如 web_search、reminder）先统一成「族名 + action」，避免常驻族
 		// （如 search）或已加载族被当成未加载工具拦截。
 		action.Tool, action.Input = l.registry.normalizeFamilyCall(action.Tool, action.Input)
-		if !l.core[action.Tool] {
+		if !l.isCore(action.Tool) {
 			return l.dispatchDirect(action)
 		}
 	}
@@ -677,7 +701,7 @@ func (l *deferredToolLoader) resolveLoaded(action llmAction) (llmAction, error) 
 	action.Tool, action.Input = l.registry.normalizeFamilyCall(action.Tool, action.Input)
 	name := action.Tool
 	schema, loaded := l.loaded[name]
-	if !loaded && l.core[name] {
+	if !loaded && l.isCore(name) {
 		// 常驻工具本来就能直接调用，不进目录也不进 loaded，于是把它裹进
 		// tools_execute 时会撞上「未在本轮加载」。这句话对常驻工具是死路：模型照着
 		// 去 tools_load，那一步对常驻工具不登记加载状态，回来还是同一个错，一直耗到
@@ -851,7 +875,7 @@ func (l *deferredToolLoader) search(query string) []string {
 	}
 	var hits []hit
 	for _, name := range l.registry.PresentedNames() {
-		if l.core[name] && (name != BrowserToolFamilyName || l.browserReadFamily() == nil) {
+		if l.isCore(name) && (name != BrowserToolFamilyName || l.browserReadFamily() == nil) {
 			continue
 		}
 		tool, ok := l.registry.Get(name)
@@ -933,7 +957,7 @@ func toolSearchTerms(query string) []string {
 // 参数符合定义就当场登记为已加载、照常执行；不符合才交回完整契约让它重新调用。权限不在
 // 这里放宽：取不到的工具（没权限、没注册）照旧按不存在或没权限回话。
 func (l *deferredToolLoader) loadOnCall(name string, input map[string]any) bool {
-	if l.core[name] {
+	if l.isCore(name) {
 		return false
 	}
 	tool, ok := l.registry.Get(name)
