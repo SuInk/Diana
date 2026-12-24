@@ -3429,6 +3429,15 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	if parseErr == nil {
 		allowed, chatReply = chatIn.Participation.ratingsAllow(ratings)
 	}
+	asideNote := ""
+	if chatReply && chatInTargetVerdict(ratings, candidates[:burstCount], event).directed() {
+		// 随口吐槽接不接看时机：没人问它，它已经连着接了几轮，就该收了。
+		unasked := r.unaskedReplies(event, time.Now())
+		if bar := chatIn.Participation.asideBar(unasked); *ratings.ChatIn.Score < bar {
+			allowed, chatReply = false, false
+			asideNote = fmt.Sprintf("；%d 分钟内已经接了 %d 轮没人在等的话，这次闲聊分到 %.2f 才接", int(asideWindow/time.Minute), unasked, bar)
+		}
+	}
 	event.proactiveReply, event.chatInReply = allowed, chatReply
 	// 相关度分支放行的回复在正文里可能既没有 @ 也没有名字，空转判断本来看不见
 	// 它们（botReplyLoopCandidate 只认结构触发）。把模型的 directed 结论带下去，
@@ -3437,7 +3446,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	if parseErr != nil {
 		event.routingReason = "接话评分格式无效，已保持沉默：" + parseErr.Error()
 	} else {
-		event.routingReason = fmt.Sprintf("%s，%s；闲聊 %.2f：%s", ratings.Relevance.verdictText(), ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason)
+		event.routingReason = fmt.Sprintf("%s，%s；闲聊 %.2f：%s", ratings.Relevance.verdictText(), ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason) + asideNote
 	}
 	event.routingReason = mentionFollowupReason + event.routingReason
 	r.recordParticipationRatings(ctx, event, ratings, parseErr == nil, allowed, retried, cfg, raw)

@@ -110,7 +110,7 @@
           <li class="q"><div class="flow-node"><strong>调用接话模型</strong><p>用途 <code>proactive_reply_router</code>，可绑对话模型或判断模型 Jev，最多等 60 秒。</p></div><div class="flow-exits"><span class="flow-exit"><b>超时 / 出错</b>沉默</span><span class="flow-exit loop"><b>解析失败</b>带提醒重问一次，仍失败则沉默</span></div></li>
           <li class="q"><div class="flow-node"><strong>没人在等它回应，且 chat_in = 0？</strong><p>表示对方在叫停或正在机械循环。</p></div><div class="flow-exits"><span class="flow-exit"><b>是</b>沉默，「完全不限制」档也不越过</span></div></li>
           <li class="q"><div class="flow-node"><strong>directed 和 expects_reply 都为 true？</strong><p>顺着它的话随口吐槽、附和的不算，往下看闲聊分。</p></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>放行 <code>replied_proactive</code></span></div></li>
-          <li class="q"><div class="flow-node"><strong>闲聊分达到档位门槛？</strong><p>语义判断不设固定冷却，机器人刚插过话时评分自己会压低闲聊分。</p></div><div class="flow-exits"><span class="flow-exit"><b>否</b><code>ignored</code></span></div></li>
+          <li class="q"><div class="flow-node"><strong>闲聊分达到档位门槛？</strong><p>语义判断不设固定冷却，机器人刚插过话时评分自己会压低闲聊分。顺着它的话随口吐槽的，10 分钟内它每多接一轮没人在等的话，门槛提高 0.15（头一轮不加），有人找它就重新算。</p></div><div class="flow-exits"><span class="flow-exit"><b>否</b><code>ignored</code></span></div></li>
           <li class="end"><div class="flow-node"><strong>放行</strong><p><code>replied_proactive</code>，进入回复流程。</p></div></li>
         </ol>
         <div class="table-wrap"><table><thead><tr><th>档位</th><th>界面名称</th><th>闲聊分门槛</th></tr></thead><tbody>

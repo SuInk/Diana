@@ -52,6 +52,8 @@ func (p ParticipationPreferences) quickFollowupTimings() (window, wait time.Dura
 type groupReplyTimes struct {
 	last     time.Time
 	bySender map[string]groupFollowup
+	// unasked 是最近没人在等的回复各自的发出时间，见 aside_timing.go。
+	unasked []time.Time
 }
 
 type groupFollowup struct {
@@ -172,6 +174,11 @@ func (r *Runtime) markGroupReplied(event MessageEvent) {
 			replies.bySender = make(map[string]groupFollowup)
 		}
 		replies.bySender[sender] = groupFollowup{repliedAt: replies.last}
+	}
+	if event.chatInReply {
+		replies.unasked = append(recentUnasked(replies.unasked, replies.last), replies.last)
+	} else {
+		replies.unasked = nil
 	}
 	r.groupReplies[key] = replies
 }
