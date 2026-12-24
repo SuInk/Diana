@@ -37,6 +37,14 @@ const (
 	maxActiveMemoriesPerSubject = 20
 )
 
+// memoryJobNotRetrying 挑出没在等重试的任务。失败过的任务放回队列时都写了 last_error，
+// 它的 available_at 是退避时间，不是合批的静默期，新消息不能把它提前。
+//
+// 以前不分这两种：会话积压满 MemoryWindowBatchMax 条后，每来一条消息就把所有任务改成
+// 立即执行；领取时又顺带拉走两倍静默期（12 分钟）内到期的任务，而上游故障只延后 10
+// 分钟。生产 2026-12-24 的 503 里，同一批 25 条消息因此被重发了 23 次。
+const memoryJobNotRetrying = `COALESCE(last_error, '') = ''`
+
 func (s *SQLiteStore) EnqueueMemoryJob(ctx context.Context, payload assistant.MemoryJobPayload) (string, bool, error) {
 	defer s.observeStorage(ctx, "EnqueueMemoryJob", "write")()
 	if s == nil || s.db == nil {
@@ -63,7 +71,7 @@ func (s *SQLiteStore) EnqueueMemoryJob(ctx context.Context, payload assistant.Me
 		_ = s.eventReader().QueryRowContext(ctx, `
 SELECT COUNT(*), COALESCE(MIN(created_at), 0)
 FROM memory_jobs
-WHERE status = 'pending' AND kind = 'event' AND session = ?`, payload.Session).Scan(&pendingCount, &earliestCreated)
+WHERE status = 'pending' AND kind = 'event' AND session = ? AND `+memoryJobNotRetrying, payload.Session).Scan(&pendingCount, &earliestCreated)
 		switch {
 		case pendingCount+1 >= assistant.MemoryWindowBatchMax:
 			// 会话攒满短窗条数上限时立即触发整批提取，不再等静默期。
@@ -103,13 +111,13 @@ VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)
 			_, _ = s.db.ExecContext(ctx, `
 UPDATE memory_jobs
 SET available_at = ?, updated_at = ?
-WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > ?`,
+WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > ? AND `+memoryJobNotRetrying,
 				now, now, payload.Session, now)
 		case slideSessionUntil > 0:
 			_, _ = s.db.ExecContext(ctx, `
 UPDATE memory_jobs
 SET available_at = ?, updated_at = ?
-WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > 0 AND available_at < ?`,
+WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > 0 AND available_at < ? AND `+memoryJobNotRetrying,
 				slideSessionUntil, now, payload.Session, slideSessionUntil)
 		}
 	}
@@ -222,14 +230,15 @@ LIMIT 1
 	claimed := []assistant.MemoryJob{first}
 	if firstKind == string(assistant.MemoryJobEvent) && max > 1 {
 		// 第一条到期时，把同会话、同机器人窗口内已入队的其余事件任务一并领走，
-		// 按消息时间与入队顺序合进同一次短窗调用。
+		// 按消息时间与入队顺序合进同一次短窗调用。等重试的任务要到了退避时间才一起领。
 		rows, err := tx.QueryContext(ctx, `
 SELECT id, payload, attempts, COALESCE(last_error, ''), consecutive_timeouts
 FROM memory_jobs
-WHERE status = 'pending' AND available_at <= ? AND kind = 'event' AND session = ? AND id <> ?
+WHERE status = 'pending' AND (available_at <= ? OR available_at <= ? AND `+memoryJobNotRetrying+`)
+  AND kind = 'event' AND session = ? AND id <> ?
 ORDER BY created_at, id
 LIMIT ?
-`, now+int64(2*s.memoryEventDelay()), first.Payload.Session, first.ID, max*4)
+`, now, now+int64(2*s.memoryEventDelay()), first.Payload.Session, first.ID, max*4)
 		if err != nil {
 			return nil, err
 		}

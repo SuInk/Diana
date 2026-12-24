@@ -201,3 +201,61 @@ func TestEventMemoryJobsFlushImmediatelyAtWindowCap(t *testing.T) {
 		t.Fatalf("claimed = %d, want immediate flush of %d", len(jobs), assistant.MemoryWindowBatchMax)
 	}
 }
+
+// 上游故障延后的任务在退避期内不能被同会话的新消息提前：既不算进攒满条数、不被一起
+// 改成立即执行，也不被领取时的合批窗口顺带拉走。到了退避时间照常领取。
+func TestDeferredMemoryJobsKeepBackoffWhileSessionStaysActive(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	store.SetMemoryEventJobDelay(time.Hour)
+
+	size := assistant.MemoryWindowBatchMax
+	for i := 0; i < size; i++ {
+		if _, _, err := store.EnqueueMemoryJob(ctx, batchJob("group:busy", "alice", "old-"+string(rune('a'+i)), int64(100+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func() []assistant.MemoryJob {
+		t.Helper()
+		jobs, err := store.ClaimMemoryJobBatch(ctx, "worker", time.Now().Add(time.Minute), size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jobs
+	}
+	jobs := claim()
+	if len(jobs) != size {
+		t.Fatalf("claimed = %d, want %d", len(jobs), size)
+	}
+	// 延后时间落在合批窗口（两倍静默期）之内，和生产上的 10 分钟对 12 分钟一样。
+	for _, job := range jobs {
+		if err := store.DeferMemoryJob(ctx, job.ID, "worker", time.Now().Add(30*time.Minute), "503 Service Unavailable", time.Unix(0, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	freshID, _, err := store.EnqueueMemoryJob(ctx, batchJob("group:busy", "bob", "new-1", 500))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); len(got) != 0 {
+		t.Fatalf("新消息把 %d 条延后的任务提前了", len(got))
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE memory_jobs SET available_at = 0 WHERE id = ?`, freshID); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); len(got) != 1 || got[0].ID != freshID {
+		t.Fatalf("新消息到期时只该领走它自己，claimed = %d", len(got))
+	}
+
+	if _, err := store.db.ExecContext(ctx, `UPDATE memory_jobs SET available_at = 0 WHERE status = 'pending'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := claim(); len(got) != size {
+		t.Fatalf("退避到点后 claimed = %d, want %d", len(got), size)
+	}
+}

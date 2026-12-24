@@ -729,7 +729,10 @@ type Runtime struct {
 	historyFetchMu      sync.Mutex
 	inboundDone         chan struct{}
 	memoryWake          chan struct{}
-	memoryDone          chan struct{}
+	// memoryOutages 是各机器人的记忆队列因上游不可用而暂停的状态，见 memory_outage.go。
+	memoryOutageMu sync.Mutex
+	memoryOutages  map[string]*memoryOutageState
+	memoryDone     chan struct{}
 	// memoryRollupBackoff 记住哪些会话的摘要卷叠刚超时过，见 memoryRollupAllowed。
 	memoryRollupMu      sync.Mutex
 	memoryRollupBackoff map[string]memoryRollupBackoffState

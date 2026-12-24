@@ -195,7 +195,7 @@ func memorySummarySubmitTool() llm.ToolDefinition {
 
 // generateMemoryCandidates 请求结构化提交，并把结果还原成旧的信封形状，让一个
 // 解码器同时覆盖两种协议。记忆档可能指向不支持 function calling 的小模型，因此
-// 工具请求被拒绝时退回自由文本信封，而不是丢掉整个记忆作业。
+// 工具请求被拒绝时退回自由文本信封，而不是丢掉整个记忆作业。上游不可用时不退，由队列延后。
 func generateMemoryToolEnvelope(ctx context.Context, client LLMProvider, messages []llm.Message, tool llm.ToolDefinition) (memoryLLMOutput, error) {
 	response, err := client.Generate(ctx, llm.GenerateRequest{
 		Messages:                messages,
@@ -204,6 +204,10 @@ func generateMemoryToolEnvelope(ctx context.Context, client LLMProvider, message
 		ReasoningEffortFallback: "low",
 	})
 	if err != nil {
+		// 上游限流或不可用时去掉工具再发也一样失败，只会多撞一次。
+		if isLLMUpstreamOutage(err) {
+			return memoryLLMOutput{}, err
+		}
 		response, err = client.Generate(ctx, llm.GenerateRequest{
 			Messages:                messages,
 			ReasoningEffortFallback: "low",

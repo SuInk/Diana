@@ -273,10 +273,20 @@ func (r *Runtime) runMemoryWorker(ctx context.Context, leaseOwner string, store 
 			if len(live) == 0 {
 				continue
 			}
+			if r.holdMemoryJobs(store, live, leaseOwner) {
+				continue
+			}
 			err = r.processMemoryJobs(ctx, store, live)
-			if err != nil && ctx.Err() == nil {
-				r.recordBackgroundFailure("memory_job_failed", "长期记忆提取失败，稍后自动重试", "", err,
-					map[string]any{"jobs": len(live), "kind": string(live[0].Payload.Kind), "attempts": live[0].Attempts})
+			if ctx.Err() == nil {
+				metadata := map[string]any{"jobs": len(live), "kind": string(live[0].Payload.Kind), "attempts": live[0].Attempts}
+				if profile := memoryJobProfile(live[0]); isLLMUpstreamOutage(err) {
+					metadata["paused_seconds"] = int(r.noteMemoryOutage(profile, time.Now()).Seconds())
+				} else {
+					r.clearMemoryOutage(profile)
+				}
+				if err != nil {
+					r.recordBackgroundFailure("memory_job_failed", "长期记忆提取失败，稍后自动重试", "", err, metadata)
+				}
 			}
 
 			for _, job := range live {
