@@ -85,19 +85,26 @@ var imageFailureDetailURL = regexp.MustCompile(`(?i)\b(?:https?|wss?|file)://\S+
 
 // imageFailureDetail 给出要报给对方的具体原因：哪个模型没收到图，或者报错原文。
 // 取不到图和超时没有更多可说的，返回空串。报错原文里的地址去掉——图片直链带着
-// 临时凭据，不能跟着报错发进群里。
-func imageFailureDetail(err error) string {
+// 临时凭据，不能跟着报错发进群里。hide 去掉不能透露的模型身份，要赶在截断之前做，
+// 不然截剩半个的模型名认不出来。
+func imageFailureDetail(err error, hide ...func(string) string) string {
+	clean := func(text string) string {
+		for _, fn := range hide {
+			text = fn(text)
+		}
+		return text
+	}
 	switch classifyImageDescriptionFailure(err) {
 	case imageFailureNotDelivered:
 		var notDelivered *visionNotDeliveredError
 		if errors.As(err, &notDelivered) && notDelivered.model != "" {
-			return "识图模型 " + notDelivered.model + " 没收到图片，多半是它不支持图片输入"
+			return clean("识图模型 " + notDelivered.model + " 没收到图片，多半是它不支持图片输入")
 		}
 		return ""
 	case imageFailureError:
 		detail := imageFailureDetailURL.ReplaceAllString(err.Error(), "[地址]")
 		detail = strings.Join(strings.Fields(detail), " ")
-		return truncateRunes(detail, imageFailureDetailLimit)
+		return truncateRunes(clean(detail), imageFailureDetailLimit)
 	default:
 		return ""
 	}
@@ -222,7 +229,7 @@ var (
 	// 以前这里要求「一句日常说法带过，不解释原因」，结果线上只会说「图没加载出来，
 	// 你重发一下」，谁也看不出是识图出了什么问题。现在要求照实报错。
 	promptImageFailureGuidanceSpec = imageFailureSpec("guidance", "识图失败时怎么说", "有图识别失败时附在说明末尾：看不到就照实说明是识图哪里出了问题，不说对方没发图。",
-		"确实看不到时，把上面的情况照实告诉对方：是识图出了什么问题，有具体原因就把模型名或报错原文带上，一两句话说清。"+
+		"确实看不到时，把上面的情况照实告诉对方：是识图出了什么问题，有具体原因就照原文带上，一两句话说清。"+
 			"不要含糊成图没加载出来、这张图没打开；上面没说可以重发时，不要让对方重发。\n"+
 			"对方确实发了图：任何情况下都不要说没收到图片，也不要说对方没发。")
 )

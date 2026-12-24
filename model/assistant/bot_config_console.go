@@ -137,6 +137,9 @@ func (t *dianaBotConfigTool) runConsole(ctx context.Context, op string, input ma
 	case "catalog":
 		return reply(manager.Catalog())
 	case "get":
+		if resource == "provider" && !admin && modelHiddenFromAll(cfg) {
+			return "", fmt.Errorf("模型信息设为谁都不公开，供应商配置请到管理界面查看")
+		}
 		value, e := manager.Read(ctx, cfg.ID, resource, target)
 		if e != nil {
 			return "", e
@@ -223,5 +226,9 @@ func consoleConfigApply(ctx context.Context, manager ConsoleConfigManager, cfg B
 	if !admin && !boolValue(cfg.OwnerLLMConfigEnabled, true) && (resource == "provider" || resource == "bot" && hasModelRoles || resource == "group" && hasGroupModel) {
 		return nil, fmt.Errorf("聊天内模型管理已关闭；请先明确启用该权限，再修改模型")
 	}
-	return manager.Apply(ctx, cfg.ID, resource, action, target, payload)
+	value, err := manager.Apply(ctx, cfg.ID, resource, action, target, payload)
+	if err == nil && resource == "provider" && !admin && modelHiddenFromAll(cfg) {
+		return map[string]any{"ok": true}, nil
+	}
+	return value, err
 }

@@ -174,7 +174,7 @@ func TestRuntimeModelToolReadsRegistryFailoverSelection(t *testing.T) {
 }
 
 // 仅主人模式下，对非主人在尾部明说不透露模型；主人和公开模式下不出现。
-// 早期的 none 档已并入 owner：主人始终能看。「被问模型就去查」不再单独成段，
+// 选「关闭」（none）时主人也一样不透露，用单独一句。「被问模型就去查」不再单独成段，
 // 写在 runtime_model 的描述和 info 族说明里。
 func TestModelDisclosureGatesPromptBySpeaker(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
@@ -187,9 +187,7 @@ func TestModelDisclosureGatesPromptBySpeaker(t *testing.T) {
 	}{
 		{ModelDisclosureOwner, false, true, true},
 		{ModelDisclosureOwner, false, false, true},
-		{"none", false, true, true},
 		{ModelDisclosureOwner, true, true, false},
-		{"none", true, true, false},
 		{"", false, true, false},
 		{ModelDisclosureEveryone, false, true, false},
 	}
@@ -218,7 +216,8 @@ func TestModelDisclosedTo(t *testing.T) {
 		{"", false, true},
 		{ModelDisclosureOwner, false, false},
 		{"bogus", false, false},
-		{"none", true, true},
+		{ModelDisclosureNone, true, false},
+		{" NONE ", true, false},
 		{"none", false, false},
 		{ModelDisclosureEveryone, false, true},
 	} {

@@ -752,10 +752,10 @@
                 <AppSelect
                   id="bot-model-disclosure"
                   :model-value="form.model_disclosure ?? 'everyone'"
-                  :options="disclosureOptions"
-                  @update:model-value="(value) => { if (form) form.model_disclosure = value as 'owner' | 'everyone'; }"
+                  :options="modelDisclosureOptions"
+                  @update:model-value="(value) => { if (form) form.model_disclosure = value as 'none' | 'owner' | 'everyone'; }"
                 />
-                <span class="hint">选「仅主人」后，其他人问起会含糊带过。</span>
+                <span class="hint">选「仅主人」后，其他人问起会含糊带过；选「关闭」后主人问也不说，仍可用 /model 查看和切换。</span>
               </div>
               <div class="field">
                 <label for="bot-repository-disclosure">谁能问出项目地址</label>
@@ -3165,6 +3165,8 @@ const disclosureOptions: AppSelectOption[] = [
   { value: "owner", label: "仅主人" },
   { value: "everyone", label: "所有人" }
 ];
+
+const modelDisclosureOptions: AppSelectOption[] = [{ value: "none", label: "关闭" }, ...disclosureOptions];
 
 const welcomeModeOptions: AppSelectOption[] = [
   { value: "fixed", label: "固定文本" },

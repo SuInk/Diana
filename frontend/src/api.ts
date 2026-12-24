@@ -288,7 +288,7 @@ export interface BotProfileConfig extends SendRetrySettings {
   /** 回复行为个性化：on 每条都带、off 从不带、auto 交给模型自己判断；缺省等价于 on。 */
   reply_reference_mode?: "on" | "off" | "auto";
   /** 谁能问出机器人所用的模型：owner 仅主人、everyone 所有人（默认）。主人始终能看和改。 */
-  model_disclosure?: "owner" | "everyone";
+  model_disclosure?: "none" | "owner" | "everyone";
   /** 谁能问出项目开源地址：owner 仅主人、everyone 所有人（默认）。 */
   repository_disclosure?: "owner" | "everyone";
   mention_user_mode?: "on" | "off" | "auto";

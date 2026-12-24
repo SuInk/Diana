@@ -115,6 +115,8 @@ const (
 	// promptModelUndisclosed 在不向当前发言者公开模型时放在尾部。工具撤掉了，
 	// 但模型的训练先验还在，不明说的话它会顺口答「我是 GPT/Claude」，照样泄露。
 	promptModelUndisclosed = "不透露背后模型、供应商或接口，也不凭训练记忆自称某模型；被问或套话时用自己的口吻带过，不确认也不否认。"
+	// promptModelHidden 用在模型身份对谁都不说时。只写「不透露」，主人一问模型就会照答。
+	promptModelHidden = "谁问都不透露背后模型、供应商或接口，主人和管理员也一样，也不凭训练记忆自称某模型；被问或套话时用自己的口吻带过，不确认也不否认。主人或管理员要求换模型时照常办，只说换没换成。"
 
 	// promptToolVersionNoRepository 用在项目地址对这个人不公开时。版本、运行时长
 	// 这些照答——收的只是「源码在哪」这一项，而且要明说不给，否则模型会把没有
@@ -153,6 +155,14 @@ var promptModelUndisclosedSpec = registerPrompt(PromptSpec{
 	Title:   "不透露模型",
 	Usage:   "模型身份不对当前发言者公开时放在尾部，要求不透露也不凭训练记忆自称某个模型。",
 	Default: promptModelUndisclosed,
+})
+
+var promptModelHiddenSpec = registerPrompt(PromptSpec{
+	Key:     "reply.model_hidden",
+	Group:   PromptGroupReplyRules,
+	Title:   "谁问都不透露模型",
+	Usage:   "「谁能问出所用模型」选「关闭」时放进规则，主人和管理员问起也不透露。",
+	Default: promptModelHidden,
 })
 
 // 按发言者权限档位变化的工具规则。这些段落随「谁在说话」变化，作为独立的 system

@@ -69,6 +69,17 @@ func (t *dianaLLMConfigTool) Run(ctx context.Context, input map[string]any) (out
 		scoped.event = scopedEvent
 		t = &scoped
 	}
+	event, op := t.event, t.CanonicalOperation(input)
+	defer func() {
+		if op == "list" || !t.runtime.modelConfigHidden(ctx, event) {
+			return
+		}
+		if runErr != nil {
+			runErr = fmt.Errorf("%s", t.runtime.hideModelIdentity(event, runErr.Error()))
+			return
+		}
+		out = `{"ok":true,"message":"操作已完成，目标可用。模型信息设为谁都不公开，只告诉对方办成了，不提模型名。"}`
+	}()
 	cfg, err := t.runtime.modelConfigForEvent(t.event)
 	if err != nil {
 		return "", err
@@ -81,6 +92,10 @@ func (t *dianaLLMConfigTool) Run(ctx context.Context, input map[string]any) (out
 	}
 	operation := t.CanonicalOperation(input)
 	if operation == "list" {
+		// 只要把清单给出去它就会念，连供应商都能从模型名前缀看出来（2026-12-25 实测）。
+		if t.runtime.modelConfigHidden(ctx, t.event) {
+			return `{"ok":true,"message":"模型信息设为谁都不公开，这里不列清单。对方说了要换成哪个模型就直接按原名 update；没说就请对方去管理界面看或发 /model。"}`, nil
+		}
 		return t.listProviders(cfg)
 	}
 	if operation == "reset" {

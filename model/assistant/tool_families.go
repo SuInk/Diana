@@ -238,5 +238,11 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, 
 	registry.RegisterFamily(workToolFamily())
 	modelPublic := modelPublicToMembers(cfg)
 	registry.RegisterFamily(infoToolFamily(modelPublic, repositoryDisclosedTo(cfg, relationship.Owner && !declaring)))
-	registry.RegisterFamily(adminToolFamily(modelPublic))
+	admin := adminToolFamily(modelPublic)
+	if modelHiddenFromAll(cfg) {
+		// 谁问都不说时没有查模型这个动作，描述里也不提，免得模型以为能查。
+		admin.Description = strings.Replace(admin.Description, "、当前模型", "", 1)
+		admin.Members = admin.Members[1:]
+	}
+	registry.RegisterFamily(admin)
 }

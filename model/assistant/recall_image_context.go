@@ -668,7 +668,7 @@ func (r *Runtime) describeMissingRecallImages(ctx context.Context, event Message
 		if result.err != nil {
 			log.Printf("diana recall image description failed: message_id=%s err=%v", firstNonEmpty(result.target.sourceMessageIDs...), result.err)
 			result.target.failure = classifyImageDescriptionFailure(result.err)
-			result.target.failureDetail = imageFailureDetail(result.err)
+			result.target.failureDetail = imageFailureDetail(result.err, func(text string) string { return r.hideModelIdentity(event, text) })
 			r.recordImageDescriptionFailureLog(event, firstNonEmpty(result.target.sourceMessageIDs...), result.err)
 			continue
 		}

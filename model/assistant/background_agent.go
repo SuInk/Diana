@@ -449,7 +449,7 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 		}
 		if err != nil {
 			r.updateBackgroundAgent(state, func(s *backgroundAgentState) { s.Phase = "failed" })
-			reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "failed", fmt.Sprintf("第 %d 轮出错：%s", round, publicTaskErrorMessage(err)), handoff)
+			reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "failed", fmt.Sprintf("第 %d 轮出错：%s", round, r.hideModelIdentity(state.Event, publicTaskErrorMessage(err))), handoff)
 			return PluginTaskResult{Reply: reply}, nil
 		}
 		kind, body := parseBackgroundAgentOutput(output)

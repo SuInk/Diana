@@ -4682,7 +4682,11 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	}
 	gatewayMode := chatGatewayActive(ctx)
 	if gatewayMode && !subtaskAgentRawResult(ctx) {
-		r.declareGroupTools(ctx, cfg, event, registry, append(lateTools, runtimeModel)...)
+		// 统一声明按主人看得到的工具生成；谁问都不说时主人也没有这个工具。
+		if modelDisclosedTo(cfg, true) {
+			lateTools = append(lateTools, runtimeModel)
+		}
+		r.declareGroupTools(ctx, cfg, event, registry, lateTools...)
 	}
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
@@ -7111,6 +7115,7 @@ func (r *Runtime) sendErrorNoticeWithEvidence(ctx context.Context, event Message
 	ctx = withoutCarryOverDelivery(ctx)
 	ctx = withSubscriptionPush(ctx, subscriptionPushErrorNotice)
 	// 错误提示是对当前这条消息的回应，引用照旧、不额外 @：真正要点名的是订阅推送。
+	text = r.hideModelIdentity(event, text)
 	messageIDs, err := r.deliverChunks(ctx, event, splitReply(text, notificationChunkSize), cfg, outboundDecoration{ReplyToCurrent: true})
 	if err != nil {
 		return nil, false, err
