@@ -244,7 +244,7 @@ func ruleTriggerSample(event MessageEvent, chance float64) bool {
 func (r *Runtime) ruleTriggerHistory(event MessageEvent) []MessageEvent {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return append([]MessageEvent(nil), r.history[sessionKey(event)]...)
+	return append([]MessageEvent(nil), withoutReactionHistory(r.history[sessionKey(event)])...)
 }
 
 // routeRuleReply 判断一批候选（几秒内连发、攒到一起的消息）要不要接话。规则触发

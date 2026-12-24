@@ -30,6 +30,7 @@ func TestExtractChatGatewayExpressions(t *testing.T) {
 		{name: "leaked social tool", in: `<social action="poke" user_id="u_demo1"/>晚安`, text: "晚安"},
 		{name: "only poke markup", in: `<social user_id="1" action='poke'></social><poke/>`, text: ""},
 		{name: "poke in code", in: "示例 `<social action='poke'/>`", text: "示例 `<social action='poke'/>`"},
+		{name: "react by message_id", in: `<react emoji="㊗️" message_id="8801"/>`, text: "", want: chatGatewayExpressions{reaction: "㊗️", reactionTarget: "8801"}},
 		{name: "react current", in: `<react emoji="264"/>`, text: "", want: chatGatewayExpressions{reaction: "264"}},
 		{name: "react target", in: `好家伙<react id="m_9" emoji='424' />`, text: "好家伙", want: chatGatewayExpressions{reaction: "424", reactionTarget: "m_9"}},
 		{name: "first of each wins", in: "<sticker>a</sticker>x<sticker>b</sticker><react emoji=\"1\"/><react emoji=\"2\"/>", text: "x", want: chatGatewayExpressions{sticker: "a", stickerBefore: true, reaction: "1"}},
@@ -141,7 +142,7 @@ func TestChatGatewayHeadAdvertisesInlineExpressions(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
 	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	for _, want := range []string{"<sticker>", `<react emoji="ID"/>`, "10068"} {
+	for _, want := range []string{"<sticker>", `<react emoji="ID 或 emoji"/>`, "任意单个 emoji", "10068"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("群聊 head 缺少 %q：%q", want, head)
 		}

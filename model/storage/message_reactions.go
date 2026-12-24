@@ -124,7 +124,7 @@ GROUP BY session, user_id`, query)
 }
 
 // RankGroupSpeakers 统计时间段里谁发言最多，数的是本地记下的群消息条数。
-// 名字取这个人在该群最近一条消息上的群名片或昵称。按会话分开计数，同 RankReactionGivers。
+// 机器人贴表情的旁白也存在消息表里，不算发言。名字取这个人在该群最近一条消息上的群名片或昵称。按会话分开计数，同 RankReactionGivers。
 func (s *SQLiteStore) RankGroupSpeakers(ctx context.Context, query assistant.GroupStatsQuery) ([]assistant.GroupStatsRank, error) {
 	defer s.observeStorage(ctx, "RankGroupSpeakers", "read")()
 	if s == nil || s.db == nil {
@@ -138,7 +138,7 @@ SELECT counted.session AS rank_session, counted.user_id AS rank_user,
        COUNT(*) AS rank_count
 FROM message_events AS counted
 WHERE %s AND counted.kind = 'group' AND counted.event_time >= ? AND counted.event_time <= ?
-  AND COALESCE(counted.user_id, '') != ''
+  AND COALESCE(counted.user_id, '') != '' AND COALESCE(counted.message_id, '') NOT LIKE 'local-reaction-%%'
 GROUP BY counted.session, counted.user_id`, query)
 }
 
