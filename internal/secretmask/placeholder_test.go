@@ -4,6 +4,7 @@
 package secretmask
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,47 @@ func TestUnresolvedPlaceholderErrorFindsNestedLeftovers(t *testing.T) {
 	}
 	if err := UnresolvedPlaceholderError(map[string]any{"text": "pv_count_total 是个普通变量"}); err != nil {
 		t.Fatalf("ordinary identifier rejected: %v", err)
+	}
+}
+
+func TestPlaceholderKindNamesCredentialType(t *testing.T) {
+	segment := func(text string) string { return base64.RawURLEncoding.EncodeToString([]byte(text)) }
+	jwt := segment(`{"alg":"HS256","typ":"JWT"}`) + "." + segment(`{"sub":"demo"}`) + "." + strings.Repeat("s", 43)
+	jwe := segment(`{"alg":"RSA-OAEP","enc":"A256GCM"}`) + "." + strings.Repeat("k", 20) + "." + strings.Repeat("i", 16)
+	tail := strings.Repeat("a1B2", 10)
+	cases := []struct{ name, kind, value, want string }{
+		{"JWT", "api_key", jwt, "jwt"},
+		{"截短的 JWT 只命中 Bearer 规则", "secret", jwt[:len(jwt)-50], "jwt"},
+		{"JWE 不是 JWT", "api_key", jwe, "api_key"},
+		{"像 JWT 但头解不开", "api_key", fakeJWT, "api_key"},
+		{"没有点", "secret", segment(`{"alg":"HS256"}`), "secret"},
+		{"OpenAI", "api_key", "sk-" + "proj-" + tail, "openai_api_key"},
+		{"Anthropic", "api_key", "sk-" + "ant-" + tail, "anthropic_api_key"},
+		{"OpenRouter", "api_key", "sk-" + "or-v1-" + tail, "openrouter_api_key"},
+		{"分不清哪家的 sk-", "api_key", fakeOpenAIKey, "api_key"},
+		{"Google", "api_key", "AIza" + tail, "google_api_key"},
+		{"GitHub", "api_key", fakeGitHubToken, "github_token"},
+		{"GitHub 细粒度", "api_key", "github" + "_pat_" + tail, "github_token"},
+		{"AWS", "api_key", fakeAWSKey, "aws_access_key"},
+		{"Slack", "api_key", "xox" + "b-" + tail, "slack_token"},
+		{"npm", "api_key", "npm" + "_" + tail, "npm_token"},
+		{"OpenSSH 私钥", "private_key", "-----BEGIN OPENSSH " + "PRIVATE KEY-----\nx", "openssh_private_key"},
+		{"通用私钥", "private_key", "-----BEGIN " + "PRIVATE KEY-----\nx", "private_key"},
+		{"密码", "secret", "Hunter2pass", "secret"},
+		{"个人信息不看长相", "email", "npm_a@mail.test.cn", "email"},
+	}
+	for _, item := range cases {
+		got := PlaceholderKind(item.kind, item.value)
+		if got != item.want {
+			t.Errorf("%s：得到 %q，期望 %q", item.name, got, item.want)
+		}
+		// 每个类别都要能被还原和残片检查认出来，否则工具会拿着占位符去执行。
+		full := PlaceholderPrefix + got + "_0123456789ab"
+		if PlaceholderPattern.FindString(full) != full {
+			t.Errorf("%s：%q 不能整段匹配", item.name, full)
+		}
+		if UnresolvedPlaceholderError(map[string]any{"text": full[:len(full)-1]}) == nil {
+			t.Errorf("%s：抄短的占位符没拦下", item.name)
+		}
 	}
 }

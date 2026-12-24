@@ -37,6 +37,9 @@ import (
 //     记忆、跨群检索还是工具结果——以前只有本会话里出现过的才换回，联网搜到的客服
 //     电话、私聊里早已滑出窗口的自己的号码发出去都成了 138****1234。
 //
+// 占位符里的类别尽量写到具体类型（pv_jwt_…、pv_github_token_…），模型看不到原文，
+// 只能靠它知道那是什么；见 secretmask.PlaceholderKind。
+//
 // 占位符由全局固定的盐和原值算出来，同一个值在哪、什么时候都是同一个占位符，历史
 // 逐字不变，上游的前缀缓存照常命中。原值只放在内存里：每次请求都从原文重新认一遍，
 // 重启不丢东西。
@@ -371,7 +374,7 @@ func newSecretPrivacyScopeWithPolicy(salt string, known *secretContextRegistry, 
 
 func (s *secretPrivacyScope) placeholder(kind, value string) string {
 	sum := sha256.Sum256([]byte(s.salt + "\x00secret\x00" + value))
-	placeholder := secretmask.PlaceholderPrefix + kind + "_" + hex.EncodeToString(sum[:6])
+	placeholder := secretmask.PlaceholderPrefix + secretmask.PlaceholderKind(kind, value) + "_" + hex.EncodeToString(sum[:6])
 	s.mu.Lock()
 	s.entries[placeholder] = secretPrivacyEntry{value: value, kind: kind}
 	s.mu.Unlock()

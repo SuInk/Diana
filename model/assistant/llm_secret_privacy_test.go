@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -102,7 +103,7 @@ func TestSecretPrivacyPlaceholderIsStable(t *testing.T) {
 	if placeholder == "" || !strings.Contains(second, placeholder) {
 		t.Fatalf("placeholder changed between scopes: %q vs %q", first, second)
 	}
-	if !strings.HasPrefix(placeholder, secretmask.PlaceholderPrefix+"api_key_") {
+	if !strings.HasPrefix(placeholder, secretmask.PlaceholderPrefix+"openai_api_key_") {
 		t.Fatalf("unexpected placeholder %q", placeholder)
 	}
 }
@@ -228,7 +229,7 @@ func TestMaskSecretsForTraceUsesModelPlaceholders(t *testing.T) {
 	if strings.Contains(arg, testSecretKey) || strings.Contains(output, testSecretKey) {
 		t.Fatalf("trace kept the key: %q / %q", arg, output)
 	}
-	if !strings.HasPrefix(arg, "Authorization: Bearer "+secretmask.PlaceholderPrefix+"api_key_") {
+	if !strings.HasPrefix(arg, "Authorization: Bearer "+secretmask.PlaceholderPrefix+"openai_api_key_") {
 		t.Fatalf("auth scheme should stay readable: %q", arg)
 	}
 	if secretmask.PlaceholderPattern.FindString(arg) != secretmask.PlaceholderPattern.FindString(output) {
@@ -263,7 +264,7 @@ func TestSecretPrivacyKindIsDeterministicAndAdjacentValuesFound(t *testing.T) {
 			t.Fatalf("placeholders changed between runs:\n%s\n%s", want, got)
 		}
 	}
-	if !strings.Contains(want, secretmask.PlaceholderPrefix+"api_key_") {
+	if !strings.Contains(want, secretmask.PlaceholderPrefix+"openai_api_key_") {
 		t.Fatalf("token should keep its own kind: %q", want)
 	}
 	if strings.Contains(want, testIDCard) || strings.Contains(want, "440304200111294567") {
@@ -581,5 +582,27 @@ func TestSecretPrivacyConfigCompatibility(t *testing.T) {
 		!snap.LLMIDCardMaskingEnabled || snap.LLMBankCardMaskingEnabled ||
 		!snap.LLMPhoneMaskingEnabled || snap.LLMEmailMaskingEnabled {
 		t.Fatalf("unexpected snapshot state: %+v", snap)
+	}
+}
+
+// 群友发来 Bearer JWT，占位符写成 api_key，模型就说「一个点都没有，不是 JWT」。完整的
+// 和被历史截短的都要写明是 jwt；原文仍不给模型，工具拿原值，回复只给掩码。
+func TestSecretPrivacyLabelsJWT(t *testing.T) {
+	segment := func(text string) string { return base64.RawURLEncoding.EncodeToString([]byte(text)) }
+	jwt := segment(`{"alg":"HS256","typ":"JWT"}`) + "." + segment(`{"sub":"demo","name":"tester"}`) + "." + strings.Repeat("s", 43)
+	for _, value := range []string{jwt, jwt[:len(jwt)-50]} {
+		scope := newSecretPrivacyScope("test-salt", &secretContextRegistry{})
+		protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "网关报 401：\nBearer " + value},
+		}}).Messages[1].Content
+		if strings.Contains(protected, "eyJ") || !strings.Contains(protected, "Bearer "+secretmask.PlaceholderPrefix+"jwt_") {
+			t.Fatalf("JWT 没换成 jwt 占位符：%q", protected)
+		}
+		if got := scope.restoreForTool(protected); !strings.HasSuffix(got, "Bearer "+value) {
+			t.Fatalf("工具参数没换回原值：%q", got)
+		}
+		if got := scope.restoreForReply(protected); strings.Contains(got, value) || !strings.Contains(got, secretmask.Mask(value)) {
+			t.Fatalf("回复应只给掩码：%q", got)
+		}
 	}
 }

@@ -4,6 +4,8 @@
 package secretmask
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -17,7 +19,86 @@ import (
 const PlaceholderPrefix = "pv_"
 
 // PlaceholderKinds 是占位符里会出现的全部类别。
-var PlaceholderKinds = []string{"api_key", "private_key", "secret", "id_card", "bank_card", "phone", "email"}
+var PlaceholderKinds = append([]string{"api_key", "private_key", "secret", "id_card", "bank_card", "phone", "email"}, credentialLabels()...)
+
+// jwtLabel 是 JWT 的占位符类别。
+const jwtLabel = "jwt"
+
+// credentialPrefixLabels 按开头认凭据的具体类型，长的前缀排在前面。只收写法专属于
+// 一家的；光一个 sk- 好几家都在用，仍叫 api_key。
+var credentialPrefixLabels = []struct{ prefix, label string }{
+	{"sk-proj-", "openai_api_key"},
+	{"sk-ant-", "anthropic_api_key"},
+	{"sk-or-", "openrouter_api_key"},
+	{"AIza", "google_api_key"},
+	{"github_pat_", "github_token"},
+	{"ghp_", "github_token"},
+	{"gho_", "github_token"},
+	{"ghu_", "github_token"},
+	{"ghs_", "github_token"},
+	{"ghr_", "github_token"},
+	{"AKIA", "aws_access_key"},
+	{"ASIA", "aws_access_key"},
+	{"xox", "slack_token"},
+	{"npm_", "npm_token"},
+	{"-----BEGIN OPENSSH PRIVATE KEY", "openssh_private_key"},
+	{"-----BEGIN RSA PRIVATE KEY", "rsa_private_key"},
+	{"-----BEGIN EC PRIVATE KEY", "ec_private_key"},
+}
+
+func credentialLabels() []string {
+	labels := []string{jwtLabel}
+	seen := map[string]bool{}
+	for _, item := range credentialPrefixLabels {
+		if !seen[item.label] {
+			seen[item.label] = true
+			labels = append(labels, item.label)
+		}
+	}
+	return labels
+}
+
+// PlaceholderKind 给出占位符里写的类别：凭据看得出具体类型的写具体类型，其余沿用 kind。
+//
+// 模型看不到原文，类别是它判断「这是什么」的唯一依据。以前 JWT 也写成 api_key，群友
+// 问能不能解密，模型照着占位符答「那串一个点都没有，不是 JWT」。类别按值本身定，不按
+// 命中了哪条规则定：被截短的 JWT 只有 Bearer 规则认得出来，也得写成 jwt。
+func PlaceholderKind(kind, value string) string {
+	switch kind {
+	case "api_key", "private_key", "secret":
+	default:
+		return kind
+	}
+	if looksLikeJWT(value) {
+		return jwtLabel
+	}
+	for _, item := range credentialPrefixLabels {
+		if strings.HasPrefix(value, item.prefix) {
+			return item.label
+		}
+	}
+	return kind
+}
+
+// looksLikeJWT 核对第一段解出来是不是 JWT 头，后面几段截没截断都行。带 enc 的是
+// JWE，内容加了密，不能叫模型当成能直接解开的 JWT。
+func looksLikeJWT(value string) bool {
+	head, _, ok := strings.Cut(value, ".")
+	if !ok || !strings.HasPrefix(head, "eyJ") {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(head)
+	if err != nil {
+		return false
+	}
+	var header map[string]any
+	if json.Unmarshal(raw, &header) != nil {
+		return false
+	}
+	_, signed := header["alg"].(string)
+	_, encrypted := header["enc"]
+	return signed && !encrypted
+}
 
 var placeholderKindAlternation = strings.Join(PlaceholderKinds, "|")
 
