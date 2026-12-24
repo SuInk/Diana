@@ -658,6 +658,9 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 		text := pokeHistoryPromptText(item, cfg.BotAccount, current.SelfID, item.SelfID)
 		return []llm.Message{{Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityHistory}}
 	}
+	if isReactionHistoryEvent(item) {
+		return []llm.Message{{Role: llm.RoleUser, Content: reactionHistoryPromptText(item), Priority: llm.MessagePriorityHistory}}
+	}
 	if isCallHistoryEvent(item) {
 		return []llm.Message{{Role: llm.RoleUser, Content: callHistoryPromptText(item), Priority: llm.MessagePriorityHistory}}
 	}

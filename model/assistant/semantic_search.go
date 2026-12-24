@@ -174,8 +174,8 @@ func (r *Runtime) enqueueSemanticIndex(event MessageEvent) {
 // session predates ContextNamespace: invalidating the live session would leave
 // an older in-flight vector able to recreate the legacy row's stale embedding.
 func (r *Runtime) enqueueSemanticIndexForSession(event MessageEvent, session string) {
-	// 戳一戳、赞踩反馈没有可检索的内容，正文只是一句固定的旁白。
-	if strings.TrimSpace(event.MessageID) == "" || event.Kind == EventKindNotice || isPokeHistoryEvent(event) || isQQFeedbackHistoryEvent(event) {
+	// 戳一戳、贴表情、赞踩反馈没有可检索的内容，正文只是一句固定的旁白。
+	if strings.TrimSpace(event.MessageID) == "" || event.Kind == EventKindNotice || isPokeHistoryEvent(event) || isReactionHistoryEvent(event) || isQQFeedbackHistoryEvent(event) {
 		return
 	}
 	session = strings.TrimSpace(session)
@@ -287,7 +287,7 @@ func semanticIndexText(ctx context.Context, r *Runtime, event MessageEvent) stri
 	nextTime := event.Time
 	for i := len(history) - 1; i >= 0 && len(lines)+1 < semanticWindowMaxMessages; i-- {
 		item := history[i]
-		if item.MessageID == event.MessageID || item.Kind == EventKindNotice || isPokeHistoryEvent(item) || isQQFeedbackHistoryEvent(item) {
+		if item.MessageID == event.MessageID || item.Kind == EventKindNotice || isPokeHistoryEvent(item) || isReactionHistoryEvent(item) || isQQFeedbackHistoryEvent(item) {
 			continue
 		}
 		if item.Time <= 0 || item.Time > nextTime {

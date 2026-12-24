@@ -106,6 +106,8 @@ func TestSQLiteStoreRankGroupSpeakers(t *testing.T) {
 	add("bot:group:1", "alice", "Alice新名片", "3", 300, assistant.EventKindGroup)
 	add("bot:group:1", "bob", "Bob", "4", 250, assistant.EventKindGroup)
 	add("bot:group:1", "bob", "Bob", "4", 260, assistant.EventKindNotice)
+	// 机器人贴表情的旁白也在消息表里，不算发言。
+	add("bot:group:1", "bot", "Diana", "local-reaction-1", 255, assistant.EventKindGroup)
 	add("bot:group:2", "carol", "Carol", "5", 250, assistant.EventKindGroup)
 
 	add("other:group:1", "dave", "Dave", "6", 250, assistant.EventKindGroup)

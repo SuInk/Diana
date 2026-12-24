@@ -103,11 +103,20 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
 		}
 	}
-	if _, ok := normalizeOneBotReactionEmojiID("👀"); ok {
-		t.Fatal("expected 👀 not to map to QQ 269")
+	// 表里没有的单个 emoji 按自己的码点贴，👀 不能变成 QQ 269（暗中观察）。
+	for raw, want := range map[string]string{
+		"㊗️": "12951", "㊗": "12951", "㊙️": "12953", "👀": "128064", "💀": "128128", "🧧": "129511",
+		"👍🏻": "76", "👋🏽": "128075",
+	} {
+		if got, ok := normalizeOneBotReactionEmojiID(raw); !ok || got != want {
+			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
+		}
 	}
-	if _, ok := normalizeOneBotReactionEmojiID("not-an-emoji"); ok {
-		t.Fatal("expected invalid OneBot emoji to be rejected")
+	// 几个码点拼成的、不是 emoji 的都不能贴。
+	for _, raw := range []string{"not-an-emoji", "🇨🇳", "👨‍👩‍👧", "🎉🎉", "1️⃣", "好", "🏻", ""} {
+		if got, ok := normalizeOneBotReactionEmojiID(raw); ok {
+			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = %q, want rejected", raw, got)
+		}
 	}
 
 	qqFields := reactionFinalizeFields(PlatformOneBotV11)

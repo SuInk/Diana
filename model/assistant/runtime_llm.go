@@ -1820,7 +1820,8 @@ func (r *Runtime) sessionHistory(event MessageEvent) []MessageEvent {
 	return current
 }
 
-// sessionContextHistory returns only the current conversation.
+// sessionContextHistory returns only the current conversation. 机器人贴表情的旁白不在里面，
+// 见 reaction_history.go。
 func (r *Runtime) sessionContextHistory(event MessageEvent) ([]MessageEvent, MessageHistoryStore) {
 	if event.replyHistoryLoaded {
 		return append([]MessageEvent(nil), event.replyHistory...), nil
@@ -1828,7 +1829,7 @@ func (r *Runtime) sessionContextHistory(event MessageEvent) ([]MessageEvent, Mes
 	session := sessionKey(event)
 	r.mu.RLock()
 	// 返回副本，生成回复时遍历历史不会和新消息写入互相影响。
-	history := r.history[session]
+	history := withoutReactionHistory(r.history[session])
 	limit := sideHistoryLookback
 	if len(history) > limit {
 		history = history[len(history)-limit:]
@@ -1846,7 +1847,7 @@ func (r *Runtime) sessionContextHistory(event MessageEvent) ([]MessageEvent, Mes
 		log.Printf("diana message history load failed: %v", err)
 		return memory, store
 	}
-	return mergeMessageHistory(memory, stored, limit), store
+	return mergeMessageHistory(memory, withoutReactionHistory(stored), limit), store
 }
 
 func mergeMessageHistory(memory []MessageEvent, stored []MessageEvent, limit int) []MessageEvent {

@@ -346,6 +346,8 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 		push := isSubscriptionPushEvent(historyEvent)
 		if isPokeHistoryEvent(historyEvent) {
 			content = pokeHistoryPromptText(historyEvent, botID, historyEvent.SelfID)
+		} else if isReactionHistoryEvent(historyEvent) {
+			content = reactionHistoryPromptText(historyEvent)
 		} else if isCallHistoryEvent(historyEvent) {
 			content = callHistoryPromptText(historyEvent)
 		} else if isQQFeedbackHistoryEvent(historyEvent) {

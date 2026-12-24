@@ -445,6 +445,13 @@ func groupHistoryContextTurns(history []MessageEvent, currentTime int64, botAcco
 	for _, event := range history {
 		assistantEvent := strings.TrimSpace(event.botReply) != "" || assistantHistoryEvent(event, botAccount)
 		cost := estimateHistoryContextEventTokens(event, currentTime, assistantEvent)
+		// 贴表情跟着它回应的那一轮走，不另起一轮，否则紧接着的回复会和提问分开。
+		if isReactionHistoryEvent(event) && len(turns) > 0 {
+			last := &turns[len(turns)-1]
+			last.events = append(last.events, event)
+			last.estimated += cost
+			continue
+		}
 		if assistantEvent && len(turns) > 0 && !turns[len(turns)-1].hasAssistant {
 			last := &turns[len(turns)-1]
 			last.events = append(last.events, event)
