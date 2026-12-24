@@ -448,7 +448,7 @@ func TestQuotedFileSavedToSharedBoxAndSentAsOriginal(t *testing.T) {
 	}
 }
 
-// avatar 复用 view_avatar 的来源解析：Telegram 交来的是字节，不经过带 Token 的地址。
+// avatar 和改图共用一套来源解析：Telegram 交来的是字节，不经过带 Token 的地址。
 func TestSaveToWorkspaceFromAvatar(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 	data := workspaceTestPNG(t, 8, 6)

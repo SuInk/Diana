@@ -36,7 +36,7 @@ const (
 	saveSourceChat = "chat"
 	saveSourceURL  = "url"
 	saveSourceMCP  = "mcp"
-	// saveSourceAvatar 按 view_avatar 同一套来源取平台头像。Telegram 的头像地址带
+	// saveSourceAvatar 按 avatarIdentitySources 那套来源取平台头像。Telegram 的头像地址带
 	// Bot Token，QQ 的头像链接模型又不能自己编，以前想拿头像做视频只能找替代图。
 	saveSourceAvatar = "avatar"
 	// saveWorkspaceFetchTimeout 是网址下载的整体时限，和视频上下文下载同一量级。
@@ -61,7 +61,7 @@ func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceTo
 // （#811）。message_id 也能取机器人自己发出的生成图。默认目录 downloads/ 7 天、
 // outputs/ 30 天清理；keep/ 长期区每台机器人上限 2 GB，超了 Run 会拒绝。
 func (t *dianaSaveToWorkspaceTool) Description() string {
-	return "把原文件取进工作区，每次一个来源：聊天图片、贴纸或附件用 download(message_id=原消息ID)，MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源，写法同 view_avatar 的 avatar_source)，公网直链用 download(url=直链)，会处理防盗链；普通文件也可用 curl。" +
+	return "把原文件取进工作区，每次一个来源：聊天图片、贴纸或附件用 download(message_id=原消息ID)，MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源)（只看画面用 read 的 avatar，不用下载），公网直链用 download(url=直链)，会处理防盗链；普通文件也可用 curl。" +
 		"返回 path、size（字节）、mime。按返回的 path 用 read 查看、bash 加工或 send(files) 发送原件（as=document）。群成员限本群附件、公网直链和头像，文件在本群共享。"
 }
 
@@ -72,7 +72,7 @@ func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
 		"url":         toolStringParam("公开的 HTTP(S) 文件直链"),
 		"headers":     agent.DownloadHeadersParam(),
 		"media_id":    toolStringParam("仅主人，MCP 结果里的 media_id"),
-		"avatar":      toolStringParam("平台头像：" + avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `（当前群）、` + avatarSourceGroupPrefix + `<群号>、` + avatarSourceMemberPrefix + `<用户ID>`),
+		"avatar":      toolStringParam("平台头像：" + avatarSourceParamValues),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
 		"overwrite":   toolBoolParam("仅主人：同名时覆盖，默认自动加序号"),
 		"keep":        toolBoolParam("仅主人：存进长期区 " + agent.WorkspaceKeepDir + "/ 不清理"),
@@ -363,7 +363,7 @@ func workspaceMCPMedia(id string) (workspaceMediaPayload, error) {
 	return workspaceMediaPayload{data: media.Data, name: media.Name, kind: string(media.Kind), generated: true}, nil
 }
 
-// workspaceAvatar 取一张平台头像的原始字节。来源解析和 view_avatar 共用，
+// workspaceAvatar 取一张平台头像的原始字节，download 和 read 共用。来源解析和改图共用，
 // 平台差异（OneBot 公开链接、QQ 官方 openid、Telegram 服务端取字节）都在那里。
 func (r *Runtime) workspaceAvatar(ctx context.Context, event MessageEvent, source string) (workspaceMediaPayload, error) {
 	urls := r.avatarIdentityImageURLs(ctx, event, []string{source})
@@ -380,8 +380,12 @@ func (r *Runtime) workspaceAvatar(ctx context.Context, event MessageEvent, sourc
 	} else {
 		data, _, err = downloadImageBytesWithLimit(ctx, raw, maxLLMImageSourceBytes)
 	}
-	if err != nil || len(data) == 0 {
-		return workspaceMediaPayload{}, fmt.Errorf("头像下载失败")
+	if err != nil {
+		// QQ 官方的头像地址里带 AppID 和 openid，报错只留原因，不带地址。
+		return workspaceMediaPayload{}, fmt.Errorf("头像下载失败：%s", describeVideoContextError(err, maxLLMImageSourceBytes))
+	}
+	if len(data) == 0 {
+		return workspaceMediaPayload{}, fmt.Errorf("头像下载失败：平台返回的内容是空的")
 	}
 	return workspaceMediaPayload{data: data, name: "avatar-" + avatarFileLabel(source), kind: "image"}, nil
 }
@@ -655,4 +659,15 @@ func platformMediaMD5(platform string, segment MessageSegment) string {
 		return ""
 	}
 	return explicitMediaMD5(segment.Data)
+}
+
+// avatarSourceForRead 让 read 直接看头像，取图和 download(avatar) 是同一套。
+func (r *Runtime) avatarSourceForRead(event MessageEvent) agent.AvatarSource {
+	return agent.AvatarSource{
+		Values: avatarSourceParamValues,
+		Load: func(ctx context.Context, source string) ([]byte, error) {
+			payload, err := r.workspaceAvatar(ctx, event, source)
+			return payload.data, err
+		},
+	}
 }

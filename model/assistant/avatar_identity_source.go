@@ -31,6 +31,9 @@ const (
 	avatarSourceBot          = "bot_avatar"
 	avatarSourceSender       = "sender_avatar"
 	avatarSourceMemberPrefix = "member_avatar:"
+
+	// avatarSourceParamValues 是 download 和 read 的 avatar 参数共用的取值说明。
+	avatarSourceParamValues = avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `（当前群）、` + avatarSourceGroupPrefix + `<群号>、` + avatarSourceMemberPrefix + `<用户ID>`
 )
 
 // image 工具给模型的头像参数。以前是字符串数组 identity_sources，靠 member_avatar:<id>

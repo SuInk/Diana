@@ -43,7 +43,7 @@ func TestGroupMembersGetPublicSandboxBrowser(t *testing.T) {
 						t.Fatalf("%s visible=%v want %v", name, got, tc.sandbox)
 					}
 				}
-				for _, name := range []string{"browser_eval", "browser_select", "read", "bash"} {
+				for _, name := range []string{"browser_eval", "browser_select", "list_files", "bash"} {
 					if _, got := registry.Get(name); got {
 						t.Fatalf("member got %s", name)
 					}

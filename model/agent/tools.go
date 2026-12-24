@@ -1387,8 +1387,15 @@ type ReadFileTool struct {
 	root      string
 	protected protectedFiles
 	store     FileStore
+	avatars   AvatarSource
 	mu        sync.Mutex
 	parts     []llm.ContentPart
+}
+
+// AvatarSource 让 read 不用先存文件就能看平台头像。Values 是 avatar 参数的取值说明。
+type AvatarSource struct {
+	Values string
+	Load   func(ctx context.Context, source string) ([]byte, error)
 }
 
 type RunCommandTool struct {
@@ -1643,6 +1650,16 @@ func commandEnvironmentFor(environ []string, mcpConfigPath string) []string {
 
 const readImageMaxBytes = NoSizeLimit
 
+// NewReadFileTool 返回只从 store 读文件的 read，给看不到整个工作目录的发言者用。
+func NewReadFileTool(store FileStore) *ReadFileTool {
+	return &ReadFileTool{store: store}
+}
+
+// WithAvatars 返回同一份 read，多一个 avatar 来源。
+func (t *ReadFileTool) WithAvatars(avatars AvatarSource) *ReadFileTool {
+	return &ReadFileTool{root: t.root, protected: t.protected, store: t.store, avatars: avatars}
+}
+
 // Name 返回读文件工具名称。
 func (t *ReadFileTool) Name() string {
 	return "read"
@@ -1652,16 +1669,25 @@ func (t *ReadFileTool) CodeModeParallel() bool { return true }
 
 // Description 返回读文件工具说明。
 func (t *ReadFileTool) Description() string {
-	return `按行读取工作目录内的文本文件，或直接查看工作目录里的图片（返回真实画面）。读文本默认从第 1 行到单次上限，没读完给出续读 offset；看图成功不代表已发到聊天，发给用户用 send。`
+	view, member := "", ""
+	if t.avatars.Load != nil {
+		view, member = "，看平台头像填 avatar，不用先下载", "和头像"
+	}
+	return `按行读取工作目录内的文本文件，或直接查看工作目录里的图片（返回真实画面）` + view + `。群成员限本群的文件（如 download 返回的 path）` + member + `，其他文件仅主人。读文本默认从第 1 行到单次上限，没读完给出续读 offset；看图成功不代表已发到聊天，发给用户用 send。`
 }
 
 func (t *ReadFileTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"path"}, map[string]any{
+	properties := map[string]any{
 		"path":        toolStringParam("相对路径"),
 		"offset":      toolIntParam("起始行，从 1 起"),
 		"limit":       toolIntParam("最多行数，可选；不填时读到单次结果上限为止"),
 		"char_offset": toolIntParam("单行超过上限时，从 offset 那一行的第几个字接着读（从 0 起），照结果里给的填"),
-	})
+	}
+	if t.avatars.Load == nil {
+		return toolObjectSchema([]string{"path"}, properties)
+	}
+	properties["avatar"] = toolStringParam("平台头像，和 path 二选一：" + t.avatars.Values)
+	return toolObjectSchema(nil, properties)
 }
 
 func (t *ReadFileTool) ToolResultParts(string) []llm.ContentPart {
@@ -1687,13 +1713,33 @@ func (t *ReadFileTool) readImageFile(ctx context.Context, store FileStore, store
 	if sniffed := SniffMediaType(data); strings.HasPrefix(sniffed, "image/") {
 		mediaType = sniffed
 	}
+	return t.attachImage("path", rel, mediaType, data)
+}
+
+func (t *ReadFileTool) readAvatar(ctx context.Context, source string) (string, error) {
+	if isCodeModeChild(ctx) {
+		return "", errors.New("头像是图片，请直接调用 read 查看画面，不要在 codemode 脚本里读取图片")
+	}
+	data, err := t.avatars.Load(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	mediaType := SniffMediaType(data)
+	if !strings.HasPrefix(mediaType, "image/") {
+		return "", fmt.Errorf("平台返回的头像不是图片（%s）", mediaType)
+	}
+	return t.attachImage("avatar", source, mediaType, data)
+}
+
+// attachImage 把画面附到这次结果上。field、value 是模型填的来源，原样写回结果。
+func (t *ReadFileTool) attachImage(field, value, mediaType string, data []byte) (string, error) {
 	imageURL := "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)
 	t.mu.Lock()
 	t.parts = []llm.ContentPart{{Type: llm.ContentPartImageURL, ImageURL: imageURL, Detail: "high"}}
 	t.mu.Unlock()
 	return marshalToolResult(map[string]any{
 		"status":     "loaded",
-		"path":       rel,
+		field:        value,
 		"media_type": mediaType,
 		"bytes":      len(data),
 		"message":    "真实画面已附加到工具结果；尚未发送到聊天。",
@@ -1704,6 +1750,17 @@ func (t *ReadFileTool) readImageFile(ctx context.Context, store FileStore, store
 func (t *ReadFileTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	t.clearImageParts()
 	rel := stringFromInput(input, "path")
+	if t.avatars.Load != nil {
+		avatar := stringFromInput(input, "avatar")
+		switch {
+		case avatar != "" && rel != "":
+			return "", errors.New("path 和 avatar 只能填一个：读文件填 path，看头像填 avatar")
+		case avatar != "":
+			return t.readAvatar(ctx, avatar)
+		case rel == "":
+			return "", errors.New("path 和 avatar 要填一个：读文件填 path，看头像填 avatar")
+		}
+	}
 	if rel == "" {
 		return "", errors.New("path is required")
 	}

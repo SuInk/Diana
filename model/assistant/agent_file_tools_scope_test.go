@@ -26,6 +26,8 @@ func TestAgentRegistryConfigFileWriteFollowsMode(t *testing.T) {
 // 消息和主人的消息在同一个上下文里，模型是读完那些之后才决定调用的——所以配置
 // 那一层（安全模式、工作区容器档位）才是真正的边界。但这一层仍然必须在：少了它，
 // 任何人跟机器人说话都能让它读写宿主机上的文件。
+//
+// read 在群里另外放行，但只读得到本群的文件，见 TestMemberReadIsLimitedToGroupFiles。
 func TestLocalFileToolsAreOwnerOnly(t *testing.T) {
 	allowed := RelationshipPolicy{}.allowedAgentToolNames()
 	if allowed == nil {
