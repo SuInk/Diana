@@ -617,3 +617,18 @@ func TestOneBotNumberedHeadingKeepsLastBodyAfterMarkdownRemoval(t *testing.T) {
 		t.Fatalf("numbered sections: %q", got)
 	}
 }
+
+func TestLineSplitComparisonKeepsPriceGroups(t *testing.T) {
+	lines := []string{"推荐如下：", "1. 入门", "甲款（约八十元）：轻便", "乙款：小巧", "2. 中档", "丙款 标准版（含底座 约两百元）：无线", "丁款：静音", "3. 高端", "戊款：背键", "4. 旗舰", "己款 Pro Max 无线版（五百元以上）：多平台", "庚款：体感", "按平台选就好"}
+	parts := splitReplyLinesKeepingLists(strings.Join(lines, "\n"))
+	if len(parts) != 5 || !strings.Contains(parts[3], "4. 旗舰\n己款") || !strings.HasSuffix(parts[3], "庚款：体感") || strings.Join(parts, "\n") != strings.Join(lines, "\n") {
+		t.Fatalf("parts=%q", parts)
+	}
+	cfg := BotConfig{ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+	got := splitEventChatReply(strings.Join(lines, notificationLineMarker), cfg, MessageEvent{Kind: EventKindGroup})
+	for _, i := range []int{1, 4, 7, 9} {
+		if !strings.Contains(strings.Join(got, "|"), lines[i]+"\n"+lines[i+1]) {
+			t.Fatalf("group separated: %q", got)
+		}
+	}
+}

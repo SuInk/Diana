@@ -59,7 +59,25 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		return !inBlock && !inQuote && len(group) == 1 && isReplyHeadingLine(group[0])
 	}
 	lines := strings.Split(masked, "\n")
+	var sections map[int]int
+	if !preserveBlankLines {
+		sections = numberedComparisonSections(lines)
+	}
+	skipUntil := 0
 	for i, line := range lines {
+		if i < skipUntil {
+			continue
+		}
+		if end := sections[i]; end > i {
+			if !leadsIn() {
+				flush()
+			}
+			group = append(group, lines[i:end]...)
+			flush()
+			listOut, listNumber = -1, 0
+			skipUntil = end
+			continue
+		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			if preserveBlankLines && len(group) > 0 {
@@ -160,6 +178,45 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		}
 	}
 	return out
+}
+
+// 相邻编号下各有“型号：说明”时按小节发。普通步骤和单独一项不改变分组。
+// 型号常带价位、版本和括号，局部允许比一般标签更长，避免放宽闲聊的判定。
+func numberedComparisonSections(lines []string) map[int]int {
+	var sections map[int]int
+	prev, prevEnd, prevNum := -1, -1, 0
+	for i, line := range lines {
+		num, ok := orderedReplyItemNumber(line)
+		if !ok {
+			continue
+		}
+		end := i + 1
+		for end < len(lines) {
+			row := strings.TrimSpace(lines[end])
+			if _, numbered := orderedReplyItemNumber(row); numbered || strings.HasPrefix(row, replyMarkerPrefix) {
+				break
+			}
+			pos := strings.IndexAny(row, "：:")
+			if pos <= 0 || strings.HasPrefix(row[pos:], "://") || len([]rune(row[:pos])) > 48 {
+				break
+			}
+			if strings.ContainsAny(row[:pos], replyLabelSentencePunctuation) || strings.TrimSpace(strings.TrimLeft(row[pos:], "：:")) == "" {
+				break
+			}
+			end++
+		}
+		if end == i+1 {
+			continue
+		}
+		if prev >= 0 && num == prevNum+1 && strings.TrimSpace(strings.Join(lines[prevEnd:i], "")) == "" {
+			if sections == nil {
+				sections = make(map[int]int)
+			}
+			sections[prev], sections[i] = prevEnd, end
+		}
+		prev, prevEnd, prevNum = i, end, num
+	}
+	return sections
 }
 
 // joinDanglingReplyParts 把分开了就读不下去的相邻两条并回一条。分条的边界有两种来源：
