@@ -85,7 +85,7 @@ func runParallelToneReply(t *testing.T, provider *parallelToneProvider) ([]Outgo
 	return channel.sentSnapshot(), err
 }
 
-func TestMaiBotToneRewriteRunsAlongsideSendAudit(t *testing.T) {
+func TestToneRewriteRunsAlongsideSendAudit(t *testing.T) {
 	provider := newParallelToneProvider(`{"send_confidence":0.99,"account_safe":true,"count_refusal":false}`)
 	start := time.Now()
 	sent, err := runParallelToneReply(t, provider)
@@ -100,7 +100,7 @@ func TestMaiBotToneRewriteRunsAlongsideSendAudit(t *testing.T) {
 	}
 }
 
-func TestMaiBotToneRewriteIsCanceledWhenAuditBlocksReply(t *testing.T) {
+func TestToneRewriteIsCanceledWhenAuditBlocksReply(t *testing.T) {
 	provider := newParallelToneProvider(`{"send_confidence":0.99,"account_safe":false,"account_risk":"explicit"}`)
 	// 拦下后另有一条账号安全提示（account_safety_notice）照常发出，这里只管草稿和改写稿都不能发。
 	sent, _ := runParallelToneReply(t, provider)
@@ -148,7 +148,7 @@ func (p *toneRecordingProvider) toneCalls() int {
 
 // 冷场主动开口的事件是凭空构造的，没有要回复的消息。开着回复口吻时它不能进改写：
 // 改写模型会把它当成一条空消息，回一句「诶？」把草稿扔掉（issue #1928）。
-func TestProactiveMessageSkipsMaiBotToneRewrite(t *testing.T) {
+func TestProactiveMessageSkipsToneRewrite(t *testing.T) {
 	provider := &toneRecordingProvider{}
 	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplyComposer: "maibot"}, &recordingChannel{},
 		NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
@@ -168,7 +168,7 @@ func TestProactiveMessageSkipsMaiBotToneRewrite(t *testing.T) {
 }
 
 // 有要回复的消息时照常改写，包括机器人主动插话回复真实消息的情形。
-func TestMaiBotToneRewriteStillRunsForRealMessages(t *testing.T) {
+func TestToneRewriteStillRunsForRealMessages(t *testing.T) {
 	provider := &toneRecordingProvider{}
 	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplyComposer: "maibot"}, &recordingChannel{},
 		NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
@@ -190,7 +190,7 @@ func TestMaiBotToneRewriteStillRunsForRealMessages(t *testing.T) {
 
 // 投递前才扶正的 @ 写法（<@ID>、群里的「@成员ID」）要在改写前就扶正：改写稿的 @ 是
 // 按草稿里的标准标记还原的，没扶正就会随改写丢掉。
-func TestMaiBotToneRewriteKeepsLooseMentions(t *testing.T) {
+func TestToneRewriteKeepsLooseMentions(t *testing.T) {
 	for name, draft := range map[string]string{
 		"angle": "<@10002> 你说的对",
 		"plain": "@10002 你说的对",
@@ -203,7 +203,7 @@ func TestMaiBotToneRewriteKeepsLooseMentions(t *testing.T) {
 			runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "10002", MessageID: "m0", RawMessage: "猫是液体", Time: time.Now().Unix()})
 			event := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "10003", MessageID: "m1", RawMessage: "是吗", Time: time.Now().Unix()}
 
-			got := runtime.composeMaiBotReply(context.Background(), cfg, event, nil, draft)
+			got := runtime.rewriteReplyTone(context.Background(), cfg, event, nil, draft)
 			if provider.toneCalls() != 1 {
 				t.Fatalf("应改写一次，实际 %d 次", provider.toneCalls())
 			}

@@ -193,4 +193,4 @@ Vielen Dank an die folgenden Open-Source-Projekte.
 
 ## Lizenz
 
-`Limited Redistribution License (SuInk)` — siehe [LICENSE](./LICENSE).
+Die `Limited Redistribution License (SuInk)` verbietet die kommerzielle Nutzung. [Abschnitt 5 (NO CLAUDE)](./LICENSE) schließt Anthropic und verbundene Unternehmen von der Lizenz aus. Unabhängige Nutzer können Diana für eigene zulässige Zwecke weiterhin mit Claude verbinden oder Claude Code verwenden.

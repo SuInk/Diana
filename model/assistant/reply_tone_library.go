@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/google/uuid"
 )
 
@@ -35,7 +34,7 @@ type ReplyToneSet struct {
 }
 
 func BuiltinReplyTones() []ReplyTonePreset {
-	return []ReplyTonePreset{{ID: builtinReplyToneID, Name: "自然简短", Text: maibotreply.DefaultReplyStyle, Builtin: true}}
+	return []ReplyTonePreset{{ID: builtinReplyToneID, Name: "自然简短", Text: DefaultReplyTone, Builtin: true}}
 }
 
 func IsBuiltinReplyToneID(id string) bool {

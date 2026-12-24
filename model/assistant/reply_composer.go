@@ -1,5 +1,5 @@
 // Copyright (c) 2025-now SuInk.
-// Diana integration for the separately licensed internal/replycomposer port.
+// Licensed under the Limited Redistribution License in the repository root.
 package assistant
 
 import (
@@ -9,35 +9,14 @@ import (
 	"strings"
 	"unicode"
 
-	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/SuInk/diana/model/llm"
 )
 
-func maiBotAttention(event MessageEvent) string {
-	attention := maibotreply.Attention(event.Kind == EventKindGroup, "")
-	if NormalizePlatformID(event.Platform) != PlatformOneBotV11 {
-		attention = strings.ReplaceAll(attention, "qq群", "群")
-	}
-	return attention
-}
-
-func (r *Runtime) maiBotTarget(cfg BotConfig, event MessageEvent) *maibotreply.Target {
-	target := &maibotreply.Target{
-		ID:      event.MessageID,
-		Sender:  firstNonEmpty(event.SenderName, event.UserID, "当前成员"),
-		Content: r.cleanInput(event, event.RawMessage),
-		BotName: firstNonEmpty(cfg.Name, "Diana"),
-		Self:    event.UserID != "" && event.UserID == firstNonEmpty(cfg.BotAccount, event.SelfID),
-	}
-	if event.Quoted != nil && strings.TrimSpace(event.Quoted.MessageID) != "" {
-		target.QuoteIDs = []string{event.Quoted.MessageID}
-	}
-	return target
-}
-
-func (r *Runtime) maiBotReplyerMessages(cfg BotConfig, event MessageEvent, source []llm.Message, reference string) []llm.Message {
-	var history []llm.Message
-	var plain []maibotreply.Message
+// 改写轮只能看到人设、可见聊天和草稿。工具参数、内部指令与执行结果留在内容轮。
+func (r *Runtime) replyToneMessages(cfg BotConfig, event MessageEvent, source []llm.Message, draft string) []llm.Message {
+	identity := "你是" + firstNonEmpty(cfg.Name, "Diana") + "。"
+	system := joinPromptSections(identity, cfg.Soul.Render(), cfg.personaPrompt(), "本轮语气", replyToneStyle(cfg), replyToneTask)
+	out := []llm.Message{{Role: llm.RoleSystem, Content: system, Priority: llm.MessagePrioritySystem}}
 	for _, message := range source {
 		if message.Role != llm.RoleUser && message.Role != llm.RoleAssistant {
 			continue
@@ -55,61 +34,29 @@ func (r *Runtime) maiBotReplyerMessages(cfg BotConfig, event MessageEvent, sourc
 		default:
 			continue
 		}
-		chat := llm.Message{
-			Role:         message.Role,
-			Content:      message.Content,
-			Parts:        append([]llm.ContentPart(nil), message.Parts...),
-			Priority:     message.Priority,
-			ContextGroup: message.ContextGroup,
-		}
-		if chat.Role == llm.RoleAssistant {
-			chat.Content = maibotreply.GuidedReply(chat.Content)
-		}
-		history = append(history, chat)
-		plain = append(plain, maibotreply.Message{Role: string(chat.Role), Content: chat.Content})
-	}
-	if len(history) == 0 {
-		chat := llm.Message{Role: llm.RoleUser, Content: event.RawMessage, Priority: llm.MessagePriorityCurrent}
-		history = append(history, chat)
-		plain = append(plain, maibotreply.Message{Role: "user", Content: chat.Content})
-	}
-
-	identity := joinPromptSections(cfg.Soul.Render(), cfg.personaPrompt())
-	composed := maibotreply.Compose(maibotreply.Input{
-		Identity:          maibotreply.PersonalityPrompt(firstNonEmpty(cfg.Name, "Diana"), cfg.GroupTriggers, identity),
-		Style:             maiBotStyle(cfg),
-		Attention:         maiBotAttention(event),
-		OutputInstruction: joinPromptSections(maiBotReferenceBoundary, maiBotReferenceLayout, maiBotReplyerOutput),
-		History:           plain,
-		Target:            r.maiBotTarget(cfg, event),
-		Time:              r.clock(),
-		Reference:         reference,
-	})
-	// Keep the unchanged default in its original prompt positions so merely
-	// exposing it in WebUI does not alter reply behavior. Once the owner edits
-	// the complete tone, that custom text replaces all four built-in lines.
-	if strings.TrimSpace(cfg.MaiBotReplyStyle) == "" {
-		composed[0].Content = joinPromptSections(composed[0].Content, maiBotCleanVocabulary, maiBotNoParentheticalLaugh, maiBotTrailingPeriodPreference)
-	}
-	out := make([]llm.Message, 0, len(composed))
-	for index, message := range composed {
-		if index > 0 && index <= len(history) {
-			out = append(out, history[index-1])
+		if strings.TrimSpace(message.Content) == "" && len(message.Parts) == 0 {
 			continue
 		}
-		priority := llm.MessagePriorityCurrent
-		if message.Role == "system" {
-			priority = llm.MessagePrioritySystem
-		}
-		out = append(out, llm.Message{Role: llm.Role(message.Role), Content: message.Content, Priority: priority})
+		out = append(out, llm.Message{
+			Role: message.Role, Content: message.Content, Parts: append([]llm.ContentPart(nil), message.Parts...),
+			Priority: message.Priority, ContextGroup: message.ContextGroup,
+		})
 	}
-	return out
+	scene := "私聊"
+	if event.Kind == EventKindGroup {
+		scene = "群聊"
+	}
+	target := scene + "中要回复的人是" + firstNonEmpty(event.SenderName, event.UserID, "对方") + "。"
+	if event.Quoted != nil && event.Quoted.MessageID != "" {
+		target += "对方引用了消息 " + event.Quoted.MessageID + "。"
+	}
+	return append(out, llm.Message{
+		Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent,
+		Content: joinPromptSections(target, "对方的消息", r.cleanInput(event, event.RawMessage), "待发送的草稿", draft),
+	})
 }
 
-// composeMaiBotReply gives MaiBot's replyer a content-complete Diana draft as
-// reply_reference. Diana still owns tools, facts and participation; this call
-// owns only the final conversational wording and has no tools.
-func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event MessageEvent, messages []llm.Message, draft string) string {
+func (r *Runtime) rewriteReplyTone(ctx context.Context, cfg BotConfig, event MessageEvent, messages []llm.Message, draft string) string {
 	body, intent := consumeReplyControlIntent(draft)
 	replyID, body, quoted := extractOutgoingReplyMarker(body)
 	// 改写稿里的 @ 一律去掉、再按草稿还原，这里只认标准标记；投递前才扶正的写法
@@ -126,7 +73,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	draftParts := strings.Split(body, notificationSplitMarker)
 	reference := strings.ReplaceAll(body, notificationSplitMarker, "\n\n")
 	reference = restoreExplicitReplyLines(reference)
-	request := r.maiBotReplyerMessages(cfg, event, messages, reference)
+	request := r.replyToneMessages(cfg, event, messages, reference)
 	callCtx := withLLMUsagePurpose(ctx, PurposeReplyTone)
 	rendered, err := r.runLLMProviderForGroup(callCtx, llm.GroupChat, func(client LLMProvider) (string, error) {
 		response, err := client.Generate(callCtx, llm.GenerateRequest{Messages: request})
@@ -137,7 +84,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	})
 	if err != nil || strings.TrimSpace(rendered) == "" {
 		if err != nil {
-			log.Printf("diana maibot replyer failed, keeping content draft: %v", err)
+			log.Printf("diana tone rewrite failed, keeping content draft: %v", err)
 		}
 		return draft
 	}
@@ -151,7 +98,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	if rendered == "" {
 		return draft
 	}
-	rendered = maiBotReplyLines(rendered, cfg, event, intent, draftParts)
+	rendered = restoreToneLayout(rendered, cfg, event, intent, draftParts)
 	if len(mentionIDs) > 0 {
 		markers := make([]string, 0, len(mentionIDs))
 		for _, id := range mentionIDs {
@@ -165,9 +112,8 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	return restoreReplyControlIntent(rendered, intent)
 }
 
-// maiBotReplyLines 把改写稿里的真实换行转成 <diana-br/>。改写提示词沿用 MaiBot
-// 原文，不认识 Diana 的换行标记，分点总结会直接写真实换行；后面的版式整理把真实
-// 换行当随手折行压成空格，列表就挤成一行。保留换行时（本轮要求优先，其次是这条
+// restoreToneLayout 把改写稿里的真实换行转成 <diana-br/>，避免版式整理时
+// 把列表压成一行。保留换行时（本轮要求优先，其次是这条
 // 消息的设置，最后是机器人配置，默认保留）才转换；收拢模式照旧交给后面压平。
 // 代码块里的行原样保留：缩进和空行是代码的一部分，去掉了复制出去就跑不了。
 //
@@ -175,7 +121,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 // 改写稿按空行切成段落，每段对回草稿里最像的那一条，对到的条目变了才另起一条。
 // 不能直接把空行当分界：改写模型常在清单每一项之间都空一行，那样一份三行的清单
 // 会被拆成三个气泡。草稿只有一条时空行照旧丢掉，不凭空多拆。
-func maiBotReplyLines(rendered string, cfg BotConfig, event MessageEvent, intent replyControlIntent, draftParts []string) string {
+func restoreToneLayout(rendered string, cfg BotConfig, event MessageEvent, intent replyControlIntent, draftParts []string) string {
 	mode := intent.LineBreakMode
 	if mode == "" {
 		mode = event.replyLineBreakMode

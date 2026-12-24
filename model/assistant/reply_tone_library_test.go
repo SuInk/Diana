@@ -31,7 +31,7 @@ func TestReplyToneLibrarySaveUpdateDelete(t *testing.T) {
 
 func TestReplyToneLibraryKeepsBuiltinReadOnly(t *testing.T) {
 	builtins := BuiltinReplyTones()
-	if len(builtins) != 1 || !builtins[0].Builtin || builtins[0].Text == "" {
+	if len(builtins) != 1 || !builtins[0].Builtin || builtins[0].Text != DefaultReplyTone {
 		t.Fatalf("builtins=%#v", builtins)
 	}
 	if _, _, err := (ReplyToneSet{}).Save(ReplyTonePreset{ID: builtins[0].ID, Name: "改内置", Text: "不该成功"}, time.Now()); err == nil {

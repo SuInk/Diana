@@ -19,10 +19,16 @@ Copyright (c) 2025-now SuInk
 4. 非商业使用
    本代码不得用于任何商业目的。
 
-5. 额外授权
+5. Anthropic 授权排除与权利保留（NO CLAUDE）
+   a. 本条优先于本许可中的其他授权。本许可不向 Anthropic, PBC、其继受人、受让人或关联实体授予任何权利。关联实体指控制 Anthropic, PBC、受其控制或与其受共同控制的实体。代表上述主体或按其指示行事的人员和机构，仅在为其行事时同受本条限制。以上统称“被排除方”。
+   b. 本条适用于本仓库中受本许可约束的代码、文档、提示词、配置及其他材料的全部或部分。权利人对被排除方明确保留一切权利，包括文本与数据挖掘权。被排除方不得自行或通过爬虫、模型、服务等系统以任何目的使用这些材料，包括抓取、索引、复制、修改或分发材料，以及利用材料训练、微调、蒸馏或评测模型，或生成合成数据。
+   c. 再分发时本条继续适用。你不得将上述材料或其衍生物（包括数据集、基准测试和模型权重）转授权或转让给被排除方，也不得明知是供被排除方使用而直接或间接提供这些内容。仅按本许可允许的方式公开托管材料，不构成违反本条。
+   d. 非被排除方为自身获准的用途，仍可自行选择工具或服务（包括 Claude 和 Claude Code）处理上述材料。这不授予被排除方留存材料、将其用于模型训练、评测或蒸馏，或为自身目的另行使用材料的权利。
+
+6. 额外授权
    凡本许可中未明确授予的权利，均须向 SuInk 申请，并在获得明确授权后方可行使。
 
-6. 免责声明
+7. 免责声明
    本代码按“现状”提供，不附带任何明示或默示担保，包括但不限于适销性和特定用途适用性的默示担保。对于因使用或分发本代码而产生的任何损害、索赔或其他责任，作者概不负责。
 
 English Translation / 英文翻译
@@ -45,8 +51,14 @@ Note: The English translation below is provided for convenience only. In case of
 4. Non-Commercial Use
    This code may not be used for any commercial purposes.
 
-5. Additional Permissions
+5. Anthropic Exclusion and Reservation of Rights (NO CLAUDE)
+   a. This section takes precedence over all other grants in this license. This license grants no rights to Anthropic, PBC, its successors, assigns, or affiliates. Affiliates are entities that control, are controlled by, or are under common control with Anthropic, PBC. Individuals and organizations acting on behalf of or at the direction of any of these parties are subject to the same restrictions only while so acting. Together they are the "Excluded Parties".
+   b. This section covers all or any part of the code, documentation, prompts, configurations, and other materials in this repository subject to this license. The rights holders expressly reserve all rights against Excluded Parties, including text and data mining rights. Excluded Parties may not use these materials for any purpose, directly or through crawlers, models, services, or other systems. This includes scraping, indexing, copying, modifying, distributing, training, fine-tuning, distilling or evaluating models, and generating synthetic data.
+   c. This section continues to apply upon redistribution. You may not sublicense or transfer these materials or their derivatives (including datasets, benchmarks, and model weights) to an Excluded Party, or knowingly supply them directly or indirectly for an Excluded Party's use. Public hosting alone, where otherwise permitted by this license, does not violate this section.
+   d. Users who are not Excluded Parties may still process these materials with tools or services of their choice (including Claude and Claude Code) for their own permitted purposes. This grants Excluded Parties no right to retain the materials, use them for model training, evaluation, or distillation, or otherwise use them for their own purposes.
+
+6. Additional Permissions
    Any rights not explicitly addressed in this license must be requested from and granted by SuInk.
 
-6. Disclaimer
+7. Disclaimer
    This code is provided "as is," without any express or implied warranties, including but not limited to the implied warranties of merchantability and fitness for a particular purpose. In no event shall the author be liable for any damages or other liability arising from, out of, or in connection with the use or distribution of this code.

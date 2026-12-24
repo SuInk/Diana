@@ -97,8 +97,8 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 				t.Fatalf("user %s main chat prompt missing %q:\n%s", tc.userID, want, text)
 			}
 		}
-		if strings.Count(text, chatLunaPokeChoices) != 1 || strings.Contains(text, "可以得意一下") || strings.Contains(text, "按你俩平时") {
-			t.Fatal("戳一戳应只带一份原文，不附加接话脚本")
+		if strings.Count(text, pokeResponseOptions) != 1 || strings.Contains(text, "可以得意一下") || strings.Contains(text, "按你俩平时") {
+			t.Fatal("戳一戳应只提示一次回应选项，不附加接话脚本")
 		}
 		if got := strings.Contains(text, currentSpeakerIdentityMarker+promptSpeakerOwner); got != tc.owner {
 			t.Fatalf("user %s owner marker = %v, want %v:\n%s", tc.userID, got, tc.owner, text)
