@@ -5,7 +5,7 @@
   <div>
     <header class="view-header">
       <div class="view-title">
-        <p>按模型单价把每次调用折算成钱，按天、模型、群和用途统计花费</p>
+        <p>按天、模型、群和用途统计 Token 与花费，花费按模型单价折算</p>
       </div>
       <div class="view-actions">
         <button v-if="dirty" class="btn" type="button" :disabled="saving" @click="resetDraft">放弃修改</button>
@@ -52,10 +52,13 @@
       <!-- 总览 -->
       <template v-if="tab === 'overview'">
         <div class="stat-grid billing-stats">
-          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.total_micros)" :foot="windowFoot">
+          <StatCard :label="`${rangeLabel}花费`" :loading="!overview" :value="money(overview?.window.total_micros)" :foot="windowFoot">
             <template #icon><Receipt :size="14" aria-hidden="true" /></template>
           </StatCard>
-          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.total_micros)" :foot="callsFoot(overview?.today)">
+          <StatCard :label="`${rangeLabel} Token`" :loading="!overview" :value="formatCompactNumber(usageTokens(overview?.window))" :foot="tokenFoot" :hint="tokenHint">
+            <template #icon><Coins :size="14" aria-hidden="true" /></template>
+          </StatCard>
+          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.total_micros)" :foot="todayFoot">
             <template #icon><CalendarDays :size="14" aria-hidden="true" /></template>
           </StatCard>
           <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.total_micros)" :foot="monthFoot">
@@ -76,7 +79,14 @@
         </p>
 
         <section class="card">
-          <div class="card-header"><h2>{{ weekly ? "每周花费" : "每日花费" }}</h2></div>
+          <div class="card-header chart-header">
+            <h2>{{ weekly ? "每周" : "每日" }}{{ chartMetric === "tokens" ? " Token" : "花费" }}</h2>
+            <div class="segmented" role="radiogroup" aria-label="图表口径">
+              <button v-for="item in chartMetrics" :key="item.id" type="button" role="radio" :aria-checked="chartMetric === item.id" :class="{ active: chartMetric === item.id }" @click="chartMetric = item.id">
+                {{ item.label }}
+              </button>
+            </div>
+          </div>
           <div class="card-body">
             <div v-if="!overview" class="daily-chart" aria-hidden="true">
               <SkeletonBlock height="160px" />
@@ -84,7 +94,7 @@
             </div>
             <EmptyState v-else-if="!overview.window.calls" title="这段时间没有记账的调用" hint="计费上线前的调用只记了 token；可以在「价格」里用调用日志补齐历史。" />
             <div v-else class="daily-chart" @mouseleave="hoverBar = -1">
-              <svg :viewBox="`0 0 ${chart.width} ${chart.height}`" preserveAspectRatio="none" role="img" :aria-label="`${overview.from} 到 ${overview.to} 的花费柱状图`">
+              <svg :viewBox="`0 0 ${chart.width} ${chart.height}`" preserveAspectRatio="none" role="img" :aria-label="`${overview.from} 到 ${overview.to} 的${chartMetric === 'tokens' ? ' Token ' : '花费'}柱状图`">
                 <line v-for="tick in chart.ticks" :key="tick.y" :x1="0" :x2="chart.width" :y1="tick.y" :y2="tick.y" class="grid-line" />
                 <g v-for="(bar, index) in chart.bars" :key="bar.day">
                   <rect :x="bar.slotX" y="0" :width="bar.slotWidth" :height="chart.height" fill="transparent" @mouseenter="hoverBar = index" />
@@ -93,7 +103,7 @@
               </svg>
               <div class="chart-axis">
                 <span>{{ shortDay(buckets[0]?.day) }}</span>
-                <span>峰值 {{ money(chart.max) }}</span>
+                <span>峰值 {{ chartMetric === "tokens" ? `${formatCompactNumber(chart.max)} Token` : money(chart.max) }}</span>
                 <span>{{ shortDay(buckets[buckets.length - 1]?.end) }}</span>
               </div>
               <div v-if="hoverBar >= 0 && buckets[hoverBar]" class="chart-tip" :style="{ left: `${Math.min(85, Math.max(15, ((hoverBar + 0.5) / buckets.length) * 100))}%` }">
@@ -101,7 +111,8 @@
                 <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
                 <span>{{ money(buckets[hoverBar].total_micros) }}</span>
                 <small v-if="buckets[hoverBar].plan_reference_micros">其中套餐折算 {{ money(buckets[hoverBar].plan_reference_micros) }}</small>
-                <small><BigNumber :value="buckets[hoverBar].calls" /> 次调用 · <BigNumber :value="buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens" /> Token</small>
+                <small><BigNumber :value="buckets[hoverBar].calls" /> 次调用 · <BigNumber :value="usageTokens(buckets[hoverBar])" /> Token</small>
+                <small>输入 <BigNumber :value="buckets[hoverBar].input_tokens" /> · 输出 <BigNumber :value="buckets[hoverBar].output_tokens" /></small>
               </div>
             </div>
           </div>
@@ -111,23 +122,24 @@
           <div class="card-header"><h2>按模型</h2><span class="card-sub">实际调用的模型，含判断、记忆、识图等后台调用</span></div>
           <div class="card-body table-wrap">
             <table class="billing-table">
-              <thead><tr><th>模型</th><th>花费</th><th class="col-wide">占比</th><th>调用</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存命中</th></tr></thead>
+              <thead><tr><th>模型</th><th>花费</th><th class="col-wide">占比</th><th>调用</th><th class="col-wide">Token</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存命中</th></tr></thead>
               <tbody>
                 <tr v-for="row in overview?.by_model ?? []" :key="row.key">
                   <td>
                     <span class="mono">{{ row.key || "未知模型" }}</span>
                     <small v-if="row.unpriced_calls" class="warn-text"><BigNumber :value="row.unpriced_calls" /> 次未定价</small>
                     <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
-                    <small class="narrow-only">{{ share(row.total_micros) }} · <BigNumber :value="row.input_tokens + row.output_tokens" /> Token</small>
+                    <small class="narrow-only">{{ share(row.total_micros) }} · <BigNumber :value="usageTokens(row)" /> Token</small>
                   </td>
                   <td><strong>{{ money(row.total_micros) }}</strong></td>
                   <td class="col-wide">{{ share(row.total_micros) }}</td>
                   <td><BigNumber :value="row.calls" /></td>
+                  <td class="col-wide"><BigNumber :value="usageTokens(row)" /></td>
                   <td class="col-wide"><BigNumber :value="row.input_tokens" /></td>
                   <td class="col-wide"><BigNumber :value="row.output_tokens" /></td>
                   <td class="col-wide"><BigNumber :value="row.cached_input_tokens" /></td>
                 </tr>
-                <tr v-if="overview && !overview.by_model.length"><td colspan="7" class="muted">暂无记录</td></tr>
+                <tr v-if="overview && !overview.by_model.length"><td colspan="8" class="muted">暂无记录</td></tr>
               </tbody>
             </table>
           </div>
@@ -138,7 +150,7 @@
             <div class="card-header"><h2>按供应商</h2><span class="card-sub">按实际答出调用的那一家算，降级到备用的归备用</span></div>
             <div class="card-body table-wrap">
               <table class="billing-table">
-                <thead><tr><th>供应商</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <thead><tr><th>供应商</th><th>花费</th><th>占比</th><th>调用</th><th>Token</th></tr></thead>
                 <tbody>
                   <tr v-for="row in overview?.by_provider ?? []" :key="row.key">
                     <td>
@@ -148,8 +160,9 @@
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
                     <td><BigNumber :value="row.calls" /></td>
+                    <td><BigNumber :value="usageTokens(row)" /></td>
                   </tr>
-                  <tr v-if="overview && !overview.by_provider.length"><td colspan="4" class="muted">暂无记录</td></tr>
+                  <tr v-if="overview && !overview.by_provider.length"><td colspan="5" class="muted">暂无记录</td></tr>
                 </tbody>
               </table>
             </div>
@@ -158,15 +171,16 @@
             <div class="card-header"><h2>按群</h2><span class="card-sub">私聊和后台调用不进群排行</span></div>
             <div class="card-body table-wrap">
               <table class="billing-table">
-                <thead><tr><th>群聊</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <thead><tr><th>群聊</th><th>花费</th><th>占比</th><th>调用</th><th>Token</th></tr></thead>
                 <tbody>
                   <tr v-for="row in (overview?.by_group ?? []).slice(0, 20)" :key="row.key">
                     <td>{{ groupName(row.group_id ?? "") }}<small>{{ row.group_id }}<template v-if="!botScope"> · {{ formatBotProfileLabel(row.profile_id) }}</template></small></td>
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
                     <td><BigNumber :value="row.calls" /></td>
+                    <td><BigNumber :value="usageTokens(row)" /></td>
                   </tr>
-                  <tr v-if="overview && !overview.by_group.length"><td colspan="4" class="muted">暂无群聊花费</td></tr>
+                  <tr v-if="overview && !overview.by_group.length"><td colspan="5" class="muted">暂无群聊花费</td></tr>
                 </tbody>
               </table>
             </div>
@@ -175,15 +189,16 @@
             <div class="card-header"><h2>按用途</h2><span class="card-sub">钱花在回复、判断还是后台任务上</span></div>
             <div class="card-body table-wrap">
               <table class="billing-table">
-                <thead><tr><th>用途</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <thead><tr><th>用途</th><th>花费</th><th>占比</th><th>调用</th><th>Token</th></tr></thead>
                 <tbody>
                   <tr v-for="row in overview?.by_purpose ?? []" :key="row.key">
                     <td>{{ usagePurposeLabel(row.key) }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></td>
                     <td><strong>{{ money(row.total_micros) }}</strong></td>
                     <td>{{ share(row.total_micros) }}</td>
                     <td><BigNumber :value="row.calls" /></td>
+                    <td><BigNumber :value="usageTokens(row)" /></td>
                   </tr>
-                  <tr v-if="overview && !overview.by_purpose.length"><td colspan="4" class="muted">暂无记录</td></tr>
+                  <tr v-if="overview && !overview.by_purpose.length"><td colspan="5" class="muted">暂无记录</td></tr>
                 </tbody>
               </table>
             </div>
@@ -194,13 +209,14 @@
           <div class="card-header"><h2>按机器人</h2></div>
           <div class="card-body table-wrap">
             <table class="billing-table">
-              <thead><tr><th>机器人</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+              <thead><tr><th>机器人</th><th>花费</th><th>占比</th><th>调用</th><th>Token</th></tr></thead>
               <tbody>
                 <tr v-for="row in overview?.by_profile ?? []" :key="row.key">
                   <td>{{ formatBotProfileLabel(row.profile_id) }}</td>
                   <td><strong>{{ money(row.total_micros) }}</strong></td>
                   <td>{{ share(row.total_micros) }}</td>
                   <td><BigNumber :value="row.calls" /></td>
+                  <td><BigNumber :value="usageTokens(row)" /></td>
                 </tr>
               </tbody>
             </table>
@@ -342,7 +358,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import BigNumber from "../components/BigNumber.vue";
-import { CalendarDays, CalendarRange, CircleHelp, Package, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
+import { CalendarDays, CalendarRange, CircleHelp, Coins, Package, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
 import EmptyState from "../components/EmptyState.vue";
@@ -356,10 +372,10 @@ import {
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import {
   billingExtraRanges, billingQuickRanges, bucketDailyCosts, displayToUSD, formatLocalDay, formatMoney, formatUnitPrice,
-  projectPeriodSpend, resolveBillingRange, usdToDisplay, type BillingRangeKey
+  projectPeriodSpend, resolveBillingRange, usageMetricValue, usageTokens, usdToDisplay, type BillingRangeKey, type UsageMetric
 } from "../lib/billing";
-import { formatCompactNumber } from "../lib/format";
-import { usagePurposeLabel } from "../lib/llm-usage";
+import { formatCompactNumber, formatNumber } from "../lib/format";
+import { cacheUtilization, usagePurposeLabel } from "../lib/llm-usage";
 import { toastError, toastSuccess } from "../lib/toast";
 
 type Tab = "overview" | "prices";
@@ -369,6 +385,12 @@ const tabs: { id: Tab; label: string }[] = [
 ];
 const TAB_KEY = "diana:billing-tab";
 const RANGE_KEY = "diana:billing-range";
+const METRIC_KEY = "diana:billing-metric";
+const chartMetrics: { id: UsageMetric; label: string }[] = [
+  { id: "cost", label: "花费" },
+  { id: "tokens", label: "Token" }
+];
+const chartMetric = ref<UsageMetric>(readStored(METRIC_KEY) === "tokens" ? "tokens" : "cost");
 const tab = ref<Tab>(readStored(TAB_KEY) === "prices" ? "prices" : "overview");
 const allRanges = [...billingQuickRanges, ...billingExtraRanges];
 const rangeKey = ref<BillingRangeKey>(allRanges.find((item) => item.value === readStored(RANGE_KEY) && item.value !== "custom")?.value ?? "30d");
@@ -417,15 +439,27 @@ function store(key: string, value: string): void {
   try { window.localStorage.setItem(key, value); } catch { /* 存不下不影响使用 */ }
 }
 watch(tab, (value) => store(TAB_KEY, value));
+watch(chartMetric, (value) => store(METRIC_KEY, value));
 
 const fallbackMoney = { currency: "USD" as const, cny_per_usd: 7.2 };
 const money = (micros?: number) => formatMoney(micros ?? 0, draft.value ?? saved.value ?? fallbackMoney);
 const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney);
 const currencySymbol = computed(() => (draft.value?.currency === "CNY" ? "¥" : "$"));
 const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
-function callsFoot(amount?: BillingAmount): string {
-  return amount ? `${formatCompactNumber(amount.calls)} 次调用` : "";
-}
+const todayFoot = computed(() => {
+  const today = overview.value?.today;
+  return today ? `${formatCompactNumber(today.calls)} 次调用 · ${formatCompactNumber(usageTokens(today))} Token` : "";
+});
+const tokenFoot = computed(() => {
+  const window = overview.value?.window;
+  if (!window) return "";
+  return `输入 ${formatCompactNumber(window.input_tokens)} · 输出 ${formatCompactNumber(window.output_tokens)} · 缓存 ${cacheUtilization(window.cached_input_tokens, window.input_tokens)}`;
+});
+const tokenHint = computed(() => {
+  const window = overview.value?.window;
+  if (!window) return "";
+  return `共 ${formatNumber(usageTokens(window))} Token；输入 ${formatNumber(window.input_tokens)}（其中缓存命中 ${formatNumber(window.cached_input_tokens)}），输出 ${formatNumber(window.output_tokens)}`;
+});
 const windowFoot = computed(() => {
   const window = overview.value?.window;
   if (!window) return "";
@@ -441,7 +475,7 @@ const monthFoot = computed(() => {
   if (!month) return "";
   const now = new Date();
   const start = formatLocalDay(new Date(now.getFullYear(), now.getMonth(), 1));
-  return `月底约 ${money(projectPeriodSpend(month.total_micros, start, "month"))}`;
+  return `月底约 ${money(projectPeriodSpend(month.total_micros, start, "month"))} · ${formatCompactNumber(usageTokens(month))} Token`;
 });
 function share(micros: number): string {
   const total = overview.value?.window.total_micros ?? 0;
@@ -461,12 +495,13 @@ const weekly = computed(() => (overview.value?.daily.length ?? 0) > 92);
 const chart = computed(() => {
   const width = 720;
   const height = 160;
-  const max = Math.max(1, ...buckets.value.map((item) => item.total_micros));
+  const values = buckets.value.map((item) => usageMetricValue(item, chartMetric.value));
+  const max = Math.max(1, ...values);
   const slot = width / Math.max(1, buckets.value.length);
   // 柱与柱之间留 2px 以上的空隙，柱顶 4px 圆角、底部贴基线；只有一两根时别撑满整行。
   const barWidth = Math.max(2, Math.min(40, slot - 2));
   const bars = buckets.value.map((item, index) => {
-    const h = item.total_micros > 0 ? Math.max(2, (item.total_micros / max) * (height - 8)) : 0;
+    const h = values[index] > 0 ? Math.max(2, (values[index] / max) * (height - 8)) : 0;
     const x = index * slot + (slot - barWidth) / 2;
     const y = height - h;
     const r = Math.min(4, barWidth / 2, h);
@@ -744,9 +779,11 @@ onMounted(() => { void loadAll(); });
 .extra-range-select :deep(.app-select-trigger) { height: 32px; padding-inline: 10px; font-size: 12.5px; }
 .extra-range-select.is-selected :deep(.app-select-trigger) { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
 .error { color: var(--err); }
-/* 窄屏统计卡排两列；三张时区间合计占满一行，今日和本月并排，别空出半格。 */
+/* 窄屏统计卡排两列；选「今天」或「本月」时只有三张，区间花费占满一行，别空出半格。 */
 @media (max-width: 520px) {
   .billing-stats > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+  /* 触屏没有悬停提示，脚注放不下就换行，不截断。 */
+  .billing-stats :deep(.stat-foot) { white-space: normal; }
 }
 .unpriced-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--warn); }
 .plan-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted); }
@@ -755,8 +792,8 @@ onMounted(() => { void loadAll(); });
 .warn-text { color: var(--warn) !important; }
 .table-wrap { overflow-x: auto; container-type: inline-size; }
 .billing-table .narrow-only { display: none; }
-/* 卡片窄到放不下七列时，占比和 Token 收进模型名下面一行，表格不再横向滚动。 */
-@container (max-width: 560px) {
+/* 卡片窄到放不下八列时，占比和 Token 收进模型名下面一行，表格不再横向滚动。 */
+@container (max-width: 700px) {
   .billing-table .col-wide { display: none; }
   .billing-table .narrow-only { display: block; }
   .billing-table td:first-child { white-space: normal; word-break: break-all; }
@@ -766,9 +803,16 @@ onMounted(() => { void loadAll(); });
 .billing-table th, .billing-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
 .billing-table th { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
 .billing-table th:first-child, .billing-table td:first-child { text-align: left; }
+/* 供应商、群、用途三张表并排时每张不到 400px，五列要收紧左右间距才放得下。 */
+@container (max-width: 420px) {
+  .billing-table th, .billing-table td { padding-inline: 6px; }
+  .billing-table th:first-child, .billing-table td:first-child { padding-left: 0; }
+  .billing-table th:last-child, .billing-table td:last-child { padding-right: 0; }
+}
 .billing-table td small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; }
 .billing-table tr.unpriced td:first-child .mono { color: var(--warn); }
 .billing-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.chart-header { justify-content: space-between; }
 .daily-chart { position: relative; }
 .daily-chart svg { display: block; width: 100%; height: 160px; }
 .grid-line { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
