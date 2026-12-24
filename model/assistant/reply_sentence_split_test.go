@@ -47,6 +47,9 @@ func TestChatProseProtectsEmbeddedText(t *testing.T) {
 		"他说「问问大家（周六来吗？周日来吗？）再定」就走了",
 		"改成 `if ok { send(“收到啦！今天就到”) }` 就行",
 		"详细说明在 https://example.org/info?q=how，链接里的参数请保留原样",
+		"[CQ:at,qq=10001] [CQ:at,qq=10002] 明天记得带上雨伞",
+		"这里是 $a + b = c$，下面再解释为什么可以直接把这两个数字相加",
+		"这里是 a + b = c，下面再解释为什么可以直接把这两个数字相加",
 	} {
 		if got := splitChatProse(text, 4, false); len(got) != 1 || got[0] != text {
 			t.Errorf("changed embedded text: %q", got)

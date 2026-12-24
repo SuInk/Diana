@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -69,11 +70,15 @@ func splitPlainChatLines(groups [][]string, limits chatSplitLimits) {
 	}
 }
 
+// 群聊行内公式在发送前可能已转成纯文本，运算符两侧的空格仍属于公式。
+var spacedMathOperator = regexp.MustCompile(`\s[\p{Sm}*/-]\s`)
+
 // splitChatProse 每轮只选一个断点。优先拆有完整句子的长气泡，条数用尽就
 // 保留其他原文。带链接、行内代码和标记的行不在这里猜测断点。
 func splitChatProse(line string, limit int, explicit bool) []string {
 	parts := []string{line}
-	if strings.Contains(line, "://") || strings.ContainsAny(line, "`<>") {
+	if strings.Contains(line, "://") || strings.ContainsAny(line, "`<>") || strings.Contains(line, "[CQ:") ||
+		hasMathDelimiter(line) || spacedMathOperator.MatchString(line) {
 		return parts
 	}
 	// 短消息即使有好几个句号也只拆一次，长消息每满 30 字再多给一个断点。
