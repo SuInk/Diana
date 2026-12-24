@@ -166,6 +166,9 @@ type Config struct {
 	// CoreTools 是每一步都带完整定义的工具；其余工具按需加载，见 deferred_tools.go。
 	// 留空时全部工具都带完整定义。
 	CoreTools []string
+	// DeferredTools 和 CoreTools 方向相反：只有列出的工具按需，其余照旧带完整定义。主聊天
+	// 用它收起少用的工具；填了 CoreTools 时不看这一项。见 native_deferred.go。
+	DeferredTools []string
 	// SharedTools 列出「按需目录里对谁都一样」的工具：它们的目录行、使用规则和已加载
 	// 契约进历史之前的稳定部分。注册表里其余工具（主人专属、单独放行的扩展等）不在这
 	// 一份里，目录改由 OwnerTools 列出。nil 表示全部当作公共工具。

@@ -83,7 +83,7 @@ type parallelRead struct {
 // Resolve the execution target without replacing the provider's call envelope.
 func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 	action := llmAction{Action: "tool", Tool: call.Name, Input: cloneToolInput(call.Arguments)}
-	if r.loader == nil && r.cfg.PlainTextReplyMode {
+	if r.loader.native() || r.loader == nil && r.cfg.PlainTextReplyMode {
 		action, err := r.dispatchAction(action)
 		if err != nil {
 			return action, false
@@ -145,7 +145,7 @@ func (r *Runner) parallelReadBatch(calls []llm.ToolCall) ([]int, bool) {
 			return nil, false
 		}
 		// 和串行路径使用相同契约校验；合法的首次调用可按需登记，非法输入退回修复。
-		if r.loader != nil && !r.loader.core[action.Tool] {
+		if r.loader != nil && !r.loader.native() && !r.loader.isCore(action.Tool) {
 			if _, err := r.loader.resolveLoaded(action); err != nil {
 				return nil, false
 			}

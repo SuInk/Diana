@@ -106,7 +106,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	}
 	startedAt := time.Now()
 	hooks := &runHookState{hooks: req.Hooks}
-	r.loader = newDeferredToolLoader(r.registry, r.cfg.CoreTools, r.cfg.SharedTools, r.cfg.FeaturedTools)
+	r.loader = newRunToolLoader(r.registry, r.cfg)
 	if r.loader != nil {
 		r.loader.restore(req.LoadedTools)
 		r.loader.onLoad = req.ToolsLoaded
@@ -1653,7 +1653,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	if hasAnyTool("write", DownloadToolName, ManageFilesToolName) {
 		rules = append(rules, "- 声称文件存好了、发过去了前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 download，勿用 write 写文字描述冒充。")
 	}
-	fileToolsCore := r.loader == nil || r.loader.core["write"] || r.loader.core[DownloadToolName]
+	fileToolsCore := r.loader == nil || r.loader.isCore("write") || r.loader.isCore(DownloadToolName)
 	if fileToolsCore && hasAnyTool("write", DownloadToolName) {
 		rules = append(rules, "- 工作区产物优先放用户指定路径；未指定时按分区放："+WorkspaceTmpDir+"/（草稿，1天）、"+WorkspaceDownloadsDir+"/（下载/存档，7天）、"+WorkspaceOutputsDir+"/（产出，30天）；"+WorkspaceKeepDir+"/（长期保存，仅主人要求持久化时用 download(keep=true) 并写 description）。")
 	}
@@ -1678,7 +1678,7 @@ func (r *Runner) catalogToolPredicate() func(string) bool {
 		if _, ok := r.registry.Get(name); !ok {
 			return false
 		}
-		return r.cfg.SharedTools == nil || r.cfg.SharedTools[name] || r.loader == nil || r.loader.core[name]
+		return r.cfg.SharedTools == nil || r.cfg.SharedTools[name] || r.loader == nil || r.loader.isCore(name)
 	}
 }
 
@@ -1702,7 +1702,7 @@ func (r *Runner) coreToolOutputCatalog(hasTool func(string) bool) string {
 	}
 	var items []string
 	for _, name := range r.registry.PresentedNames() {
-		if !r.loader.core[name] || !hasTool(name) {
+		if !r.loader.isCore(name) || !hasTool(name) {
 			continue
 		}
 		tool, ok := r.registry.Get(name)
@@ -1753,7 +1753,9 @@ func (r *Runner) dispatchAction(action llmAction) (llmAction, error) {
 		action.Tool = target
 		return action, nil
 	}
-	if r.loader == nil && r.cfg.PlainTextReplyMode {
+	if r.loader.native() {
+		action, err = r.loader.dispatchNative(action)
+	} else if r.loader == nil && r.cfg.PlainTextReplyMode {
 		action, err = r.registry.nativeAction(action)
 	} else {
 		action, err = r.loader.dispatch(action)
