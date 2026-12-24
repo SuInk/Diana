@@ -117,7 +117,30 @@ func stripLeakedOwnSpeaker(text string) string {
 	})
 }
 
+// 别人的历史行没有 [you]，模型抄的时候还可能省掉时间：2026-12-24 线上把
+// 「晴天（50001）#12: 原话」整行发进了群，账号和消息号都露了出来。只清行首这一截，正文照发。
+//
+// 「昵称（账号）: 」单独出现可能是正经在列名单，所以得同时带着历史行的时间或消息号才算照抄。
+const leakedSpeakerIdentity = `[^\n\[\]\x60]{1,80}（[0-9A-Za-z_@.-]{4,80}）(?:\[(?:bot|you)\])?(?:[ \t]*回复[ \t][^\n]{0,120}?)?`
+
+var leakedSpeakerPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`(?m:^)[ \t]*(?:\[(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:[ \t（(][^\]\n]{0,60})?\][ \t]*` + leakedSpeakerIdentity + `[ \t]*(?:#[^\s:：]+)?` +
+	`|` + leakedSpeakerIdentity + `[ \t]*#[^\s:：]+)[ \t]*[:：][ \t]*`)
+
+func stripLeakedSpeaker(text string) string {
+	if !strings.Contains(text, "（") {
+		return text
+	}
+	return leakedSpeakerPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return ""
+	})
+}
+
 func stripLeakedControlMarkers(text string) string {
+	text = stripLeakedSpeaker(text)
 	if !strings.ContainsAny(text, "[【<") {
 		return text
 	}
