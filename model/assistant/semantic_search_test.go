@@ -199,6 +199,20 @@ func TestHistorySearchMergesSemanticResults(t *testing.T) {
 	}
 }
 
+// 向量检索不认发言人条件：查 u1 说过什么时，不能把 u2 的话一起带回来。
+func TestHistorySearchSemanticRespectsSender(t *testing.T) {
+	other := semanticTestEvent(30, "other", "另一人的发言")
+	other.UserID = "u2"
+	store := &semanticFakeStore{semantic: []MessageEvent{other, semanticTestEvent(20, "own", "本人的发言")}}
+	embeds := 0
+	rt := newSemanticRuntime(t, true, store, &embeds)
+	tool := newDianaChatHistoryTool(rt, semanticTestEvent(100, "trigger", "之前聊过什么"))
+	result, err := tool.search(context.Background(), map[string]any{"query": "聊过什么", "order": "relevance", "sender_user_id": "u1"})
+	if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].MessageID != "own" {
+		t.Fatalf("wrong semantic matches: %+v, err=%v", result, err)
+	}
+}
+
 // 开关关着时不许发起任何 embedding 调用。
 func TestHistorySearchSkipsSemanticWhenDisabled(t *testing.T) {
 	store := &semanticFakeStore{keyword: []MessageEvent{semanticTestEvent(30, "kw", "字面命中")}}
