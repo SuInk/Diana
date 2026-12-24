@@ -189,22 +189,31 @@ func normalizeAtTagsWithNames(text string, acceptable func(string) bool, byName 
 	return builder.String()
 }
 
-// uniqueParticipantByName 按昵称反查账号。昵称撞了的不认，免得 @ 错人。
+// uniqueParticipantByName 按昵称反查账号。先认大小写完全一致的，没有再忽略大小写；
+// 昵称撞了的不认，免得 @ 错人。
 func uniqueParticipantByName(names map[string]string) func(string) (string, bool) {
-	byName := make(map[string]string, len(names))
-	for id, name := range names {
-		key := strings.ToLower(strings.TrimSpace(name))
-		if key == "" {
-			continue
-		}
+	sameCase := make(map[string]string, len(names))
+	folded := make(map[string]string, len(names))
+	// 撞名的记成空账号。
+	add := func(byName map[string]string, key, id string) {
 		if prev, ok := byName[key]; ok && prev != id {
-			byName[key] = ""
-			continue
+			id = ""
 		}
 		byName[key] = id
 	}
+	for id, name := range names {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		add(sameCase, name, id)
+		add(folded, strings.ToLower(name), id)
+	}
 	return func(name string) (string, bool) {
-		id := byName[strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@")))]
+		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+		id, ok := sameCase[name]
+		if !ok {
+			id = folded[strings.ToLower(name)]
+		}
 		return id, id != ""
 	}
 }

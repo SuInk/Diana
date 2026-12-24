@@ -6,6 +6,7 @@ package storage
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/assistant"
@@ -74,6 +75,44 @@ func TestListMessageSpeakersResolvesOldNamesAndUsername(t *testing.T) {
 	cross, err := store.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{SessionPrefix: "tg:group:", CrossSession: true, Name: "路人"})
 	if err != nil || len(cross) != 1 {
 		t.Fatalf("cross-session lookup failed: %+v err=%v", cross, err)
+	}
+}
+
+// 两个人的昵称只差大小写时，按原样写的只精确命中那一个；都不一致才忽略大小写。
+func TestListMessageSpeakersPrefersSameCaseName(t *testing.T) {
+	ctx := context.Background()
+	store := vectorStore(t)
+	session := "tg:group:-10042"
+	for _, event := range []assistant.MessageEvent{
+		speakerEvent(10, "50001", "Maple", "", "1"),
+		speakerEvent(20, "50002", "mApLe", "", "2"),
+		speakerEvent(30, "50003", "Cedar", "", "3"),
+		speakerEvent(40, "50004", "路人", "Maple", "4"),
+	} {
+		if err := store.AppendMessageEvent(ctx, session, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]string{
+		// 50004 的平台用户名是 Maple：用户名不分大小写，始终算精确命中。
+		"Maple": "50004,50001",
+		"mApLe": "50004,50002",
+		"maple": "50004,50002,50001",
+		"cedar": "50003",
+	} {
+		got, err := store.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{Session: session, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var exact []string
+		for _, speaker := range got {
+			if speaker.ExactMatch {
+				exact = append(exact, speaker.UserID)
+			}
+		}
+		if strings.Join(exact, ",") != want {
+			t.Errorf("name=%q exact = %v, want %s", name, exact, want)
+		}
 	}
 }
 

@@ -178,18 +178,36 @@ func (r *Runtime) mentionedSubjectUserIDs(ctx context.Context, event MessageEven
 	if len(ids) >= maximumMentionedSubjects || (strings.TrimSpace(lowered) == "" && len(unresolvedHandles) == 0) {
 		return ids
 	}
-	for _, speaker := range r.sessionSpeakers(ctx, event, speakerDirectoryRecallLimit) {
+	speakers := r.sessionSpeakers(ctx, event, speakerDirectoryRecallLimit)
+	// 排除在外的人（当前发言者）也参与登记：他写自己的昵称时，不该落到只差大小写的别人头上。
+	sameCase := namesWrittenIn(speakers, text)
+	for _, speaker := range speakers {
 		if exclude[speaker.UserID] {
 			continue
 		}
-		if speakerNamedIn(speaker, lowered, unresolvedHandles) {
+		if speakerNamedIn(speaker, text, lowered, unresolvedHandles, sameCase) {
 			add(speaker.UserID)
 		}
 	}
 	return ids
 }
 
-func speakerNamedIn(speaker MessageSpeaker, lowered string, handles []string) bool {
+// namesWrittenIn 登记正文里按原样大小写写出的昵称，键是小写形式。
+func namesWrittenIn(speakers []MessageSpeaker, text string) map[string]bool {
+	written := map[string]bool{}
+	for _, speaker := range speakers {
+		for _, name := range speaker.Names {
+			if speakerNameDistinctive(name) && strings.Contains(text, name) {
+				written[strings.ToLower(name)] = true
+			}
+		}
+	}
+	return written
+}
+
+// speakerNamedIn 判断正文有没有点到这个人。昵称先认大小写完全一致的：sameCase 里已有
+// 同名（只差大小写）的人被原样写出时，这个人就不算；谁都没原样写出才忽略大小写。
+func speakerNamedIn(speaker MessageSpeaker, text, lowered string, handles []string, sameCase map[string]bool) bool {
 	if handle := strings.ToLower(speaker.Username); handle != "" {
 		for _, candidate := range handles {
 			if candidate == handle {
@@ -201,7 +219,11 @@ func speakerNamedIn(speaker MessageSpeaker, lowered string, handles []string) bo
 		}
 	}
 	for _, name := range speaker.Names {
-		if speakerNameDistinctive(name) && strings.Contains(lowered, strings.ToLower(name)) {
+		if !speakerNameDistinctive(name) {
+			continue
+		}
+		folded := strings.ToLower(name)
+		if strings.Contains(text, name) || (!sameCase[folded] && strings.Contains(lowered, folded)) {
 			return true
 		}
 	}

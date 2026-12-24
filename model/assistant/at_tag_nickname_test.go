@@ -32,6 +32,31 @@ func TestNormalizeAtTagsNicknameContent(t *testing.T) {
 	}
 }
 
+// 2026-12-24 群里两个人的昵称只差大小写：写得和谁一致就 @ 谁，都不一致时分不清，不 @。
+func TestUniqueParticipantByNamePrefersSameCase(t *testing.T) {
+	byName := uniqueParticipantByName(map[string]string{
+		"100200301": "Maple",
+		"100200302": "mApLe",
+		"100200303": "Cedar",
+		"100200304": "Birch",
+		"100200305": "Birch",
+		"100200306": "birch",
+	})
+	for name, want := range map[string]string{
+		"Maple":   "100200301",
+		"@mApLe ": "100200302",
+		"maple":   "",
+		"cedar":   "100200303",
+		"Birch":   "",
+		"birch":   "100200306",
+		"BIRCH":   "",
+	} {
+		if id, ok := byName(name); id != want || ok != (want != "") {
+			t.Errorf("byName(%q) = %q, %v, want %q", name, id, ok, want)
+		}
+	}
+}
+
 func TestRuntimeAtTagNicknameUsesSessionParticipants(t *testing.T) {
 	r := &Runtime{history: map[string][]MessageEvent{}}
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "100200900", SelfID: "100200100", UserID: "100200302", SenderName: "主人"}
