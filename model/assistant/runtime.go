@@ -2690,6 +2690,10 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	})
 	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
 	replyCtx = withReplyWaitState(withReplyRedoTools(replyCtx))
+	// 等回复发出去才启动的后台任务跟着整轮走，不跟着某一版：重来的那一版看得到上一版
+	// 「已受理」的结果，不会再调一次，任务得留到它发出去。
+	replyCtx, deferredTasks := withImageAnnouncementSink(replyCtx)
+	defer deferredTasks.cancelPending()
 	var reply string
 	richRetried := false
 	for attempt := 0; attempt < 3; attempt++ {
@@ -2722,6 +2726,8 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			break
 		}
 	}
+	// 发出去的那一版已经把任务启动了；还留着的说明这一轮没有回复，当场作废、退回额度。
+	deferredTasks.cancelPending()
 	r.abandonReplyStream(ctx, event)
 	timelineOutcome := "replied"
 	if err != nil {
@@ -3915,8 +3921,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	defer typing.stop()
 	// 图片任务可能由前置视觉意图路由直接预约，也可能在后面的 Agent 工具循环里
 	// 预约。整轮一开始就挂上 sink，才能保证两条路径都等主回复发送成功后再启动。
-	ctx, imageAnnouncements := withImageAnnouncementSink(ctx)
-	defer imageAnnouncements.cancelPending()
+	// 平时由 replyAndRecordTurn 挂好，重写的几版共用；单独调用时自己挂、自己收。
+	imageAnnouncements := imageAnnouncementSinkFrom(ctx)
+	if imageAnnouncements == nil {
+		ctx, imageAnnouncements = withImageAnnouncementSink(ctx)
+		defer imageAnnouncements.cancelPending()
+	}
 
 	resolverTriggered := r.shouldHandleResolver(event, text)
 	proactiveTriggered := event.proactiveReply && !directQuotedReply
@@ -4228,6 +4238,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			}
 			return "", silentFinish
 		}
+	}
+	if directReplyAttemptSupplemented(err) {
+		// 这一版作废、马上重来：开场白和排着队的任务都留给下一版交代。
+		return "", err
 	}
 	if err != nil {
 		if pending := imageAnnouncements.drain(); pending != "" {

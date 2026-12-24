@@ -569,11 +569,7 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 			result.WorkspacePathPrefix = agent.WorkspaceOutputsDir + "/" + request.WorkspaceStem
 			result.WorkspaceNote = "图画完后原图会存进工作目录，文件名以 workspace_path_prefix 开头、扩展名按实际格式定；这时还没画完，文件还不存在。之后要再发或整理，先用 find_files 按这个前缀找到确切路径。"
 		}
-		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
-			sink.deferTask(
-				func() { t.runtime.startPluginTaskReservation(reservation) },
-				func() { t.runtime.cancelPluginTaskReservation(reservation) },
-			)
+		if t.runtime.deferTasksUntilReply(ctx, reservation, nil) {
 			return result, noopStart, nil
 		}
 		return result, func() { t.runtime.startPluginTaskReservation(reservation) }, nil

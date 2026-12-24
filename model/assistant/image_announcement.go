@@ -18,6 +18,10 @@ import (
 // 改成先攒着：工具把开场白交给本轮回复，模型自己说了就用模型那句，模型什么都
 // 没说才把它作为这一轮的回复发出去。任何一种情况下都恰好一条文字。
 //
+// 同一轮因为补充消息整轮重写时，几版共用一个 sink：上一版没发出去，它受理的任务和
+// 攒下的开场白留给下一版。12-24 群里点了一张图，回复发出前又补了一张表情包，重写时
+// 任务被取消、「已受理」的结果却带给了下一版，它只说「图在画了」，图永远没来。
+//
 // 拿不到 sink（不在回复轮次里，例如后台任务直接调工具）时退回原来的立即发送，
 // 那些场景本来就没有 final 回复来兜底。
 //
@@ -114,6 +118,34 @@ func (s *imageAnnouncementSink) deferTask(start, cancel func()) {
 	s.mu.Lock()
 	s.pending = append(s.pending, imageDeferredTask{start: start, cancel: cancel})
 	s.mu.Unlock()
+}
+
+// deferTasksUntilReply 把预约好的后台任务押到这一轮回复发出去再启动；这一轮最后没有
+// 回复就作废，onCancel 做额外的收尾。不在回复轮次里返回 false，由调用方自己启动。
+//
+// 押着的任务只活在内存里，顺手记进检查点：重启后续跑的那一轮要知道它们没了，
+// 见 resumeTurnCheckpoint。
+func (r *Runtime) deferTasksUntilReply(ctx context.Context, reservation pluginTaskReservation, onCancel func()) bool {
+	sink := imageAnnouncementSinkFrom(ctx)
+	if sink == nil {
+		return false
+	}
+	checkpoint := turnCheckpointFromContext(ctx)
+	checkpoint.noteDeferredTasks(reservation)
+	sink.deferTask(
+		func() {
+			// 启动后就归后台任务自己的续跑和中断通知管，别让续跑的那一轮再调一次。
+			checkpoint.forgetDeferredTasks(reservation)
+			r.startPluginTaskReservation(reservation)
+		},
+		func() {
+			r.cancelPluginTaskReservation(reservation)
+			if onCancel != nil {
+				onCancel()
+			}
+		},
+	)
+	return true
 }
 
 // startPending 只能在本轮主回复发送成功后调用。这样即使图片任务立即失败，失败通知

@@ -290,15 +290,7 @@ func (t *dianaSubtaskTool) handOffBatch(ctx context.Context, tasks []subtaskRequ
 		return <-done
 	}
 	// 等「在查」那条回复发出去再开始收尾，免得结果比它先到；这一轮最后没发出回复就整批作废。
-	if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
-		sink.deferTask(
-			func() { t.runtime.startPluginTaskReservation(reservation) },
-			func() {
-				t.runtime.cancelPluginTaskReservation(reservation)
-				cancel()
-			},
-		)
-	} else {
+	if !t.runtime.deferTasksUntilReply(ctx, reservation, cancel) {
 		t.runtime.startPluginTaskReservation(reservation)
 	}
 	note := fmt.Sprintf(subtaskHandoffNoteText, waited, reservation.reserved[0].id)
