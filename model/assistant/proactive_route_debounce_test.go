@@ -1330,6 +1330,32 @@ func TestSplitBurstRepliesSelectsChatInBurstTarget(t *testing.T) {
 	}
 }
 
+// 合并评分里没在等回应的连发不单独拉起回复；闲聊分达标、又被选为插话目标时才接，仍记成在跟它说话。
+func TestSplitBurstRepliesAsideNeedsChatScore(t *testing.T) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	now := time.Now()
+	burst := []proactiveReplyCandidate{{Event: debounceTestEvent("m1", "u1", "恶心啊", now.Add(-time.Second)), Text: "恶心啊"}}
+	current := debounceTestEvent("m2", "u2", "晚上吃啥", now)
+	yes, no, score := true, false, 0.8
+	ratings := participationRatings{
+		Relevance: participationRelevance{Directed: &no, Reason: "问别人"},
+		ChatIn:    participationRating{Score: &score, Reason: "接着吐槽", Target: "burst_1"},
+		Burst:     map[int]participationRelevance{1: {Directed: &yes, ExpectsReply: &no, Reason: "接机器人的话吐槽"}},
+	}
+	routed, _, _, allowed := runtime.splitBurstReplies(current, "晚上吃啥", burst, ratings, false)
+	if allowed {
+		t.Fatalf("没在等回应的连发不该必回：%s", routed.MessageID)
+	}
+	if !strings.Contains(routed.routingReason, "没在等回应") {
+		t.Fatalf("日志没写明为什么没回：%s", routed.routingReason)
+	}
+	current.proactiveReply, current.chatInReply = true, true
+	routed, _, _, allowed = runtime.splitBurstReplies(current, "晚上吃啥", burst, ratings, true)
+	if !allowed || routed.MessageID != "m1" || !routed.chatInReply || !routed.routingDirected || len(routed.burstPeers) != 0 {
+		t.Fatalf("primary=%s allowed=%v chatIn=%v directed=%v peers=%d", routed.MessageID, allowed, routed.chatInReply, routed.routingDirected, len(routed.burstPeers))
+	}
+}
+
 // 批量路由附带图片按 current → quoted → burst 顺序标注并最多保留 4 张，对话稿里带出图序映射。
 func TestCollectProactiveRouteMediaOrderAndCap(t *testing.T) {
 	now := time.Now()

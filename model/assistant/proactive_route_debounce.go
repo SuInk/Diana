@@ -562,13 +562,9 @@ func batchVerdictSuffix(recorded MessageEvent, messageID string) string {
 
 // burstVerdictText 把逐条判断写成和整批结论同一种口径。判断模型给的理由带着题目里的
 // 「[burst=k] 那条」，去掉以后读起来就是这条自己的结论。
-func burstVerdictText(k int, directed bool, reason string) string {
-	answer := "否"
-	if directed {
-		answer = "是"
-	}
-	text := "在跟机器人说话：" + answer
-	reason = strings.TrimSpace(reason)
+func burstVerdictText(k int, verdict participationRelevance) string {
+	text := verdict.verdictText()
+	reason := strings.TrimSpace(verdict.Reason)
 	for _, prefix := range []string{fmt.Sprintf("[burst=%d] 那条", k), fmt.Sprintf("[burst=%d]那条", k), fmt.Sprintf("burst=\"%d\" 那条", k)} {
 		reason = strings.TrimSpace(strings.TrimPrefix(reason, prefix))
 	}
@@ -724,6 +720,7 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 	type selectedItem struct {
 		candidate proactiveReplyCandidate
 		chatIn    bool
+		directed  bool
 		label     string
 	}
 	var selected []selectedItem
@@ -732,13 +729,12 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 	verdicts := make(map[string]string, len(burst))
 	for i, candidate := range burst {
 		verdict := ratings.Burst[i+1]
-		directed := verdict.Directed != nil && *verdict.Directed
-		text := burstVerdictText(i+1, directed, verdict.Reason)
+		text := burstVerdictText(i+1, verdict)
 		notes = append(notes, fmt.Sprintf("连发%d %s", i+1, text))
 		if id := strings.TrimSpace(candidate.Event.MessageID); id != "" {
 			verdicts[id] = text
 		}
-		if !directed {
+		if !verdict.mustReply() {
 			continue
 		}
 		directedPicked[i] = true
@@ -752,6 +748,7 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 			selected = append(selected, selectedItem{
 				candidate: burst[chatInTargetIdx],
 				chatIn:    true,
+				directed:  ratings.Burst[chatInTargetIdx+1].directed(),
 				label:     fmt.Sprintf("burst_%d", chatInTargetIdx+1),
 			})
 		} else if chatInTargetIdx < 0 {
@@ -795,7 +792,7 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 		event := primaryItem.candidate.Event
 		if event.MessageID != current.MessageID {
 			if primaryItem.chatIn {
-				event.proactiveReply, event.chatInReply, event.routingDirected = true, true, false
+				event.proactiveReply, event.chatInReply, event.routingDirected = true, true, primaryItem.directed
 				event.routingReason = current.routingReason
 				if primaryItem.label != "" {
 					event.routingReason += "（闲聊命中 " + primaryItem.label + "）"

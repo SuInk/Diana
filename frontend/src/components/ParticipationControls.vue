@@ -38,7 +38,7 @@ const settings = [
   {
     key: "chat_level" as const,
     label: "主动闲聊",
-    description: "档位越高，机器人越容易加入闲聊。直接找它说话时，闲聊档位不影响回复。",
+    description: "档位越高，机器人越容易加入闲聊。直接找它说话、在等它回应时，闲聊档位不影响回复。",
     options: levelOptions([
       { value: "off", label: "从不闲聊", hint: "不主动插话，只回 @、引用、点名，以及紧接着问它的话。" },
       { value: "minimal", label: "很少插话", hint: "非常适合参与时才开口。" },
@@ -256,7 +256,7 @@ function updateCriteria(event: Event) {
       <details v-if="semantic" class="participation-explanation">
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
-          <p><strong>直接对话</strong>　有人 @ 机器人、引用它的回复或叫它的名字时，会直接触发回复。没有点名的追问，机器人会结合上下文判断。只想让它回应明确的点名和引用，可以选择「仅 @ 和提及」。</p>
+          <p><strong>直接对话</strong>　有人 @ 机器人、引用它的回复或叫它的名字时，会直接触发回复。没有点名的追问，机器人会结合上下文判断；只是顺着它的话吐槽、附和的，按主动闲聊处理。只想让它回应明确的点名和引用，可以选择「仅 @ 和提及」。</p>
           <p><strong>主动闲聊</strong>　群友互相聊天时，机器人会判断此时插话是否合适。档位旁的数字是主动接话所需的最低分，例如「很少插话」{{ participationLevelNote("minimal", true) }}，「积极参与」{{ participationLevelNote("high", true) }}。分数达标后，机器人仍可选择保持沉默。</p>
           <p>机器人刚发过言时，通常会少插话。语义判断没有固定的闲聊冷却时间。群友问彼此的安排、重复发相同的内容时，机器人也会尽量少打扰。</p>
           <p v-if="followup.available && followup.enabled"><strong>连续追问加速</strong>　「追问窗口」从机器人回复时算起，「最多等待」从收到追问时算起，不含排队和生成回复的时间。中间有群友插话，或追问时 @、引用了别人，就按普通消息处理。已识别的机器人发言不算插话。</p>

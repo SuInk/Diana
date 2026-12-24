@@ -16,8 +16,30 @@ type participationRating struct {
 
 // participationRelevance 是「是不是明确在跟机器人说话」的判断：只有是或否。
 type participationRelevance struct {
-	Directed *bool  `json:"directed"`
-	Reason   string `json:"reason"`
+	Directed *bool `json:"directed"`
+	// ExpectsReply 是对方在不在等机器人回应。评分只管没 @、没引用、没点名的消息，里面判成在跟
+	// 机器人说话的，多半是顺着它的话吐槽、感叹。2026-12-24 线上它插了一句，群友接着抱怨的每条
+	// 都必回，闲聊分低、理由写着「再说容易重复」也照回。没填按在等处理。
+	ExpectsReply *bool  `json:"expects_reply,omitempty"`
+	Reason       string `json:"reason"`
+}
+
+func (v participationRelevance) directed() bool { return v.Directed != nil && *v.Directed }
+
+// mustReply 报告这条是不是一定要接：在跟机器人说话，而且在等它回应。
+func (v participationRelevance) mustReply() bool {
+	return v.directed() && (v.ExpectsReply == nil || *v.ExpectsReply)
+}
+
+// verdictText 是写进日志和事件页的那句结论。
+func (v participationRelevance) verdictText() string {
+	switch {
+	case !v.directed():
+		return "在跟机器人说话：否"
+	case !v.mustReply():
+		return "在跟机器人说话：是（没在等回应，按闲聊分决定）"
+	}
+	return "在跟机器人说话：是"
 }
 
 // participationRatings 是模型对当前消息的接话判断。
@@ -236,13 +258,13 @@ func (p ParticipationPreferences) ratingsAllow(v participationRatings) (bool, bo
 	if v.Relevance.Directed == nil || v.ChatIn.Score == nil {
 		return false, false
 	}
-	// 没在跟机器人说话、闲聊又记 0，表示对方叫停或正在机械循环；always 也不越过它。
-	if !*v.Relevance.Directed && *v.ChatIn.Score == 0 {
+	must := v.Relevance.mustReply()
+	// 没人在等机器人回应、闲聊又记 0，表示对方叫停或正在机械循环；always 也不越过它。
+	if !must && *v.ChatIn.Score == 0 {
 		return false, false
 	}
-	related := *v.Relevance.Directed
 	chat := ratingPasses(*v.ChatIn.Score, p.chatLevel())
-	return related || chat, !related && chat
+	return must || chat, !must && chat
 }
 
 func (r *Runtime) recordParticipationRatings(ctx context.Context, event MessageEvent, v participationRatings, parsed, allowed, retried bool, cfg BotConfig, raw string) {

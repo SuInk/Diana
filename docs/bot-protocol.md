@@ -17,7 +17,7 @@
 
 只关闭本群闲聊使用 `{"operation":"update","scope":"group","chat_level":"off"}`；只回 @ 和提及、完全不主动接话使用 `proactive_mode=mention`。已进入直接回复流程的请求不受这两个主动分支开关影响。
 
-`relevance_level`（回应提问开关）已移除，传入会被拒绝；`chat_level` 支持 `off/minimal/low/medium/high/always`（关/极低/低/中/高/总是），四个评分档位的门槛为 0.90/0.70/0.50/0.30。回复条件为当前消息在跟机器人说话，或闲聊分达标。语义判断没有闲聊冷却。独立可回答门槛已移除，不再提交 `answerability_level` 或 `substance_level`，也不声称修改了该门槛。
+`relevance_level`（回应提问开关）已移除，传入会被拒绝；`chat_level` 支持 `off/minimal/low/medium/high/always`（关/极低/低/中/高/总是），四个评分档位的门槛为 0.90/0.70/0.50/0.30。回复条件为当前消息在跟机器人说话且在等它回应，或闲聊分达标。语义判断没有闲聊冷却。独立可回答门槛已移除，不再提交 `answerability_level` 或 `substance_level`，也不声称修改了该门槛。
 
 闲聊分支按模型评分和档位门槛放行。评分 JSON 解析失败时自动重试一次，仍解析失败才按未放行处理。总是档位不覆盖停止或重复循环；`cooldown_seconds` 为 0–3600，只对 `rules`、`random` 两种模式生效，0 表示不限制。旧 `extreme` 闲聊档位按 `high` 读取，旧相关度档位除 `off` 外都按 `on` 读取。
 

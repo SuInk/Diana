@@ -3268,7 +3268,7 @@ func (r *Runtime) shouldHandleProactiveReply(ctx context.Context, event MessageE
 // 主动回复路由的用户消息开头，后面紧跟本批消息的上下文 JSON。结尾那句「上下文：」
 // 锁在 Contract 里，改正文时不会把 JSON 的引导语删掉。
 const (
-	participationRouteInstruction         = "Intent Recognition：请判断当前消息是不是在跟机器人说话（directed 与 reason），并给出闲聊适合度（score 与 reason）。"
+	participationRouteInstruction         = "Intent Recognition：请判断当前消息是不是在跟机器人说话（directed、expects_reply 与 reason），并给出闲聊适合度（score 与 reason）。"
 	participationRouteInstructionContract = "上下文：\n"
 )
 
@@ -3276,7 +3276,7 @@ var promptParticipationRouteInstructionSpec = registerPrompt(PromptSpec{
 	Key:      "routing.route_instruction.participation",
 	Group:    PromptGroupRouting,
 	Title:    "接话评分 · 消息开头的任务说明",
-	Usage:    "启用参与度评分时，放在发给评分模型的那条消息开头。正文里点了 directed、score、reason 几个字段名，改动时保持不变。",
+	Usage:    "启用参与度评分时，放在发给评分模型的那条消息开头。正文里点了 directed、expects_reply、score、reason 几个字段名，改动时保持不变。",
 	Default:  participationRouteInstruction,
 	Contract: participationRouteInstructionContract,
 })
@@ -3437,11 +3437,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	if parseErr != nil {
 		event.routingReason = "接话评分格式无效，已保持沉默：" + parseErr.Error()
 	} else {
-		directed := "否"
-		if *ratings.Relevance.Directed {
-			directed = "是"
-		}
-		event.routingReason = fmt.Sprintf("在跟机器人说话：%s，%s；闲聊 %.2f：%s", directed, ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason)
+		event.routingReason = fmt.Sprintf("%s，%s；闲聊 %.2f：%s", ratings.Relevance.verdictText(), ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason)
 	}
 	event.routingReason = mentionFollowupReason + event.routingReason
 	r.recordParticipationRatings(ctx, event, ratings, parseErr == nil, allowed, retried, cfg, raw)

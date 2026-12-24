@@ -274,6 +274,9 @@ func participationScorePromptWith(overrides PromptOverrides) string {
 true：` + overrides.text(promptParticipationRelevanceTrueSpec) + `
 false：` + overrides.text(promptParticipationRelevanceFalseSpec) + `
 ` + overrides.text(promptParticipationRelevanceNoteSpec) + `
+` + participationExpectsReplyIntro + `
+true：` + overrides.text(promptParticipationExpectsReplyTrueSpec) + `
+false：` + overrides.text(promptParticipationExpectsReplyFalseSpec) + `
 ` + overrides.text(promptParticipationChatInIntroSpec) + `
 ` + participationWillingnessPrompt(overrides) + `
 ` + overrides.text(promptParticipationChatInNoteSpec) + `
@@ -291,7 +294,7 @@ var promptParticipationFormatSpec = registerPrompt(PromptSpec{
 })
 
 const participationScoreContract = `
-只输出一个裸 JSON 对象，不要代码围栏和前后说明，例如：{"relevance":{"directed":true,"reason":"在接机器人刚才的话"},"chat_in":{"score":0.35,"reason":"顺着梗接"}}。`
+只输出一个裸 JSON 对象，不要代码围栏和前后说明，例如：{"relevance":{"directed":true,"expects_reply":false,"reason":"在接机器人刚才的话吐槽"},"chat_in":{"score":0.35,"reason":"顺着梗接"}}。`
 
 // 判据单独成块，是因为它们有两个消费者：会生成文本的模型读上面拼好的提示词，只做
 // 判断的模型（Jev）读 participationDecisionSpec 里逐题的 criteria。判据写两份迟早
@@ -304,7 +307,7 @@ var promptParticipationRelevanceTrueSpec = registerPrompt(PromptSpec{
 	Key:     "routing.participation.relevance_true",
 	Group:   PromptGroupRouting,
 	Title:   "接话评分 · 算作在跟本人说话",
-	Usage:   "接话评分里是不是在跟当前角色本人说话判为是的情形。评分模型和判断模型共用这段；判为是时机器人一定接话。",
+	Usage:   "接话评分里是不是在跟当前角色本人说话判为是的情形。评分模型和判断模型共用这段；判为是、对方又在等回应时机器人一定接话。",
 	Default: participationRelevanceTrue,
 })
 
@@ -326,6 +329,30 @@ var promptParticipationRelevanceNoteSpec = registerPrompt(PromptSpec{
 	Title:   "接话评分 · 相关度补充说明",
 	Usage:   "跟在上面两段判据后面，说明哪些因素不影响是不是在跟当前角色本人说话。评分模型和判断模型共用这段。",
 	Default: participationRelevanceNote,
+})
+
+// 只问「在不在跟本人说话」时，机器人插一句之后群友接着吐槽也算，每条都必回。等不等回应
+// 单独问一项：在等的一定接，没在等的和普通闲聊一样看闲聊分。
+const (
+	participationExpectsReplyIntro = "expects_reply：directed 为 true 时，对方是不是在等本人回应，只填 true 或 false；directed 为 false 时填 false。"
+	participationExpectsReplyTrue  = "向本人提问、追问或要本人做事；质疑、纠正本人说的话；回答本人刚问他的问题。"
+	participationExpectsReplyFalse = "顺着本人的话吐槽、感叹、附和、开玩笑或说自己的看法，没有在问本人。"
+)
+
+var promptParticipationExpectsReplyTrueSpec = registerPrompt(PromptSpec{
+	Key:     "routing.participation.expects_reply_true",
+	Group:   PromptGroupRouting,
+	Title:   "接话评分 · 算作在等本人回应",
+	Usage:   "消息在跟当前角色本人说话时，哪些情形算在等回应；判为是时机器人一定接话。评分模型和判断模型共用这段。",
+	Default: participationExpectsReplyTrue,
+})
+
+var promptParticipationExpectsReplyFalseSpec = registerPrompt(PromptSpec{
+	Key:     "routing.participation.expects_reply_false",
+	Group:   PromptGroupRouting,
+	Title:   "接话评分 · 不算在等本人回应",
+	Usage:   "消息在跟当前角色本人说话，但没在等回应的情形，判为否的消息只剩闲聊分能放行。评分模型和判断模型共用这段。",
+	Default: participationExpectsReplyFalse,
 })
 
 // participationChatInLevels 是判断模型闲聊分档的默认值，从低到高。判断模型回答的是

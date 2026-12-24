@@ -14,6 +14,7 @@ func TestParticipationPreviewCarriesUnsavedOverrides(t *testing.T) {
 	cfg.ProactiveReplyExtraCriteria = "群里叫「鸽子」是催更"
 	cfg.PromptOverrides = PromptOverrides{
 		promptParticipationRelevanceTrueSpec.Key:    "有人叫它小D",
+		promptParticipationExpectsReplyTrueSpec.Key: "在等小D回话",
 		promptParticipationChatInLevelsSpec.Key:     "0.00 叫停\n0.90 有人聊猫",
 		promptParticipationRouteInstructionSpec.Key: "先读上下文再评分。",
 	}
@@ -24,7 +25,7 @@ func TestParticipationPreviewCarriesUnsavedOverrides(t *testing.T) {
 	if preview.System != proactiveReplyRouteSystemPrompt(cfg, cfg.chatInSettings()) {
 		t.Fatal("preview system prompt differs from what the runtime sends")
 	}
-	for _, want := range []string{"有人叫它小D", "群里叫「鸽子」是催更", cfg.prompt(promptRouterCriteriaGuardSpec)} {
+	for _, want := range []string{"有人叫它小D", "在等小D回话", "群里叫「鸽子」是催更", cfg.prompt(promptRouterCriteriaGuardSpec)} {
 		if !strings.Contains(preview.System, want) {
 			t.Fatalf("system prompt is missing %q", want)
 		}
@@ -35,7 +36,8 @@ func TestParticipationPreviewCarriesUnsavedOverrides(t *testing.T) {
 	if preview.Retry != cfg.prompt(promptParticipationRetrySpec) {
 		t.Fatal("retry reminder missing")
 	}
-	if len(preview.Decision) != 2 || preview.Decision[0].TrueCriteria != "有人叫它小D" || len(preview.Decision[1].Levels) != 2 {
+	if len(preview.Decision) != 3 || preview.Decision[0].TrueCriteria != "有人叫它小D" || len(preview.Decision[1].Levels) != 2 ||
+		preview.Decision[2].TrueCriteria != "在等小D回话" {
 		t.Fatalf("decision questions did not pick up the overrides: %+v", preview.Decision)
 	}
 }

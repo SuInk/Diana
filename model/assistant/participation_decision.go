@@ -47,6 +47,15 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 			Path:         "chat_in.score",
 			ReasonPath:   "chat_in.reason",
 		},
+		{
+			Key:           "expects_reply",
+			Kind:          llm.DecisionNoul,
+			Label:         "在等本人回应",
+			Instructions:  participationExpectsReplyIntro,
+			TrueCriteria:  overrides.text(promptParticipationExpectsReplyTrueSpec),
+			FalseCriteria: overrides.text(promptParticipationExpectsReplyFalseSpec),
+			Path:          "relevance.expects_reply",
+		},
 	}}
 	// 合并评分时 [burst=k] 那几条逐条一道是非题，和 relevance 同一套判据，见 proactiveReplyTranscript。
 	for k := 1; k <= burst; k++ {
@@ -59,6 +68,14 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 			FalseCriteria: overrides.text(promptParticipationRelevanceFalseSpec),
 			Path:          fmt.Sprintf("burst_%d.directed", k),
 			ReasonPath:    fmt.Sprintf("burst_%d.reason", k),
+		}, llm.DecisionQuestion{
+			Key:           fmt.Sprintf("burst_%d_expects_reply", k),
+			Kind:          llm.DecisionNoul,
+			Label:         fmt.Sprintf("[burst=%d] 那条在等本人回应", k),
+			Instructions:  fmt.Sprintf("只看对话稿里标了 [burst=%d] 的那一条。", k) + participationExpectsReplyIntro,
+			TrueCriteria:  overrides.text(promptParticipationExpectsReplyTrueSpec),
+			FalseCriteria: overrides.text(promptParticipationExpectsReplyFalseSpec),
+			Path:          fmt.Sprintf("burst_%d.expects_reply", k),
 		})
 	}
 	if burst > 0 {

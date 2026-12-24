@@ -17,8 +17,9 @@ func TestParticipationDecisionSpecRendersParsableRatings(t *testing.T) {
 		t.Fatalf("spec is invalid: %v", err)
 	}
 	raw, err := spec.RenderDecisionAnswers(map[string]llm.DecisionAnswer{
-		"relevance": {Kind: llm.DecisionNoul, Noul: 0.88},
-		"chat_in":   {Kind: llm.DecisionScore, Score: 3, Confidence: 0.64},
+		"relevance":     {Kind: llm.DecisionNoul, Noul: 0.88},
+		"chat_in":       {Kind: llm.DecisionScore, Score: 3, Confidence: 0.64},
+		"expects_reply": {Kind: llm.DecisionNoul, Noul: 0.20},
 	})
 	if err != nil {
 		t.Fatalf("render failed: %v", err)
@@ -30,6 +31,9 @@ func TestParticipationDecisionSpecRendersParsableRatings(t *testing.T) {
 	if ratings.Relevance.Directed == nil || !*ratings.Relevance.Directed {
 		t.Fatalf("expected directed=true, got %s", raw)
 	}
+	if ratings.Relevance.mustReply() {
+		t.Fatalf("expected expects_reply=false, got %s", raw)
+	}
 	// 第四档就是 0.50 那个锚点。
 	if ratings.ChatIn.Score == nil || *ratings.ChatIn.Score != 0.5 {
 		t.Fatalf("expected the 0.50 anchor, got %s", raw)
@@ -40,8 +44,9 @@ func TestParticipationDecisionSpecRendersParsableRatings(t *testing.T) {
 // 0.05 左右；插值成 0.01 的话 ratingsAllow 认不出叫停，always 档照样接话。
 func TestParticipationDecisionStopSnapsToZero(t *testing.T) {
 	raw, err := participationDecisionSpec(nil, 0).RenderDecisionAnswers(map[string]llm.DecisionAnswer{
-		"relevance": {Kind: llm.DecisionNoul, Noul: 0.12},
-		"chat_in":   {Kind: llm.DecisionScore, Score: 0.05, Confidence: 0.95},
+		"relevance":     {Kind: llm.DecisionNoul, Noul: 0.12},
+		"chat_in":       {Kind: llm.DecisionScore, Score: 0.05, Confidence: 0.95},
+		"expects_reply": {Kind: llm.DecisionNoul, Noul: 0.10},
 	})
 	if err != nil {
 		t.Fatalf("render failed: %v", err)

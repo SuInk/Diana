@@ -93,6 +93,42 @@ func TestParticipationRatingsORAndOff(t *testing.T) {
 		}
 	}
 }
+
+// 2026-12-24 线上：机器人插了一句，群友接着吐槽的每条都算在跟它说话、条条必回。没 @、没引用、
+// 也没在等它回应的，改看闲聊分；在等的照旧一定接，模型没填这一项按在等处理。
+func TestAsideToBotFollowsChatScore(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		level              string
+		expects            *bool
+		score              float64
+		allowed, chatReply bool
+	}{
+		{"medium", &no, 0.45, false, false},
+		{"medium", &no, 0.80, true, true},
+		{"low", &no, 0.60, false, false},
+		{"off", &no, 1, false, false},
+		{"always", &no, 0.05, true, true},
+		{"always", &no, 0, false, false},
+		{"medium", &yes, 0.10, true, false},
+		{"off", &yes, 0, true, false},
+		{"medium", nil, 0.10, true, false},
+	} {
+		ratings := testRatings(true, tc.score)
+		ratings.Relevance.ExpectsReply = tc.expects
+		allowed, chatReply := ParticipationPreferences{ChatLevel: tc.level}.ratingsAllow(ratings)
+		if allowed != tc.allowed || chatReply != tc.chatReply {
+			t.Errorf("%+v got allowed=%v chatReply=%v", tc, allowed, chatReply)
+		}
+	}
+	// 群友之间的话不会因为填了在等回应就变成必回。
+	ratings := testRatings(false, 0.10)
+	ratings.Relevance.ExpectsReply = &yes
+	if allowed, _ := (ParticipationPreferences{ChatLevel: "medium"}).ratingsAllow(ratings); allowed {
+		t.Error("没在跟机器人说话的消息不该必回")
+	}
+}
+
 func TestParticipationRatingsProtocol(t *testing.T) {
 	good := `{"relevance":{"directed":false,"reason":"未直接对机器人说话"},"chat_in":{"score":0.80,"reason":"自然接梗"}}`
 	if _, err := parseParticipationRatings(good); err != nil {
