@@ -285,23 +285,22 @@ func TestDelayedInboundReminderFiresImmediatelyFromOriginalMessageTime(t *testin
 	}
 }
 
-func requireNativeCronAction(t *testing.T, req llm.GenerateRequest, want string) {
+// requireCatalogCronAction 确认第一次请求的目录里列出了 cron 的这个动作：定义不直接带，
+// 模型只能靠这一行知道能设提醒。
+func requireCatalogCronAction(t *testing.T, req llm.GenerateRequest, want string) {
 	t.Helper()
-	for _, tool := range req.Tools {
-		if tool.Name != dianaCronFamilyName {
+	for _, message := range req.Messages {
+		_, line, ok := strings.Cut(message.Content, "\n- "+dianaCronFamilyName+": ")
+		if message.Role != llm.RoleSystem || !ok {
 			continue
 		}
-		properties, _ := tool.Parameters["properties"].(map[string]any)
-		action, _ := properties["action"].(map[string]any)
-		actions, _ := action["enum"].([]any)
-		for _, value := range actions {
-			if value == want {
-				return
-			}
+		line, _, _ = strings.Cut(line, "\n")
+		if !strings.Contains(line, want+"（") {
+			t.Fatalf("cron catalog line lacks %q: %s", want, line)
 		}
-		t.Fatalf("native cron actions = %v, missing %q", actions, want)
+		return
 	}
-	t.Fatal("native cron tool missing from first request")
+	t.Fatal("cron is missing from the catalog of the first request")
 }
 
 func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
@@ -340,7 +339,7 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	requireNativeCronAction(t, provider.requests[0], "reminder")
+	requireCatalogCronAction(t, provider.requests[0], "reminder")
 }
 
 func TestScheduleSupportsOneMinutePolling(t *testing.T) {

@@ -262,7 +262,7 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	requireNativeCronAction(t, provider.requests[0], "subscription")
+	requireCatalogCronAction(t, provider.requests[0], "subscription")
 }
 
 func TestRuntimeDueScheduledQueryRunsAgentAndReschedules(t *testing.T) {

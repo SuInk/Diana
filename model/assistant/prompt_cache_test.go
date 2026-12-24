@@ -350,7 +350,7 @@ func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 	}
 	for _, prefix := range []string{owner, member} {
 		// 少用的工具只在目录里各占一行，常用工具不重复进目录。
-		if strings.Count(prefix, "<tools_catalog>") != 1 || !strings.Contains(prefix, "\n- "+dianaAdminFamilyName+"(") || strings.Contains(prefix, "\n- write(") {
+		if strings.Count(prefix, "<tools_catalog>") != 1 || !strings.Contains(prefix, "\n- "+dianaAdminFamilyName+": ") || strings.Contains(prefix, "\n- write(") {
 			t.Fatalf("the catalog must list only the deferred tools:\n%s", prefix)
 		}
 	}
@@ -362,13 +362,14 @@ func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 		for _, def := range req.Tools {
 			names[def.Name] = true
 		}
-		for _, name := range []string{"write", "edit", dianaSocialFamilyName, dianaCronFamilyName, agent.SearchFamilyName, dianaNotesFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName} {
+		for _, name := range []string{"write", "edit", dianaSocialFamilyName, dianaGitHubToolName, agent.SearchFamilyName, dianaNotesFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName} {
 			if !names[name] {
 				t.Fatalf("shared declaration lacks %s: %v", name, names)
 			}
 		}
 		for _, name := range mainChatDeferredTools {
-			if names[name] {
+			// browser 拆开声明，读网页仍在声明里。
+			if names[name] && name != agent.BrowserToolFamilyName {
 				t.Fatalf("%s must only appear in the catalog", name)
 			}
 		}

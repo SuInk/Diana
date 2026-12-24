@@ -197,6 +197,8 @@ type ToolRegistry struct {
 	families []ToolFamily
 	// declared 是对外声明的工具清单，见 tool_declaration.go。
 	declared []llm.ToolDefinition
+	// declaredResident 是 declared 里拆开声明的工具族只带常用动作的那份，见 residentDefinition。
+	declaredResident map[string]llm.ToolDefinition
 	// disabled 记着被配置整体关掉的工具和操作，见 tool_disable.go。
 	disabled       toolDisableState
 	activeViews    int
@@ -670,6 +672,7 @@ func (r *ToolRegistry) registerBrowserTools(root string, cfg Config, prefix stri
 		family.Name = prefix + family.Name
 		family.Description = "要求使用沙箱、无登录态浏览时选这个工具，后续操作继续用它。" + family.Description
 		family.Redirects = nil
+		family.ResidentActions = nil
 		for i := range family.Members {
 			family.Members[i].Tool = prefix + family.Members[i].Tool
 		}
@@ -685,6 +688,9 @@ const sandboxBrowserFamilyDescription = "无登录态的公网沙箱，同会话
 // BrowserToolFamilyName 是浏览器能力对模型呈现的工具名。
 const BrowserToolFamilyName = "browser"
 
+// sandboxBrowserToolName 是 RegisterSandboxBrowser 另挂的那个沙箱浏览器。
+const sandboxBrowserToolName = "sandbox_" + BrowserToolFamilyName
+
 // BrowserToolFamily 统一公开网页、交互会话与 Chrome 扩展的对外入口。
 // 各成员仍独立登记，按原有权限出现。成员的子动作在这里摊平。
 func BrowserToolFamily() ToolFamily {
@@ -695,8 +701,9 @@ func BrowserToolFamily() ToolFamily {
 		return ToolFamilyMember{Action: action, Tool: "browser_navigate", Fixed: map[string]any{"action": action}, Summary: summary}
 	}
 	return ToolFamily{
-		Name:        BrowserToolFamilyName,
-		Description: "读公开网页、操作已授权的浏览器会话、截图并发图。",
+		Name:            BrowserToolFamilyName,
+		Description:     "读公开网页、操作已授权的浏览器会话、截图并发图。",
+		ResidentActions: []string{"read", "screenshot_url", "send_screenshot"},
 		Members: append([]ToolFamilyMember{
 			{Action: "read", Tool: browserRenderToolName, Summary: "隔离读取公开正文，urls 批量，find 定位，offset 续读。"},
 			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "公开网址截图（必填 url），发图用 send_screenshot。"},

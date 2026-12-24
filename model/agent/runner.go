@@ -1729,9 +1729,11 @@ func (r *Runner) plainTextCatalogPrompt() string {
 	if catalog == "" {
 		return ""
 	}
-	sections := []string{
-		"<tools_catalog>\n按需工具不在工具列表里，用 " + ToolsExecuteToolName + " 调用：name 填目录名，input 按括号签名填（? 可省）；写“" + catalogSignatureOverflow + "”或参数拿不准时先 " + ToolsLoadToolName + " 取定义。互不依赖的调用放同一步发，有依赖的分步发。\n" + catalog + "\n</tools_catalog>",
+	header := "按需工具不在工具列表里，用 " + ToolsExecuteToolName + " 调用：name 填目录名，input 按括号签名填（? 可省）；写“" + catalogSignatureOverflow + "”或参数拿不准时先 " + ToolsLoadToolName + " 取定义。互不依赖的调用放同一步发，有依赖的分步发。"
+	if r.loader.native() {
+		header = nativeCatalogHeader
 	}
+	sections := []string{"<tools_catalog>\n" + header + "\n" + catalog + "\n</tools_catalog>"}
 	if disabled := r.registry.DisabledSummary(); disabled != "" {
 		sections = append(sections, disabled)
 	}

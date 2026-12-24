@@ -29,6 +29,8 @@ type deferredToolLoader struct {
 	core     map[string]bool
 	// deferred 非 nil 时是主聊天那种用法：只有它列出的按需，见 native_deferred.go。
 	deferred map[string]bool
+	// resident 是 deferred 里拆开声明的工具族：常用动作的定义仍然每步都带。
+	resident map[string]llm.ToolDefinition
 	// shared 为 nil 时所有工具都算公共；见 Config.SharedTools。
 	shared   map[string]bool
 	featured map[string]bool
