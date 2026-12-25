@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -552,4 +553,70 @@ func TestReplyAuditOnlyAttachesImagesToVisionModels(t *testing.T) {
 	if !NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil).auditModelsAcceptImages(context.Background()) {
 		t.Fatal("没有模型配置库时应照原样给图")
 	}
+}
+
+// 图片描述选「按需」、对话模型又能看图：上下文里的普通图片不再顺手识图，表情包和视频
+// 关键帧照旧（它们不附原图）。其余组合维持原样。
+func TestContextImagesStayUndescribedOnlyWhenOnDemandAndVisible(t *testing.T) {
+	path, _ := writeRecallImageFixture(t)
+	image := func(hash string, extra map[string]string) MessageSegment {
+		data := map[string]string{"cached_file": path, imageContentSHA256Key: strings.Repeat(hash, 64)}
+		for key, value := range extra {
+			data[key] = value
+		}
+		return MessageSegment{Type: "image", Data: data}
+	}
+	const photo, sticker, frame, quoted = "a", "b", "c", "d"
+	for _, tc := range []struct {
+		name   string
+		cfg    BotConfig
+		vision bool
+		text   bool
+		want   string
+	}{
+		{name: "on demand, model sees images", vision: true, want: sticker + frame},
+		{name: "always", cfg: BotConfig{AutoImageDescription: boolPointer(true)}, vision: true, want: photo + sticker + frame + quoted},
+		{name: "on demand, model cannot see", want: photo + sticker + frame + quoted},
+		{name: "text mode", cfg: BotConfig{ImageInputMode: ImageInputModeText}, vision: true, want: photo + sticker + frame + quoted},
+		{name: "turn fell back to descriptions", vision: true, text: true, want: photo + sticker + frame + quoted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modality := "text"
+			if tc.vision {
+				modality = "image"
+			}
+			r := NewRuntime(tc.cfg, nilChannel{}, NewPluginManager(), imageInputModeTestStoreWith("text", modality), nil, nil, nil)
+			r.SetMessageHistoryStore(newRecallImageTestStore())
+			// 当作识图协程已经在跑：任务只排队、没人取，下面数的就是入队的图。
+			r.historyImageDescWorker = true
+			item := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "m_old", Time: time.Now().Unix() - 600, Segments: []MessageSegment{
+				image(photo, nil), image(sticker, map[string]string{"sub_type": "1"}), image(frame, map[string]string{"source_type": "video_frame"}),
+			}, Quoted: &QuotedMessage{MessageID: "m_quoted", Segments: []MessageSegment{image(quoted, nil)}}}
+			current := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2", MessageID: "m_now", Time: time.Now().Unix()}
+			ctx := context.Background()
+			if tc.text {
+				ctx = withImageTextMode(ctx, r, current)
+			}
+			r.prioritizePromptHistoryImages(ctx, current, r.effectiveConfigForEvent(current), []MessageEvent{item}, nil)
+			got := queuedImageHashes(r)
+			if got != tc.want {
+				t.Fatalf("queued %q, want %q", got, tc.want)
+			}
+			if len(item.Segments) != 3 || len(item.Quoted.Segments) != 1 {
+				t.Fatal("filtering must not modify the history event")
+			}
+		})
+	}
+}
+
+// queuedImageHashes 列出排进队列的识图任务，每张取哈希首字符，按字母排好。
+func queuedImageHashes(r *Runtime) string {
+	r.historyImageDescMu.Lock()
+	defer r.historyImageDescMu.Unlock()
+	var hashes []string
+	for hash := range r.historyImageDescJobs {
+		hashes = append(hashes, hash[:1])
+	}
+	slices.Sort(hashes)
+	return strings.Join(hashes, "")
 }

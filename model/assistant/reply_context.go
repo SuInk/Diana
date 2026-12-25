@@ -328,17 +328,29 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 	// 模型实际可见的历史里只有占位时，不能指望后台识图刚好赶在本轮前完成。
 	// 用渲染后的来源键限定补图范围，不从长时记忆或别的会话取图。
 	pending := make(map[string]bool)
+	// unseen 是还要补原图的那部分。不写描述时占位会一直在，机器人发过言的那几轮已经看过
+	// 原图，再按占位补就成了每次回复都重发同一批旧图，所以只补它上次发言之后的。
+	unseen := pending
+	onceOnly := r.contextImagesStayUndescribed(ctx, cfg)
+	if onceOnly {
+		unseen = make(map[string]bool)
+	}
 	visible := stableHistory
 	if gateway {
 		visible = visible[max(0, len(visible)-transcriptRecentLimit(cfg)):]
 	}
 	for _, message := range visible {
+		if onceOnly && message.Role == llm.RoleAssistant {
+			clear(unseen)
+			continue
+		}
 		if message.SourceKey != "" && strings.Contains(message.Content, ">"+historyImageDescriptionPending+"</image>") {
 			pending[message.SourceKey] = true
+			unseen[message.SourceKey] = true
 		}
 	}
 	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
-	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, botID, pending); len(images) > 0 {
+	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, botID, unseen); len(images) > 0 {
 		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil, inline: gateway}
 		// 历史行保留占位，不再按轮改写：附了原图还同时看到「尚无缓存描述」的矛盾，
 		// 由依赖图块头一句话解释掉，原地改行会在窗口中间断前缀缓存。
@@ -454,6 +466,8 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		if imageTextModeFromContext(ctx) == nil && hasImageSegment(candidateEvent.Segments) {
 			if description := r.messageImageDescriptionText(ctx, candidateEvent); description != "" {
 				candidateText += "\n" + cfg.prompt(promptImageGroundingSpec) + "\n" + description
+			} else if r.contextImagesStayUndescribed(ctx, cfg) {
+				r.enqueueHistoryImageDescriptionsWithPolicy(withoutPlainImages(candidateEvent), true, true)
 			} else {
 				r.enqueueHistoryImageDescriptionsWithPolicy(candidateEvent, true, true)
 			}

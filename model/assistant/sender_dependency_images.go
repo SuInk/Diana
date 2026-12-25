@@ -34,8 +34,8 @@ import (
 // 和已合并补充不重复加载。下面的同发送者选择器保留给缺失事件时间的回退路径。
 //
 // 怎么附取决于对话模型能不能看图：
-//   - 能看（默认）：直接附原图，60 秒内下完就开始回复，不等识图描述；描述照常在
-//     后台补，给历史和检索用。
+//   - 能看（默认）：直接附原图，60 秒内下完就开始回复，不等识图描述。图片描述选
+//     「总是」时描述照常在后台补，给历史和检索用；「按需」不补。
 //   - 看不了（识图插件设成「仅识别文字」）：加急识图并等描述，第一张 90 秒、之后
 //     每张多 30 秒、最多 4 分钟；等不完照样回复，但写明哪几张还没读到，别让模型猜。
 //   - 附了原图、模型却回「没收到图片」：这一轮按「看不了」的办法重来一次。
@@ -510,6 +510,7 @@ func (r *Runtime) senderDependencyPixelItems(ctx context.Context, current Messag
 	}
 	wait.Wait()
 	items := make([]llm.Message, 0, len(images))
+	describe := !r.contextImagesStayUndescribed(ctx, r.effectiveConfigForEvent(current))
 	attached := 0
 	for index, image := range images {
 		label := senderDependencyLabel(current, index, image, true)
@@ -523,8 +524,10 @@ func (r *Runtime) senderDependencyPixelItems(ctx context.Context, current Messag
 		}
 		items = append(items, llm.Message{Role: llm.RoleUser, Parts: parts, Priority: llm.MessagePriorityCurrent})
 		attached++
-		// 描述照常在后台补：历史和检索要用，这一轮不等。
-		r.enqueueHistoryImageDescriptionsNow(image.singleImageEvent())
+		if describe {
+			// 描述照常在后台补：历史和检索要用，这一轮不等。
+			r.enqueueHistoryImageDescriptionsNow(image.singleImageEvent())
+		}
 	}
 	if attached == 0 {
 		return nil

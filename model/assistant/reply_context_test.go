@@ -172,6 +172,59 @@ func TestReplyContextPendingHistoryPhoto(t *testing.T) {
 	}
 }
 
+// 不给旧图写描述时占位一直在。原图只补机器人上次发言之后的，否则同一个人的旧图每次回复
+// 都会重发；短窗口内刚发的图不受影响，附了原图也不再另外排识图。
+func TestReplyContextUndescribedPhotoIsAttachedOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		at        int64
+		botSpoke  bool
+		always    bool
+		attached  bool
+		described bool
+	}{
+		{name: "older photo nobody answered", at: 1000, attached: true},
+		{name: "older photo before the last bot reply", at: 1000, botSpoke: true},
+		{name: "recent photo before the last bot reply", at: 1150, botSpoke: true, attached: true},
+		{name: "always describe keeps filling placeholders", at: 1000, botSpoke: true, always: true, attached: true, described: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultBotConfig()
+			cfg.BotAccount = "bot"
+			cfg.AutoImageDescription = boolPointer(tc.always)
+			r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), imageInputModeTestStoreWith("text", "image"), nil, nil, nil)
+			r.SetMessageHistoryStore(newRecallImageTestStore())
+			// 只看有没有入队，不启动识图协程。
+			r.historyImageDescWorker = true
+			path, hash := writeRecallImageFixture(t)
+			photo := photoEvent("m_photo", "1001", tc.at)
+			photo.Segments[0].Data = map[string]string{"cached_file": path, imageContentSHA256Key: hash}
+			h := []MessageEvent{photo}
+			if tc.botSpoke {
+				h = append(h, botTextEvent("m_bot", tc.at+5))
+			}
+			h = append(h, textEvent("m_other", "1002", "这个功能好用", tc.at+10))
+			event := textEvent("m_current", "1001", "那个是什么", 1216)
+			registry := agent.NewToolRegistry()
+			defer registry.Close()
+			in := replyContextInput{cfg: cfg, text: event.RawMessage, registry: registry, history: h, chatHistory: h, preload: &promptContextPreload{}}
+			out, err := r.buildReplyContext(context.Background(), event, &in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.dependency != nil; got != tc.attached {
+				t.Fatalf("attached=%t, want %t", got, tc.attached)
+			}
+			if tc.attached && !out.dependency.pendingSources {
+				t.Fatal("附了原图却没说明历史行里的占位以这里为准")
+			}
+			if got := queuedImageHashes(r) != ""; got != tc.described {
+				t.Fatalf("queued for description=%t, want %t", got, tc.described)
+			}
+		})
+	}
+}
+
 func TestReplyContextSupplementUsesAvailableImageNotes(t *testing.T) {
 	cfg := DefaultBotConfig()
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
