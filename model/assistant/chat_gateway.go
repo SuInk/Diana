@@ -578,13 +578,13 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 // github 占 3% 的调用，social 里的戳一戳要看完整说明才想得到用，都不放。render 和 media 试过
 // 也不行：2026-12-25 用 deepseek-flash 回放，看不到定义时画课表去写 bash，视频链接当普通网页读。
 //
-// browser 是拆开的：读网页和网页截图照旧直接声明，点击、登录这类进目录，见
-// agent.ToolFamily.ResidentActions。这些动作不算少用（两周约占 6%），但集中在少数几轮里，
-// 平时每次请求都白带着它们的参数。
+// browser 也不放，动作要给全：2026-12-25 试过只直接声明读网页和截图、点击按键在目录里列名字，
+// 次日凌晨有人发「帮我玩」网页小游戏，模型只读了网页源码，说自己打不了游戏。host_access 也
+// 直接声明：放目录里时，问宿主机上的文件和日志，模型常把 bash 沙箱当成自己唯一的环境。
 var mainChatDeferredTools = []string{
 	dianaAdminFamilyName, dianaWorkFamilyName, agent.ExtensionsFamilyName, "sandbox_browser",
-	agent.BrowserToolFamilyName, dianaCronFamilyName,
-	dianaCodingToolName, hostAccessToolName, dianaWalletToolName, callScreenToolName,
+	dianaCronFamilyName,
+	dianaCodingToolName, dianaWalletToolName, callScreenToolName,
 	agent.SkillRunScriptToolName, dianaOneBotRequestsToolName, replyBlockToolName, dianaRoomToolName,
 	"desktop_windows", "desktop_screenshot", "desktop_click", "desktop_type", "desktop_elements",
 	"desktop_scroll", "desktop_key", "desktop_job_create", "desktop_job_status", "desktop_job_pause",

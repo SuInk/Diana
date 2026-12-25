@@ -24,12 +24,6 @@ func (r *ToolRegistry) DeclareFrom(full *ToolRegistry) {
 		return
 	}
 	definitions := full.Definitions()
-	resident := map[string]llm.ToolDefinition{}
-	for _, family := range full.toolFamilies() {
-		if definition, ok := full.residentDefinition(family.Name); ok {
-			resident[family.Name] = definition
-		}
-	}
 	var missing []string
 	for _, name := range append(full.Names(), full.PresentedNames()...) {
 		if _, ok := r.Get(name); !ok {
@@ -39,7 +33,6 @@ func (r *ToolRegistry) DeclareFrom(full *ToolRegistry) {
 	r.DenyTools(missing...)
 	r.mu.Lock()
 	r.declared = definitions
-	r.declaredResident = resident
 	r.mu.Unlock()
 }
 

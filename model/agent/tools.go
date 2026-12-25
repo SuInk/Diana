@@ -197,8 +197,6 @@ type ToolRegistry struct {
 	families []ToolFamily
 	// declared 是对外声明的工具清单，见 tool_declaration.go。
 	declared []llm.ToolDefinition
-	// declaredResident 是 declared 里拆开声明的工具族只带常用动作的那份，见 residentDefinition。
-	declaredResident map[string]llm.ToolDefinition
 	// disabled 记着被配置整体关掉的工具和操作，见 tool_disable.go。
 	disabled       toolDisableState
 	activeViews    int
@@ -672,7 +670,6 @@ func (r *ToolRegistry) registerBrowserTools(root string, cfg Config, prefix stri
 		family.Name = prefix + family.Name
 		family.Description = "要求使用沙箱、无登录态浏览时选这个工具，后续操作继续用它。" + family.Description
 		family.Redirects = nil
-		family.ResidentActions = nil
 		for i := range family.Members {
 			family.Members[i].Tool = prefix + family.Members[i].Tool
 		}
@@ -701,9 +698,8 @@ func BrowserToolFamily() ToolFamily {
 		return ToolFamilyMember{Action: action, Tool: "browser_navigate", Fixed: map[string]any{"action": action}, Summary: summary}
 	}
 	return ToolFamily{
-		Name:            BrowserToolFamilyName,
-		Description:     "读公开网页、操作已授权的浏览器会话、截图并发图。",
-		ResidentActions: []string{"read", "screenshot_url", "send_screenshot"},
+		Name:        BrowserToolFamilyName,
+		Description: "读公开网页、操作已授权的浏览器会话、截图并发图。",
 		Members: append([]ToolFamilyMember{
 			{Action: "read", Tool: browserRenderToolName, Summary: "隔离读取公开正文（必填 url 或 urls，urls 批量），find 定位，offset 续读。"},
 			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "公开网址截图（必填 url），发图用 send_screenshot。"},

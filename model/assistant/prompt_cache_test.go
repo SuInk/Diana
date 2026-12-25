@@ -362,14 +362,28 @@ func TestReplyPrefixStableAcrossOwnerAndMembers(t *testing.T) {
 		for _, def := range req.Tools {
 			names[def.Name] = true
 		}
-		for _, name := range []string{"write", "edit", dianaSocialFamilyName, dianaGitHubToolName, agent.SearchFamilyName, dianaNotesFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName} {
+		for _, name := range []string{"write", "edit", hostAccessToolName, dianaSocialFamilyName, dianaGitHubToolName, agent.SearchFamilyName, dianaNotesFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName} {
 			if !names[name] {
 				t.Fatalf("shared declaration lacks %s: %v", name, names)
 			}
 		}
+		// 浏览器的动作要给全：只给读网页时，模型会以为自己不能点、不能按键。
+		for _, def := range req.Tools {
+			if def.Name != agent.BrowserToolFamilyName {
+				continue
+			}
+			raw, _ := json.Marshal(def.Parameters)
+			for _, want := range []string{`"open"`, `"click"`, `"press_key"`, `"selector"`} {
+				if !strings.Contains(string(raw), want) {
+					t.Fatalf("browser declaration lacks %s: %s", want, raw)
+				}
+			}
+		}
+		if !names[agent.BrowserToolFamilyName] {
+			t.Fatalf("shared declaration lacks browser: %v", names)
+		}
 		for _, name := range mainChatDeferredTools {
-			// browser 拆开声明，读网页仍在声明里。
-			if names[name] && name != agent.BrowserToolFamilyName {
+			if names[name] {
 				t.Fatalf("%s must only appear in the catalog", name)
 			}
 		}
