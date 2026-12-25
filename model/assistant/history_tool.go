@@ -1366,6 +1366,7 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 	items := make([]dianaChatHistoryItem, 0, len(events))
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
 	cfg.BotAccount = firstNonEmpty(cfg.BotAccount, t.event.SelfID)
+	plainSkipped := t.runtime.contextImagesStayUndescribed(ctx, cfg)
 	resolveAt := t.runtime.atMentionNameResolver(ctx, t.event, events...)
 	// 账号写进了行内的「昵称（账号）」，不再是隐私代理按 JSON 键认得出的 sender_user_id；
 	// 和召回的早先历史一样（renderEarlierHistoryRecall），读到的每条都先登记进本轮 scope，
@@ -1391,6 +1392,10 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 		}
 		if item.QuotedImageCount > 0 && event.Quoted != nil {
 			item.QuotedImageDescriptions = t.runtime.historyImageCachedSegmentDescriptions(ctx, event.Quoted.Segments)
+		}
+		if plainSkipped {
+			// 只是列出来，没打开看；要看哪张再按 message_id 取。
+			event = withoutPlainImages(event)
 		}
 		t.runtime.enqueueHistoryImageDescriptionsNow(event)
 		items = append(items, item)

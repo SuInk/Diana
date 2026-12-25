@@ -3133,7 +3133,7 @@ const creating = ref(false);
 // 看图方式：对话模型能看图就直接看当前的图；看不了就给描述，要细节时带着问题问视觉理解。
 // 图片描述什么时候写：默认按需（省额度），或者总是提前写（检索、聊天记录都有描述）。
 const imageDescriptionTimingOptions: AppSelectOption[] = [
-  { value: "on_demand", label: "按需（推荐）", hint: "只描述要回复时上下文里的图和被问到的图，省额度；没描述过的图搜不到" },
+  { value: "on_demand", label: "按需（推荐）", hint: "对话模型能看图就直接看原图，不另外描述旧图，省额度；没描述过的图搜不到" },
   { value: "always", label: "总是", hint: "收到就在后台描述，聊天记录和检索都用得上" }
 ];
 const imageInputModeOptions: AppSelectOption[] = [

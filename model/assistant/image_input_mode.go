@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -141,13 +142,41 @@ func profilesAcceptImages(profiles []llm.Profile) bool {
 
 // backgroundImageDescriptionEnabled 是后台描述队列的开关（界面上「图片描述：总是」）。
 //
-// 默认按需：只描述真要用的图——要回复时上下文里的图、chat_history 和翻聊天记录读到
-// 的图、发言人刚发的那张被问到的图（都走 explicit/加急任务，不看这个开关）。以前默认
+// 默认按需：只描述真要用的图，都走 explicit/加急任务，不看这个开关。对话模型看不了图时
+// 是要回复时上下文里的图、翻聊天记录翻到的图和被问到的图；对话模型能看图时只剩
+// chat_history 真打开看过的图，见 contextImagesStayUndescribed。以前默认
 // 每张都描述，群里大半的图没人问，视觉理解的额度花在了用不上的地方；当前消息和引用
 // 的图又能直接给原图，不再依赖提前写好的描述。代价是没描述过的图在语义检索、按内容
 // 找图里搜不到，要的话选「总是」。
 func (cfg BotConfig) backgroundImageDescriptionEnabled() bool {
 	return boolValue(cfg.AutoImageDescription, false)
+}
+
+// contextImagesStayUndescribed 报告这一轮是否不为上下文里的普通图片另外写描述：图片描述选了
+// 「按需」，对话模型又确认能直接看图。图刚发出来时原图已经给过模型，以后要看按 message_id
+// 用 chat_history 取，不必每张先花一次识图。12-25 生产一天 329 次识图，316 次是回复时顺手
+// 描述上下文里的图，多数没人再问。没有模型配置库时能力未知，照旧描述。
+func (r *Runtime) contextImagesStayUndescribed(ctx context.Context, cfg BotConfig) bool {
+	return !cfg.backgroundImageDescriptionEnabled() && imageTextModeFromContext(ctx) == nil &&
+		normalizeImageInputMode(cfg.ImageInputMode) != ImageInputModeText && r.replyImagesConfirmed(ctx)
+}
+
+// withoutPlainImages 去掉会以原图交给对话模型的普通图片，只留表情包和视频关键帧：这两类
+// 不附原图，模型只能靠描述知道内容。
+func withoutPlainImages(event MessageEvent) MessageEvent {
+	event.Segments = withoutPlainImageSegments(event.Segments)
+	if event.Quoted != nil {
+		quoted := *event.Quoted
+		quoted.Segments = withoutPlainImageSegments(quoted.Segments)
+		event.Quoted = &quoted
+	}
+	return event
+}
+
+func withoutPlainImageSegments(segments []MessageSegment) []MessageSegment {
+	return slices.DeleteFunc(slices.Clone(segments), func(segment MessageSegment) bool {
+		return recallStillImageSegment(segment) && !imageSegmentLooksLikeSticker(segment)
+	})
 }
 
 type imageTextModeKey struct{}

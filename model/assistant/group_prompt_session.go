@@ -358,7 +358,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	}
 	groups, recent := historyContextMetadata(localHistory, event.Time, cfg.BotAccount)
 	if direct {
-		r.prioritizePromptHistoryImages(event, history, old)
+		r.prioritizePromptHistoryImages(ctx, event, cfg, history, old)
 	}
 	resolveAt := r.atMentionNameResolver(ctx, event, history...)
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
@@ -605,7 +605,11 @@ func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 // 等的多是没人在问的图（表情包、几条之前的截图）。用户真在问的那张图走引用和指代
 // 解析，按当前图处理（原图或当场描述），不靠这里兜底；模型要看历史里的图还有
 // chat_history。
-func (r *Runtime) prioritizePromptHistoryImages(event MessageEvent, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
+//
+// 图片描述选「按需」、对话模型又能看图时，普通图片不排队，占位一直留着，见
+// contextImagesStayUndescribed。
+func (r *Runtime) prioritizePromptHistoryImages(ctx context.Context, event MessageEvent, cfg BotConfig, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
+	plainSkipped := r.contextImagesStayUndescribed(ctx, cfg)
 	queued := 0
 	for _, item := range history {
 		if historicalStillImageCount(item) == 0 || (item.MessageID != "" && item.MessageID == event.MessageID) {
@@ -617,6 +621,9 @@ func (r *Runtime) prioritizePromptHistoryImages(event MessageEvent, history []Me
 		if r.historyImageDescriptionsGivenUp(item) {
 			// 自动路径已经放弃的图（下不下来、识图一直失败）不每轮再催一遍。
 			continue
+		}
+		if plainSkipped {
+			item = withoutPlainImages(item)
 		}
 		queued += len(r.enqueueHistoryImageDescriptionsWithPolicy(item, true, true))
 		if queued >= replyImageDescriptionMaxImages {
