@@ -616,11 +616,31 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 			written = append(written, forgotten...)
 			continue
 		}
+		// 合并淘汰的旧键等新记忆落定后才失效，前面任何一处放弃写入都不会走到这里。
+		retireObsolete := func() error {
+			for _, raw := range candidate.ObsoleteKeys {
+				oldKey := candidateMemoryKey(candidate.Kind, raw)
+				if oldKey == "" || oldKey == key {
+					continue
+				}
+				retired, err := forgetActiveMemories(ctx, tx, request.Session, subjectUserID, oldKey, sourceTime, now)
+				if err != nil {
+					return err
+				}
+				written = append(written, retired...)
+			}
+			return nil
+		}
 		sourceMessageID := memorySourceMessageID(request, candidate, sourceTime)
 		if processed, found, err := findMemoryBySourceAndKey(ctx, tx, request.Session, sourceMessageID, subjectUserID, key); err != nil {
 			return nil, err
 		} else if found {
 			written = append(written, processed)
+			if processed.Status == assistant.MemoryStatusActive {
+				if err := retireObsolete(); err != nil {
+					return nil, err
+				}
+			}
 			continue
 		}
 
@@ -670,6 +690,9 @@ WHERE id = ? AND status = 'active'
 				return nil, err
 			}
 			written = append(written, updated)
+			if err := retireObsolete(); err != nil {
+				return nil, err
+			}
 			continue
 		}
 
@@ -719,6 +742,9 @@ UPDATE memory_items SET status = 'superseded', updated_at = ? WHERE id = ? AND s
 			return nil, err
 		}
 		written = append(written, item)
+		if err := retireObsolete(); err != nil {
+			return nil, err
+		}
 		scope := memoryScope{scopeKey: scopeKey, subjectUserID: subjectUserID}
 		touched[scope] = append(touched[scope], item.ID)
 	}
@@ -1174,6 +1200,16 @@ LIMIT ?
 	return items, rows.Err()
 }
 
+// candidateMemoryKey 规范化候选里的键。原键最多 96 字，存储追加的来源后缀不在这个
+// 限制内；历史上还可能叠过多次，带后缀的经历键原样保留。
+func candidateMemoryKey(kind assistant.MemoryKind, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if kind == assistant.MemoryKindEpisode && hasEpisodeSourceSuffix(raw) {
+		return raw
+	}
+	return normalizeMemoryKey(raw)
+}
+
 func normalizeMemoryCandidate(candidate assistant.MemoryCandidate, request assistant.MemoryWriteRequest) (assistant.MemoryCandidate, bool) {
 	if candidate.Action == "" {
 		candidate.Action = assistant.MemoryActionUpsert
@@ -1181,12 +1217,7 @@ func normalizeMemoryCandidate(candidate assistant.MemoryCandidate, request assis
 	if candidate.Action != assistant.MemoryActionUpsert && candidate.Action != assistant.MemoryActionForget {
 		return assistant.MemoryCandidate{}, false
 	}
-	// 原键最多 96 字，存储追加的来源后缀不在这个限制内；历史上还可能叠过多次。
-	if raw := strings.TrimSpace(candidate.Key); candidate.Kind == assistant.MemoryKindEpisode && hasEpisodeSourceSuffix(raw) {
-		candidate.Key = raw
-	} else {
-		candidate.Key = normalizeMemoryKey(candidate.Key)
-	}
+	candidate.Key = candidateMemoryKey(candidate.Kind, candidate.Key)
 	candidate.Topic = truncateMemoryText(strings.TrimSpace(candidate.Topic), 80)
 	candidate.Entity = truncateMemoryText(strings.TrimSpace(candidate.Entity), 80)
 	contentLimit := 320

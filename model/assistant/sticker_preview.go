@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SuInk/diana/internal/upright"
 	golangdraw "golang.org/x/image/draw"
 )
 
@@ -48,7 +49,7 @@ func stickerPreviewDataURLs(path string) ([]string, error) {
 	if storyboard, _, ok := gifStoryboard(data); ok {
 		return downscaleStickerJPEG(storyboard, stickerPreviewGIFMaxSide)
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
+	decoded, _, err := upright.Decode(data)
 	if err != nil {
 		return localImageAsDataURLs(path)
 	}

@@ -335,7 +335,10 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 				foundPublicWiki = true
 			}
 			if cand.Action == MemoryActionForget && (cand.Key == "pref.drink.coffee" || cand.Key == "preference.coffee") {
-				foundObsoleteForget++
+				t.Fatalf("合并淘汰的旧键不能单独下发遗忘指令: %#v", cand)
+			}
+			if cand.Action == MemoryActionUpsert && cand.Key == "preference.drink.coffee" {
+				foundObsoleteForget += len(cand.ObsoleteKeys)
 			}
 			if cand.Action == MemoryActionForget && cand.Key == "fact.job.quit" {
 				foundRumorForget = true
@@ -345,6 +348,54 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 	if !foundPublicWiki || foundObsoleteForget != 2 || !foundRumorForget {
 		t.Fatalf("dream write requests missing expected ops: wiki=%v obsolete=%d rumor=%v applied=%#v",
 			foundPublicWiki, foundObsoleteForget, foundRumorForget, store.applied)
+	}
+}
+
+// 模型给出合并却没写内容时，新记忆写不成，旧记忆和账本都要保持原样。
+func TestDreamMergeWithoutContentKeepsOldMemories(t *testing.T) {
+	store := &testLedgerMemoryStore{testStructuredMemoryStore: &testStructuredMemoryStore{
+		items: []StructuredMemoryItem{{
+			ID: "dup-1", SubjectUserID: "u1", SubjectName: "Alice", Key: "pref.drink.coffee",
+			Kind: MemoryKindPreference, Topic: "饮品", Content: "Alice 喜欢喝冰美式", Visibility: MemoryVisibilitySession, Confidence: 0.9, Importance: 0.6,
+		}},
+	}}
+	provider := &usageMockLLMProvider{model: "test-model", reply: `{
+		"memory_ops": [{
+			"action": "merge", "subject_user_id": "u1", "key": "preference.drink.coffee",
+			"obsolete_keys": ["pref.drink.coffee"], "kind": "preference", "topic": "咖啡偏好",
+			"content": " ", "confidence": 0.96, "importance": 0.7, "visibility": "session"
+		}],
+		"thread": "", "summary_note": "合并咖啡偏好"
+	}`}
+	runtime := NewRuntime(BotConfig{ID: "bot-main", BotAccount: "42"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetStructuredMemoryStore(store)
+	for i := range 62 {
+		runtime.remember(MessageEvent{
+			Kind: EventKindGroup, ProfileID: "bot-main", GroupID: "9001", SelfID: "42", ContextNamespace: "bot-main",
+			UserID: "u1", SenderName: "Alice", MessageID: fmt.Sprintf("msg-%d", i), Time: 1764500000 + int64(i*15),
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": fmt.Sprintf("今天第%d杯咖啡", i)}}},
+		})
+	}
+	record, err := runtime.RunDreamNow(context.Background(), "bot-main", "9001", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("expected 1 dream LLM call, got %d", provider.calls)
+	}
+	for _, change := range record.MemoryChanges {
+		if change.Action == "merged" {
+			t.Fatalf("没写成的合并不该记进账本: %#v", change)
+		}
+	}
+	for _, request := range store.applied {
+		for _, candidate := range request.Candidates {
+			if candidate.Action == MemoryActionForget || len(candidate.ObsoleteKeys) > 0 {
+				t.Fatalf("没写成的合并不该动旧记忆: %#v", candidate)
+			}
+		}
 	}
 }
 

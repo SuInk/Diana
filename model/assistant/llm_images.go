@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/SuInk/diana/internal/upright"
 	"github.com/SuInk/diana/model/llm"
 	"github.com/SuInk/diana/model/netguard"
 	golangdraw "golang.org/x/image/draw"
@@ -354,7 +355,7 @@ func normalizeLLMImageParts(body []byte, contentType string) ([]string, error) {
 	if err != nil || !longImageDimensions(config.Width, config.Height) {
 		return []string{overview}, nil
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(body))
+	decoded, _, err := upright.Decode(body)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", errLLMImageDecodeFailed, err)
 	}
@@ -464,11 +465,13 @@ func normalizeLLMImageBytes(body []byte, contentType string) (string, error) {
 	if width <= maxLLMImageWidth && height <= maxLLMImageHeight && base64EncodedSize(len(body)) < maxLLMImageBase64Bytes {
 		return imageBytesAsDataURL(body, contentType), nil
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(body))
+	decoded, _, err := upright.Decode(body)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", errLLMImageDecodeFailed, err)
 	}
+	// 转正后宽高可能对调，按解码结果重新取。
 	bounds := decoded.Bounds()
+	width, height = bounds.Dx(), bounds.Dy()
 	targetWidth, targetHeight := width, height
 	if targetWidth > maxLLMImageWidth {
 		targetHeight = max(1, targetHeight*maxLLMImageWidth/targetWidth)
@@ -585,7 +588,7 @@ func decodeDataURLImage(imageURL string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
+	decoded, _, err := upright.Decode(data)
 	return decoded, err
 }
 
