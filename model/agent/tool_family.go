@@ -58,9 +58,6 @@ type ToolFamily struct {
 	// FormerNames 是以前单独存在、现在并进这个族的工具名：按这个名字调用时改投到族，
 	// 参数先过一遍对应的改写函数（可为 nil）。
 	FormerNames map[string]func(map[string]any) map[string]any
-	// ResidentActions 是整族收进主聊天目录时仍然直接声明的动作，其余的在目录里列名字。
-	// 空的就整族进目录。见 residentDefinition。
-	ResidentActions []string
 }
 
 // ToolCallRedirect 是一条改投规则：Tool 是新的工具或族名，Action 不为空时作为新的

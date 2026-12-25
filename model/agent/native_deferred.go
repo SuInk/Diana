@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/SuInk/diana/model/llm"
@@ -32,9 +31,8 @@ const minDeferredDefinitionChars = 4000
 const (
 	// nativeDeferredSignatureRunes 是目录里内联参数签名的上限，放不下的不写，先 tool_search。
 	nativeDeferredSignatureRunes = 90
-	// 用途的上限：单个工具和工具族的定位、工具族里每个动作。动作一个不少，只截说明。
-	nativeDeferredPurposeRunes = 80
-	nativeDeferredActionRunes  = 36
+	// nativeDeferredActionRunes 是工具族里每个动作说明的上限。动作一个不少，只截说明。
+	nativeDeferredActionRunes = 36
 )
 
 // nativeCatalogHeader 是主聊天目录开头的用法。放不下的签名整个省掉，不逐行重复同一句话。
@@ -62,7 +60,6 @@ func newRunToolLoader(registry *ToolRegistry, cfg Config) *deferredToolLoader {
 	// 只收这一轮开头就有的：目录写在系统提示词里，中途不重写。运行中才注册的工具（刚装好的
 	// Skill 带来的脚本入口）目录里没有，照旧直接声明，下一轮再进目录。
 	deferred := map[string]bool{}
-	resident := map[string]llm.ToolDefinition{}
 	chars := 0
 	definitions := registry.Definitions()
 	// 清理漏进正文的调用文本时要认得按需工具的参数名，它们不在每步的定义里。
@@ -71,73 +68,19 @@ func newRunToolLoader(registry *ToolRegistry, cfg Config) *deferredToolLoader {
 		if !listed[definition.Name] || definition.Name == finalizeToolName {
 			continue
 		}
-		saved := definitionChars(definition)
-		if kept, ok := registry.residentDefinition(definition.Name); ok {
-			// 可用的动作全是常用的，没有东西可收。
-			if len(definitionActions(kept)) == len(definitionActions(definition)) {
-				continue
-			}
-			resident[definition.Name] = kept
-			saved -= definitionChars(kept)
-		}
 		deferred[definition.Name] = true
-		chars += saved
+		chars += definitionChars(definition)
 	}
 	if chars < minDeferredDefinitionChars {
 		return nil
 	}
-	return &deferredToolLoader{registry: registry, deferred: deferred, resident: resident, loaded: map[string]map[string]any{}}
+	return &deferredToolLoader{registry: registry, deferred: deferred, loaded: map[string]map[string]any{}}
 }
 
 // definitionChars 是一份定义的字数。参数表来自工具自己的 JSON Schema，写不出来就只按描述算。
 func definitionChars(definition llm.ToolDefinition) int {
 	raw, _ := json.Marshal(definition.Parameters)
 	return len([]rune(definition.Description)) + len([]rune(string(raw)))
-}
-
-// definitionActions 取工具族定义里的动作名，不是工具族时为空。
-func definitionActions(definition llm.ToolDefinition) []string {
-	properties, _ := definition.Parameters["properties"].(map[string]any)
-	action, _ := properties[toolFamilyActionField].(map[string]any)
-	names, _ := schemaEnumStrings(action["enum"])
-	return names
-}
-
-// residentDefinition 是工具族只带 ResidentActions 的那份定义：读网页这种天天用的动作照旧
-// 直接声明，点击、登录这类留在目录。2026-12-24 查生产，browser 的 34 次调用全是 read，
-// 定义却带着 23 个动作的参数。只影响声明，按原名调用其余动作照样执行。有统一声明时取
-// 统一的那份，同一个群里对谁都一样。
-func (r *ToolRegistry) residentDefinition(name string) (llm.ToolDefinition, bool) {
-	r.mu.RLock()
-	unified := len(r.declared) != 0
-	declared, ok := r.declaredResident[name]
-	r.mu.RUnlock()
-	if unified {
-		return declared, ok
-	}
-	family, ok := r.familyByName(name)
-	if !ok || len(family.ResidentActions) == 0 {
-		return llm.ToolDefinition{}, false
-	}
-	tool, _ := r.familyTool(name)
-	full, ok := tool.(*toolFamilyTool)
-	if !ok {
-		return llm.ToolDefinition{}, false
-	}
-	kept := &toolFamilyTool{family: full.family, paramAliases: full.paramAliases}
-	for _, member := range full.members {
-		if slices.Contains(family.ResidentActions, member.action) {
-			kept.members = append(kept.members, member)
-		}
-	}
-	if len(kept.members) == 0 {
-		return llm.ToolDefinition{}, false
-	}
-	definition := ToolDefinitionFor(kept)
-	if len(kept.members) < len(full.members) {
-		definition.Description += "\n其余动作见 <tools_catalog> 里的 " + name + "，用 " + ToolsExecuteToolName + " 调用。"
-	}
-	return definition, true
 }
 
 // native 报告是不是主聊天那种：只有 deferred 里的按需，其余直接声明。
@@ -163,30 +106,27 @@ func (l *deferredToolLoader) nativeCatalog() string {
 		if signature == "("+catalogSignatureOverflow+")" {
 			signature = ""
 		}
-		lines = append(lines, "- "+definition.Name+signature+": "+l.nativeCatalogPurpose(definition))
+		lines = append(lines, "- "+definition.Name+signature+": "+nativeCatalogPurpose(definition))
 	}
 	return strings.Join(lines, "\n")
 }
 
-// nativeCatalogPurpose 把工具描述压成目录里的一行。工具族的描述后半段是动作清单，照样列全。
-// 已经直接声明的动作不重复列；浏览器的动作看名字就懂，只给少数几个写说明。
-func (l *deferredToolLoader) nativeCatalogPurpose(definition llm.ToolDefinition) string {
+// nativeCatalogPurpose 把工具描述写成目录里的一行。单个工具的说明放全文：只取第一句时
+// host_access 只剩「谁能用」，能跑脚本、管文件都丢了，模型不知道它有这个能力。名单是
+// 固定的，全放也只有两千来字。工具族的描述后半段是动作清单，照样列全。
+// 沙箱浏览器的动作看名字就懂，只给少数几个写说明。
+func nativeCatalogPurpose(definition llm.ToolDefinition) string {
 	head, actions, family := strings.Cut(definition.Description, familyActionListHeader)
-	purpose := compactCatalogPurpose(head, nativeDeferredPurposeRunes)
+	purpose := strings.TrimSuffix(strings.Join(strings.Fields(head), " "), "。")
 	if !family {
 		return purpose
 	}
-	browser := definition.Name == BrowserToolFamilyName || definition.Name == sandboxBrowserToolName
-	resident := definitionActions(l.resident[definition.Name])
 	var items []string
 	for _, item := range strings.Split(strings.Trim(actions, "\n"), "\n") {
 		action, summary, _ := strings.Cut(strings.TrimPrefix(item, "- "), "：")
-		name, _, _ := strings.Cut(action, "（")
-		if slices.Contains(resident, name) {
-			continue
-		}
-		if browser {
-			action, summary = name, browserActionPurposes[name]
+		if definition.Name == sandboxBrowserToolName {
+			action, _, _ = strings.Cut(action, "（")
+			summary = browserActionPurposes[action]
 		}
 		if summary = compactCatalogPurpose(summary, nativeDeferredActionRunes); summary != "" {
 			action += "：" + summary
@@ -196,15 +136,12 @@ func (l *deferredToolLoader) nativeCatalogPurpose(definition llm.ToolDefinition)
 	return purpose + "。" + toolFamilyActionField + "：" + strings.Join(items, "；")
 }
 
-// filterNative 去掉按需工具的定义，拆开声明的工具族换成只带常用动作的那份，补上取定义和
-// 执行两个入口。
+// filterNative 去掉按需工具的定义，补上取定义和执行两个入口。
 func (l *deferredToolLoader) filterNative(definitions []llm.ToolDefinition) []llm.ToolDefinition {
 	out := make([]llm.ToolDefinition, 0, len(definitions)+2)
 	for _, definition := range definitions {
 		if !l.deferred[definition.Name] {
 			out = append(out, definition)
-		} else if kept, ok := l.resident[definition.Name]; ok {
-			out = append(out, kept)
 		}
 	}
 	return append(out, l.entryDefinitions()...)

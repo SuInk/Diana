@@ -29,8 +29,6 @@ type deferredToolLoader struct {
 	core     map[string]bool
 	// deferred 非 nil 时是主聊天那种用法：只有它列出的按需，见 native_deferred.go。
 	deferred map[string]bool
-	// resident 是 deferred 里拆开声明的工具族：常用动作的定义仍然每步都带。
-	resident map[string]llm.ToolDefinition
 	// shared 为 nil 时所有工具都算公共；见 Config.SharedTools。
 	shared   map[string]bool
 	featured map[string]bool
@@ -287,7 +285,7 @@ func (l *deferredToolLoader) filter(definitions []llm.ToolDefinition) []llm.Tool
 func (l *deferredToolLoader) entryDefinitions() []llm.ToolDefinition {
 	return []llm.ToolDefinition{
 		{Name: ToolsLoadToolName, Description: l.Description(), Parameters: l.InputSchema()},
-		{Name: ToolsExecuteToolName, Description: "执行按需目录里的工具：name 填目录里的名字，input 按目录里括号内的参数签名填（? 结尾的可省）。签名写着“参数多，先 tool_search 取定义”的，先 tool_search 再调。", Parameters: executeInputSchema()},
+		{Name: ToolsExecuteToolName, Description: "执行按需目录里的工具：name 填目录里的名字，input 按目录里括号内的参数签名填（? 结尾的可省）。" + l.unsignedNote() + "，先 tool_search 再调。", Parameters: executeInputSchema()},
 	}
 }
 
@@ -391,7 +389,16 @@ func executeInputSchema() map[string]any {
 func (l *deferredToolLoader) Name() string { return ToolsLoadToolName }
 
 func (l *deferredToolLoader) Description() string {
-	return "取得按需加载的工具的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；只在签名写着参数多、或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。" + l.retentionNote("取过的在本会话后续保留。")
+	return "取得按需加载的工具的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；" + l.unsignedNote() + "，或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。" + l.retentionNote("取过的在本会话后续保留。")
+}
+
+// unsignedNote 说明目录里哪些工具要先取定义，和目录的写法对应：主聊天的目录把放不下的签名
+// 整个省掉，其他任务的目录写着「参数多」。
+func (l *deferredToolLoader) unsignedNote() string {
+	if l.native() {
+		return "没写括号的"
+	}
+	return "签名写着“参数多，先 tool_search 取定义”的"
 }
 
 // retentionNote 只在会把已加载工具记进会话时说明会保留；主聊天不记。
