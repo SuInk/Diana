@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -509,6 +510,59 @@ func TestModelRoutingRegistryBackgroundMemory(t *testing.T) {
 		})
 		if err != nil || got != want {
 			t.Fatalf("memory=%s err=%v want=%s", got, err, want)
+		}
+	}
+}
+
+// 做梦巩固和记忆抽取、归纳一样用后台生成那一档，没配后台时跟随对话，单独指定的优先。
+// 带注册表和只有配置工厂两条路径各判一遍。
+func TestModelRoutingMemoryDreamUsesBackground(t *testing.T) {
+	chat, background, dedicated := ModelRole{ProfileID: "a", Model: "m"}, ModelRole{ProfileID: "b", Model: "m"}, ModelRole{ProfileID: "c", Model: "m"}
+	both := map[string]ModelRole{"chat": chat, "background": background}
+	for _, tc := range []struct {
+		name    string
+		purpose string
+		roles   map[string]ModelRole
+		// memoryGroup 为真时 d 放进历史的 memory 分组。
+		memoryGroup bool
+		want        string
+	}{
+		{"做梦跟后台", PurposeMemoryDream, both, false, "b"},
+		{"配了后台时做梦不落到 memory 分组", PurposeMemoryDream, both, true, "b"},
+		{"没配后台时做梦跟随对话", PurposeMemoryDream, map[string]ModelRole{"chat": chat}, false, "a"},
+		{"单独指定的做梦模型优先", PurposeMemoryDream, map[string]ModelRole{"chat": chat, "background": background, PurposeMemoryDream: dedicated}, true, "c"},
+		{"记忆抽取跟后台", PurposeMemoryExtract, both, true, "b"},
+		{"阶段摘要跟后台", PurposeMemorySummary, both, true, "b"},
+		{"没配后台时记忆抽取用 memory 分组", PurposeMemoryExtract, map[string]ModelRole{"chat": chat}, true, "d"},
+		{"新词查证跟后台", "slang_research", both, false, "b"},
+		{"主动聊新闻跟后台", "proactive_news", both, false, "b"},
+	} {
+		for _, path := range []string{"registry", "factory"} {
+			t.Run(tc.name+"/"+path, func(t *testing.T) {
+				r, _, _ := routingTestRuntime(t, chat)
+				r.SetProfiles(ProfileSet{Profiles: []BotConfig{{ID: "bot", ModelRoles: tc.roles}}})
+				if tc.memoryGroup {
+					r.llmStore.(*stubLLMProfileStore).set.Profiles[3].Group = "memory"
+				}
+				if path == "factory" {
+					r.SetLLMProviderRegistry(nil)
+					r.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
+						id := strings.TrimSuffix(strings.TrimPrefix(cfg.BaseURL, "https://"), ".invalid")
+						return &capturingLLMProvider{reply: id}, nil
+					})
+				}
+				ctx := withLLMUsagePurpose(context.Background(), tc.purpose)
+				got, err := r.runLLMMemoryProvider(ctx, func(provider LLMProvider) (string, error) {
+					response, err := provider.Generate(ctx, llm.GenerateRequest{})
+					if err != nil {
+						return "", err
+					}
+					return response.Text, nil
+				})
+				if err != nil || got != tc.want {
+					t.Fatalf("%s selected %q err=%v, want %q", tc.purpose, got, err, tc.want)
+				}
+			})
 		}
 	}
 }

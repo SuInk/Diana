@@ -1383,25 +1383,6 @@ func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFu
 	if registry != nil && store != nil {
 		set := store.Profiles().WithDefaults()
 		purpose := llmUsagePurposeFromContext(ctx)
-		if ModelBindingGroupOf(purpose) == llm.GroupChat {
-			profiles, err := r.scheduledRoleProfiles(ctx, purpose, set, llm.GroupChat, roles)
-			if err != nil {
-				return "", err
-			}
-			if len(profiles) == 0 {
-				profiles = llmProfilesInGroup(set, llm.GroupChat)
-			}
-			if len(profiles) > 0 {
-				provider, err := newRegistryFailoverLLMProvider(registry, profiles, true, len(profiles) > 1)
-				if err != nil {
-					return "", err
-				}
-				provider.report = r.reportLLMEvent
-				provider.cooldowns = &r.llmCooldowns
-				provider.recoveryPolicy = r.modelRecoveryPolicyForContext(ctx, llm.GroupChat)
-				return run(provider)
-			}
-		}
 		_, backgroundBound := roles[llm.GroupBackground]
 		_, purposeBound := roles[purpose]
 		if purposeBound || (backgroundBound && ModelBindingGroupOf(purpose) == llm.GroupBackground) {
@@ -1479,18 +1460,6 @@ func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFu
 	if cfgFactory != nil && store != nil {
 		set := store.Profiles().WithDefaults()
 		purpose := llmUsagePurposeFromContext(ctx)
-		if ModelBindingGroupOf(purpose) == llm.GroupChat {
-			profiles, roleErr := r.scheduledRoleProfiles(ctx, purpose, set, llm.GroupChat, roles)
-			if roleErr != nil {
-				return "", roleErr
-			}
-			if len(profiles) == 0 {
-				profiles = llmProfilesInGroup(set, llm.GroupChat)
-			}
-			if len(profiles) > 0 {
-				return r.runLLMProviderProfileAttempts(ctx, profiles, cfgFactory, true, run)
-			}
-		}
 		// 显式指定后台生成后，记忆任务也使用这份绑定及其调度策略。
 		// 未配置时保留历史 memory 分组和后台生成兜底顺序。
 		_, backgroundBound := roles[llm.GroupBackground]
