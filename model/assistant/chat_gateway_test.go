@@ -77,9 +77,9 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "晚上好呀",
 		},
 		{
-			name: "chatluna message tags split into bubbles",
-			in:   "<message>诶……这个嘛</message><message>这我就不知道了（）</message>",
-			want: "诶……这个嘛" + notificationSplitMarker + "这我就不知道了（）",
+			name: "adjacent message elements produce separate bubbles",
+			in:   "<message>快看窗外</message><message>云缝里有彩虹</message>",
+			want: "快看窗外" + notificationSplitMarker + "云缝里有彩虹",
 		},
 		{
 			name: "blank lines split into bubbles for plain text",

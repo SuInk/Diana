@@ -344,7 +344,7 @@ func optionalChatIn(event MessageEvent, cfg BotConfig, supplements []proactiveRe
 }
 
 const chatInTurnStatus = `<chat_in>
-并非每一条消息都需要回复。这轮是你在旁听，先按时间看图和连发，弄清谁在跟谁说话。
+先听大家聊。把连续发来的图和文字按顺序连起来看，分清发言人和他想找的人，再决定要不要加入。
 别人之间的问答、截图里的题目，留给他们。你刚说过而大家没接你的话，也别追着补。只有复述、泛夸或硬凑的梗就用 <silent reason="..."/>。
 真想插一句，就抓住眼前一个细节，说一句自己的反应。有人拿实际结果回应前面的说法时，留意两者的反差。直接问你的正常答。
 </chat_in>`
@@ -370,9 +370,7 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	if !event.carryOverSet {
 		earlier = pendingEarlierMessages(history, event, pendingEarlierMessagesLimit, cfg)
 	}
-	// 纯表情包不算等你回答的话：照 chatluna「一般不要对别人发的表情包进行回复」，
-	// 规则写在 <rules> 里。算进来会让模型去「回答」表情包，2026-12-08 生产上回了
-	// 「被捏脸的猫猫好可怜」「脸都捏扁了还一脸认命」。
+	// 表情回应不产生待答事项，避免连发承接时逐张解说。
 	earlier = slices.DeleteFunc(slices.Clone(earlier), stickerReactionOnly)
 	if len(earlier) == 0 {
 		return ""
