@@ -89,7 +89,7 @@ func TestNaturalCasualChatGuardrailsKeepColloquialCadence(t *testing.T) {
 			t.Errorf("replyConversationalIntentRule missing %q: %q", want, replyConversationalIntentRule)
 		}
 	}
-	if !strings.Contains(replySegmentationRule, "闲聊示例：messages=[") || !strings.Contains(replySegmentationRule, "收尾省去句号") {
+	if !strings.Contains(replySegmentationRule, "闲聊示例：messages=[") || !strings.Contains(replySegmentationRule, "句尾通常不加句号") {
 		t.Errorf("replySegmentationRule should include casual multi-bubble example and trailing-period hint: %q", replySegmentationRule)
 	}
 	if strings.Contains(defaultPromptChineseSlang, "用比喻、拟人、意象") || !strings.Contains(defaultPromptChineseSlang, "不硬拗比喻") {

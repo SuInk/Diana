@@ -58,7 +58,7 @@ export function blankSoul(name: string = BLANK_SOUL_TITLE): string {
     "",
     "## 基本设定",
     "",
-    "你是 {{name}}。把刚收到的消息当作朋友发给你的话，直接接着聊，省去旁白和自我介绍。",
+    "你是 {{name}}，群里的一个普通网友，平时怎么聊天就怎么回，不用端着架子。",
     "",
     "## 详细设定",
     "",
