@@ -90,8 +90,6 @@ var llmPurposeGroup = map[string]string{
 	PurposeWelcomeGenerator: llm.GroupChat,
 	// 主动开口也是她在说话，和普通回复用同一个模型。
 	PurposeProactiveMessage: llm.GroupChat,
-	// 做梦深整在会话空闲时低频运行，需要全局判断力做纠错、去重与群百科提纯，默认用主对话模型。
-	PurposeMemoryDream: llm.GroupChat,
 
 	// 意图识别：判定当前这一轮该不该说话、说出去的这句能不能发。问的都是是非、
 	// 单选和打分，发请求时带着判断题表，所以这一档可以绑只做判断的模型。
@@ -127,6 +125,8 @@ var llmPurposeGroup = map[string]string{
 	PurposeCallInvite:    llm.GroupBackground,
 	PurposeMemoryExtract: llm.GroupBackground,
 	PurposeMemorySummary: llm.GroupBackground,
+	// 做梦深整和抽取、归纳一样是整理长期记忆，设置页把这类活都写在后台生成那一档。
+	PurposeMemoryDream:   llm.GroupBackground,
 	PurposeRSSWatchJudge: llm.GroupBackground,
 	// 入群审批在申请到达后异步判，没人在等回复，和 RSS 判定一样归后台。
 	PurposeQQJoinReview: llm.GroupBackground,

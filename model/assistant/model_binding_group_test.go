@@ -73,7 +73,7 @@ func TestGroupKeysAreBindable(t *testing.T) {
 
 // 归属关系要能回答「不单独配的话跟着谁」，界面靠它写提示。
 func TestBackgroundPurposesReportTheirGroup(t *testing.T) {
-	for _, purpose := range []string{PurposeMemoryExtract, PurposeMemorySummary} {
+	for _, purpose := range []string{PurposeMemoryExtract, PurposeMemorySummary, PurposeMemoryDream} {
 		if got := ModelBindingGroupOf(purpose); got != llm.GroupBackground {
 			t.Fatalf("%s 归属 = %q", purpose, got)
 		}

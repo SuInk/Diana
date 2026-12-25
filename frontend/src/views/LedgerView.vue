@@ -200,7 +200,7 @@
     <Modal v-if="dreamModalOpen" title="立即触发做梦（离线记忆巩固）" @close="dreamModalOpen = false">
       <form class="stack" style="gap: 14px" @submit.prevent="submitDreamNow">
         <p class="muted" style="margin: 0; font-size: 13px; line-height: 1.6">
-          做梦会调用主对话模型通读所选会话的近期对话与现有记忆，一次性执行<strong>辟谣纠错、重复记忆合并、群公共词条提纯、人员画像晋升、阶段摘要与群说话风格刷新</strong>，并将完整明细写入账本。
+          做梦会调用「后台生成」那一档的模型通读所选会话的近期对话与现有记忆，一次性执行<strong>辟谣纠错、重复记忆合并、群公共词条提纯、人员画像晋升、阶段摘要与群说话风格刷新</strong>，并将完整明细写入账本。
         </p>
 
         <div v-if="dreamTargets.length > 0" class="field">
