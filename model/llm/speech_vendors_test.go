@@ -169,6 +169,21 @@ func TestMiMoSpeechAndTranscription(t *testing.T) {
 		}
 		payload := decodeJSONBody(t, body)
 		messages := payload["messages"].([]any)
+		if payload["model"] == "mimo-chat" {
+			if len(messages) != 2 || messages[0].(map[string]any)["role"] != "system" ||
+				!strings.Contains(messages[0].(map[string]any)["content"].(string), "verbatim") {
+				t.Errorf("expected transcript guidance: %v", messages)
+				return
+			}
+			user := messages[1].(map[string]any)
+			parts := user["content"].([]any)
+			if user["role"] != "user" || len(parts) != 2 || parts[0].(map[string]any)["type"] != "input_audio" ||
+				!strings.Contains(parts[1].(map[string]any)["text"].(string), "language spoken") {
+				t.Errorf("expected audio and original-language instruction: %v", user)
+			}
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"下午好"}}]}`))
+			return
+		}
 		if payload["model"] == "mimo-v2.5-asr" {
 			content := messages[0].(map[string]any)["content"].([]any)[0].(map[string]any)
 			data := content["input_audio"].(map[string]any)["data"].(string)
@@ -193,6 +208,10 @@ func TestMiMoSpeechAndTranscription(t *testing.T) {
 	text, err := TranscribeAudio(context.Background(), cfg, TranscriptionRequest{API: SpeechAPIMiMo, Audio: []byte("RIFF")})
 	if err != nil || text.Text != "你好世界" || text.Model != "mimo-v2.5-asr" {
 		t.Fatalf("text=%#v err=%v", text, err)
+	}
+	text, err = TranscribeAudio(context.Background(), cfg, TranscriptionRequest{API: SpeechAPIMiMo, Model: "mimo-chat", Audio: []byte("RIFF")})
+	if err != nil || text.Text != "下午好" {
+		t.Fatalf("non-ASR transcription = %#v, err = %v", text, err)
 	}
 }
 

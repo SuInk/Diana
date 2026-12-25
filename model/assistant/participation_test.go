@@ -169,7 +169,7 @@ func TestParticipationPromptPinsBareImagesLow(t *testing.T) {
 	for _, want := range []string{
 		"只有图片或表情包、没文字也没明确提问的消息",
 		"chat_in 不超过 0.20",
-		"一般不要对别人发的表情包回复",
+		"单发表情包算作对上文的反应",
 		"没人问本人时不要主动回答梗图或普通截图里自带的问题",
 		"机器人刚要求该发送者发图而这就是那张图",
 		"随图文字明确在向全群提问求助",
