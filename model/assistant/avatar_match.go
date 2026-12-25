@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SuInk/diana/internal/upright"
 )
 
 const (
@@ -222,7 +224,7 @@ func firstStillImageSegment(segments []MessageSegment) (MessageSegment, bool) {
 }
 
 func avatarFingerprint(body []byte) ([]float64, error) {
-	decoded, _, err := image.Decode(bytes.NewReader(body))
+	decoded, _, err := upright.Decode(body)
 	if err != nil {
 		return nil, err
 	}

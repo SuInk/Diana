@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuInk/diana/internal/upright"
 	"github.com/SuInk/diana/model/assistant"
 	"github.com/SuInk/diana/model/storage"
 
@@ -310,7 +311,7 @@ func (h *BotHandler) writeEventImage(c *gin.Context, segment assistant.MessageSe
 const eventImageThumbnailMaxDimension = 192
 
 func eventImageThumbnail(body []byte) ([]byte, string, error) {
-	source, _, err := image.Decode(bytes.NewReader(body))
+	source, _, err := upright.Decode(body)
 	if err != nil {
 		return nil, "", err
 	}

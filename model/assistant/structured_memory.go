@@ -87,6 +87,9 @@ type MemoryCandidate struct {
 	// 用指针是为了区分「模型没标」和「模型标了 0」：前者归到最新那条，后者是
 	// 真的指向批次里第一条。
 	SourceIndex *int `json:"source_index,omitempty"`
+	// ObsoleteKeys 是这条合并后该淘汰的旧键，只由做梦的合并操作填写。存储层在同一个
+	// 事务里先写新记忆，写成了才让它们失效；新记忆没写成，旧的一条都不动。
+	ObsoleteKeys []string `json:"-"`
 }
 
 // StructuredMemoryItem is a derived view over immutable message events.

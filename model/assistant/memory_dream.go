@@ -873,6 +873,15 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				PreviousContent: prev.Content, Reason: strings.TrimSpace(op.Reason),
 			})
 		case "merge", "correct", "upsert", "public_wiki":
+			// 没给内容就写不成新记忆，整条作废，旧记忆和账本都不动。
+			if strings.TrimSpace(op.Key) == "" || strings.TrimSpace(op.Content) == "" {
+				log.Printf("diana dream op skipped, empty key or content: session=%s action=%s key=%s", session, action, op.Key)
+				continue
+			}
+			var obsoleteKeys []string
+			if action == "merge" {
+				obsoleteKeys = op.ObsoleteKeys
+			}
 			vis := firstMemoryVisibility(op.Visibility, MemoryVisibilitySession)
 			sensitive := op.Sensitive
 			kind := firstMemoryKind(op.Kind, MemoryKindFact)
@@ -895,6 +904,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				Visibility:    vis,
 				Sensitive:     sensitive,
 				RetentionDays: op.RetentionDays,
+				ObsoleteKeys:  obsoleteKeys,
 			})
 			ledgerAction := "added"
 			switch {
@@ -917,27 +927,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				Content: strings.TrimSpace(op.Content), PreviousContent: prev.Content,
 				Reason: strings.TrimSpace(op.Reason),
 			})
-			if action == "merge" {
-				for _, oldKey := range op.ObsoleteKeys {
-					oldKey = strings.TrimSpace(oldKey)
-					if oldKey == "" || strings.EqualFold(oldKey, op.Key) {
-						continue
-					}
-					bySubject[subjectID] = append(bySubject[subjectID], MemoryCandidate{
-						Action:     MemoryActionForget,
-						Key:        oldKey,
-						Kind:       kind,
-						Topic:      firstNonEmpty(op.Topic, "同义合并淘汰"),
-						SourceType: MemorySourceInferred,
-						Confidence: 1,
-						Importance: 0.5,
-						Visibility: vis,
-					})
-					if obsoletePrev, ok := existingByKey[subjectID+"\x00"+normalizeLedgerKeyHint(oldKey)]; ok && obsoletePrev.Content != "" {
-						forgottenNeedles = append(forgottenNeedles, obsoletePrev.Content)
-					}
-				}
-			}
 		}
 	}
 

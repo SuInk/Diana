@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/SuInk/diana/internal/upright"
 	golangdraw "golang.org/x/image/draw"
 )
 
@@ -73,7 +74,7 @@ func stickerSendPath(path, hash string, longEdge int) string {
 }
 
 func resizeStickerForSend(body []byte, longEdge int) ([]byte, error) {
-	decoded, _, err := image.Decode(bytes.NewReader(body))
+	decoded, _, err := upright.Decode(body)
 	if err != nil {
 		return nil, fmt.Errorf("decode sticker: %w", err)
 	}
