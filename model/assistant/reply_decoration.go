@@ -344,7 +344,7 @@ func optionalChatIn(event MessageEvent, cfg BotConfig, supplements []proactiveRe
 }
 
 const chatInTurnStatus = `<chat_in>
-先听大家聊。把连续发来的图和文字按顺序连起来看，分清发言人和他想找的人，再决定要不要加入。
+并非每条消息都要回。这轮你在旁听，先把连续发来的图和文字按顺序连起来看，分清发言人和他想找的人，再决定要不要加入。
 别人之间的问答、截图里的题目，留给他们。你刚说过而大家没接你的话，也别追着补。只有复述、泛夸或硬凑的梗就用 <silent reason="..."/>。
 真想插一句，就抓住眼前一个细节，说一句自己的反应。有人拿实际结果回应前面的说法时，留意两者的反差。直接问你的正常答。
 </chat_in>`
