@@ -86,7 +86,7 @@
               <Redo2 :size="14" aria-hidden="true" />
               重做
             </button>
-            <button v-if="savable" class="btn primary small" type="button" :disabled="!dirty || saving" :title="dirty ? '只保存人设，其他配置不动' : '人设没有未保存的修改'" @click="emit('save')">
+            <button v-if="savable" class="btn primary small" type="button" :disabled="!dirty || saving || busy" :title="dirty ? '保存人设并应用到当前机器人' : '人设没有未保存的修改'" @click="requestSave">
               <Save :size="14" aria-hidden="true" />
               保存人设
             </button>
@@ -124,6 +124,46 @@
         </details>
       </div>
     </div>
+
+    <Modal v-if="saveDialogOpen" title="保存人设" initial-focus="#soul-save-name" @close="saveDialogOpen = false">
+      <form id="soul-save-form" class="stack" @submit.prevent="confirmSaveToLibrary">
+        <div class="field">
+          <label for="soul-save-name">人设名称</label>
+          <input
+            id="soul-save-name"
+            v-model.trim="saveDialogName"
+            class="input"
+            maxlength="40"
+            placeholder="例如 值班助理"
+            :disabled="busy || saving"
+          />
+          <span class="hint">{{ saveDialogHint }}</span>
+        </div>
+        <p v-if="length > SOUL_MAX_CHARS" class="hint err-text">
+          当前正文 {{ length }} 字，超过人设库上限 {{ SOUL_MAX_CHARS }} 字；可删减后再存入人设库，或选择「仅保存到当前机器人」。
+        </p>
+      </form>
+      <template #footer>
+        <div class="row-between" style="width: 100%; gap: 8px; flex-wrap: wrap;">
+          <button class="btn ghost small" type="button" :disabled="busy || saving" @click="confirmSaveBotOnly">
+            仅保存到当前机器人
+          </button>
+          <div class="cluster">
+            <button class="btn ghost small" type="button" :disabled="busy || saving" @click="saveDialogOpen = false">
+              取消
+            </button>
+            <button
+              class="btn primary small"
+              type="submit"
+              form="soul-save-form"
+              :disabled="busy || saving || !saveDialogName || length > SOUL_MAX_CHARS"
+            >
+              {{ saveDialogTarget ? "覆盖并应用" : "存入人设库并应用" }}
+            </button>
+          </div>
+        </div>
+      </template>
+    </Modal>
   </section>
 </template>
 
@@ -131,6 +171,7 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { BookOpen, Check, Download, FilePlus, Redo2, Save, Sparkles, Trash2, Undo2, Upload, X } from "@lucide/vue";
 import { deletePersona, importCharacterCard, importPersonaSource, listPersonas, savePersona, type Persona, type WorldBookNode } from "../api";
+import Modal from "./Modal.vue";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import { BLANK_SOUL_TITLE, blankSoul, matchingPersona, soulFileName, soulLength, soulTitle, SOUL_MAX_CHARS, SOUL_WARN_CHARS, unusedPersonaName } from "../lib/soul-library";
@@ -183,6 +224,7 @@ const emit = defineEmits<{
 const personas = ref<Persona[]>([]);
 const loaded = ref(false);
 const busy = ref(false);
+const lastUserPersonaName = ref("");
 // 打字、套用人设、AI 改写都记在这一条线上，撤销和重做可以连着退、连着进。
 const history = ref(createTextHistory(props.modelValue));
 
@@ -213,6 +255,10 @@ async function load(): Promise<void> {
 watch(
   () => [props.historyKey, props.modelValue] as const,
   ([key, text], [previousKey]) => {
+    if (key !== previousKey) {
+      lastUserPersonaName.value = "";
+      saveDialogOpen.value = false;
+    }
     if (key === previousKey && text === history.value.current) return;
     if (key === previousKey && text.trim() === history.value.current.trim()) {
       history.value.current = text;
@@ -280,7 +326,61 @@ async function apply(persona: Persona): Promise<void> {
     });
     if (!ok) return;
   }
+  lastUserPersonaName.value = persona.builtin ? "" : persona.name;
   replace(next);
+}
+
+// ── 保存人设（改过或新写的弹窗存入人设库并应用到当前机器人） ──
+const saveDialogOpen = ref(false);
+const saveDialogName = ref("");
+const saveDialogTarget = computed(() => userPersonas.value.find((persona) => persona.name === saveDialogName.value));
+const saveDialogResolvedName = computed(() => {
+  const name = saveDialogName.value.trim();
+  if (!name) return "";
+  return saveDialogTarget.value ? name : unusedPersonaName(name, personas.value);
+});
+const saveDialogHint = computed(() => {
+  const name = saveDialogName.value.trim();
+  if (!name) return "起个名字存入「我的人设库」，并同步应用到当前机器人。";
+  if (saveDialogTarget.value) return `将覆盖人设库里的「${name}」，并同步应用到当前机器人。`;
+  const resolved = saveDialogResolvedName.value;
+  if (resolved !== name) return `「${name}」与内置人设重名（只读），将另存为「${resolved}」，并同步应用到当前机器人。`;
+  return `将存入人设库「${name}」，并同步应用到当前机器人。`;
+});
+
+function requestSave(): void {
+  if (!props.dirty || props.saving || busy.value) return;
+  // 空正文（恢复默认）或已经和人设库某一份一字不差时，直接保存到机器人即可。
+  if (!props.modelValue.trim() || activePersona.value) {
+    emit("save");
+    return;
+  }
+  saveDialogName.value = lastUserPersonaName.value || soulTitle(props.modelValue) || props.fallbackName.trim();
+  saveDialogOpen.value = true;
+}
+
+function confirmSaveBotOnly(): void {
+  saveDialogOpen.value = false;
+  emit("save");
+}
+
+async function confirmSaveToLibrary(): Promise<void> {
+  const name = saveDialogName.value.trim();
+  if (!name || !props.modelValue.trim() || length.value > SOUL_MAX_CHARS || busy.value || props.saving) return;
+  const target = saveDialogTarget.value;
+  const savedName = saveDialogResolvedName.value;
+  busy.value = true;
+  try {
+    const response = await savePersona({ ...(target ? { id: target.id } : {}), name: savedName, system_prompt: props.modelValue });
+    personas.value = response.personas ?? personas.value;
+    lastUserPersonaName.value = savedName;
+    saveDialogOpen.value = false;
+    emit("save");
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "存入人设库失败");
+  } finally {
+    busy.value = false;
+  }
 }
 
 // 新建：换成空白模板并选中标题，直接打字就是起名。没存的正文照样先问一句。
