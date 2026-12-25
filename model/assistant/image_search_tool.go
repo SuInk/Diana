@@ -280,18 +280,12 @@ func (t *dianaImageSearchTool) selectGeminiGroundingClient() (LLMProvider, strin
 		candidates = append(candidates, candidate{profile: p, model: m})
 	}
 
-	// 1. 优先看当前机器人已配的 vision / chat 角色及其 fallbacks 里的 Gemini 模型。
-	for _, roleKey := range []string{llm.GroupVision, llm.GroupChat} {
-		role, ok := cfg.ModelRoles[roleKey]
-		if !ok {
-			continue
-		}
-		addCandidate(role.ProfileID, role.Model)
-		for _, fb := range role.Fallbacks {
-			if fb.Disabled {
-				continue
+	// 1. 优先看当前机器人已配的 vision / chat 角色及其 fallbacks 里的 Gemini 模型，停用的跳过。
+	for _, group := range []string{llm.GroupVision, llm.GroupChat} {
+		for _, route := range modelRoleRouteList(cfg.ModelRoles[modelRoleKeyForGroup(group)]) {
+			if !route.Disabled {
+				addCandidate(route.ProfileID, route.Model)
 			}
-			addCandidate(fb.ProfileID, fb.Model)
 		}
 	}
 	// 2. 其次扫描所有已配置的 Gemini Profile（优先带默认或可用多模态模型）。

@@ -300,6 +300,42 @@ func TestImageSearchToolSelectsGeminiGroundingAndCaches(t *testing.T) {
 	}
 }
 
+// 识图挑 Gemini 时先用机器人自己配的视觉、对话模型，都没有才扫其他 Gemini 配置。
+// 对话那一档在 model_roles 里的键是 chat，以前按 default 找，配了也用不上。
+func TestImageSearchPrefersConfiguredGeminiRoles(t *testing.T) {
+	gemini := func(id, model string) llm.Profile {
+		return llm.Profile{ID: id, Name: id, Config: llm.ProviderConfig{Provider: llm.ProviderGemini, APIKey: "test-key", Model: model}}
+	}
+	store := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{
+		gemini("other", "gemini-other"), gemini("chat", "gemini-chat"), gemini("vision", "gemini-vision"),
+	}}}
+	chat := ModelRole{ProfileID: "chat", Model: "gemini-chat"}
+	vision := ModelRole{ProfileID: "vision", Model: "gemini-vision"}
+	disabled := func(role ModelRole, fallbacks ...ModelRole) ModelRole {
+		role.Disabled, role.Fallbacks = true, fallbacks
+		return role
+	}
+	for name, tc := range map[string]struct {
+		roles map[string]ModelRole
+		want  string
+	}{
+		"没配角色时扫第一个 Gemini": {nil, "gemini-other"},
+		"用对话模型":            {map[string]ModelRole{"chat": chat}, "gemini-chat"},
+		"视觉模型优先于对话模型":      {map[string]ModelRole{"chat": chat, "vision": vision}, "gemini-vision"},
+		"停用的视觉模型跳过":        {map[string]ModelRole{"chat": chat, "vision": disabled(vision)}, "gemini-chat"},
+		"停用的对话主模型换后备":      {map[string]ModelRole{"chat": disabled(chat, vision)}, "gemini-vision"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := NewRuntime(BotConfig{BotAccount: "10000", ModelRoles: tc.roles}, nilChannel{}, NewPluginManager(), store, nil, nil, nil)
+			rt.SetLLMProviderConfigFactory(func(llm.ProviderConfig) (LLMProvider, error) { return &fakeGeminiGroundingProvider{}, nil })
+			_, model, ok := newDianaImageSearchTool(rt, MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "22222"}).selectGeminiGroundingClient()
+			if !ok || model != tc.want {
+				t.Fatalf("选中 %q（ok=%v），应为 %q", model, ok, tc.want)
+			}
+		})
+	}
+}
+
 func TestMemoryCueFiltersNoiseStopTermsAndFieldNameLabel(t *testing.T) {
 	now := time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC)
 	store := &testStructuredMemoryStore{
