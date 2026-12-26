@@ -13,6 +13,8 @@ const profile = {
 
 test("model test chooses across the deduplicated configured model list", () => {
   assert.deepEqual(testModelIDs(profile), ["default-model", "second-model", "third-model"]);
+  assert.deepEqual(testModelIDs({ ...profile, model: "third-model" }), ["default-model", "second-model", "third-model"]);
+  assert.deepEqual(testModelIDs({ ...profile, model: "local" }), ["default-model", "second-model", "third-model", "local"]);
   assert.equal(randomTestModel(profile, () => 0), "default-model");
   assert.equal(randomTestModel(profile, () => 0.5), "second-model");
   assert.equal(randomTestModel(profile, () => 0.999), "third-model");

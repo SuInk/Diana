@@ -4162,7 +4162,7 @@ function setModelRouteEditorChannel(value: string): void {
   delete draft.model_id;
   if (value.startsWith(GROUP_PREFIX)) draft.group = value.slice(GROUP_PREFIX.length);
   else draft.profile_id = value;
-  const options = modelOptionsFor(editor.role, draft);
+  const options = modelOptionsFor(editor.role, draft, "compatibility");
   if (!options.some((option) => option.value === draft.model)) draft.model = options[0]?.value ?? "";
   modelRouteEditorError.value = "";
 }
@@ -4437,7 +4437,7 @@ function setPersonaChannel(value: string): void {
     ? { group: value.slice(GROUP_PREFIX.length), model }
     : { profile_id: value, model };
   // 换了提供商之后原来那个模型多半不在这一家里，就近挑一个能用的，别留着一个报错的组合。
-  const options = personaModelOptions.value.filter((option) => option.value);
+  const options = modelOptionsFor("chat", personaRoute.value, "compatibility").filter((option) => option.value);
   if (!options.some((option) => option.value === model)) {
     setPersonaModel(options[0]?.value ?? "");
   }
@@ -4492,6 +4492,7 @@ function llmProviderLabel(provider: LLMConfig["provider"], apiStyle?: LLMConfig[
 }
 
 type ModelCompatibility = "compatible" | "unknown" | "incompatible";
+type ModelOrder = "provider" | "compatibility";
 
 function normalizedModalities(values?: string[]): string[] {
   return [...new Set((values ?? []).map((value) => value.trim().toLowerCase()).filter(Boolean))];
@@ -4536,7 +4537,7 @@ function modelCompatibility(model: LLMModelInfo, role: RoleKey): ModelCompatibil
   if (role === "image") {
     return !outputKnown ? "unknown" : output.has("image") ? "compatible" : "incompatible";
   }
-  // 模型目录很少给音视频模型标模态：标了对上就排前面，对不上也不藏，
+  // 模型目录很少给音视频模型标模态：标了对上就优先选用，对不上也不藏，
   // 自建 TTS/STT 服务的模型名五花八门，藏了就没法选。
   if (role === "tts") return output.has("audio") ? "compatible" : "unknown";
   if (role === "stt") return input.has("audio") ? "compatible" : "unknown";
@@ -4576,9 +4577,7 @@ function modelHint(model: LLMModelInfo, compatibility: ModelCompatibility, prefi
 }
 
 function modelsForRole(profile: LLMConfig, role: RoleKey, _current?: RoleRoute): { model: LLMModelInfo; compatibility: ModelCompatibility }[] {
-  return profileModels(profile)
-    .map((model) => ({ model, compatibility: modelCompatibility(model, role) }))
-    .sort((a, b) => compatibilityRank(a.compatibility) - compatibilityRank(b.compatibility));
+  return profileModels(profile).map((model) => ({ model, compatibility: modelCompatibility(model, role) }));
 }
 
 function channelGroups(): { name: string; count: number }[] {
@@ -4694,7 +4693,7 @@ function selectedRoleProfiles(role: RoleKey, selection: RoleRoute | undefined = 
 // 带出对应 Provider——不必先在左边选一次再回来选模型。
 const MODEL_PAIR_SEP = "::";
 
-function crossProviderModelOptions(role: RoleKey): AppSelectOption[] {
+function crossProviderModelOptions(role: RoleKey, order: ModelOrder = "provider"): AppSelectOption[] {
   const options: AppSelectOption[] = [];
   const candidates: { option: AppSelectOption; compatibility: ModelCompatibility }[] = [];
   for (const channel of roleChannels(role)) {
@@ -4710,17 +4709,18 @@ function crossProviderModelOptions(role: RoleKey): AppSelectOption[] {
       });
     }
   }
-  candidates.sort((a, b) => compatibilityRank(a.compatibility) - compatibilityRank(b.compatibility));
+  if (order === "compatibility") candidates.sort((a, b) => compatibilityRank(a.compatibility) - compatibilityRank(b.compatibility));
   options.push(...candidates.map(({ option }) => option));
   return options;
 }
 
-function modelOptionsFor(role: RoleKey, selection: RoleRoute | undefined = roleForm.value[role]): AppSelectOption[] {
+// 下拉沿用提供商清单顺序。仅在切换提供商需要自动选模型时，按用途匹配度优先。
+function modelOptionsFor(role: RoleKey, selection: RoleRoute | undefined = roleForm.value[role], order: ModelOrder = "provider"): AppSelectOption[] {
   // 跟随对话时模型由对话那一档决定，这里没有可选项。
   if (selection?.follow_chat) return [];
   const profiles = selectedRoleProfiles(role, selection);
   if (profiles.length === 0) {
-    return crossProviderModelOptions(role);
+    return crossProviderModelOptions(role, order);
   }
   const models = new Map<string, { model: LLMModelInfo; compatibility: ModelCompatibility }>();
   for (const profile of profiles) {
@@ -4739,9 +4739,8 @@ function modelOptionsFor(role: RoleKey, selection: RoleRoute | undefined = roleF
     }
   }
   const options: AppSelectOption[] = [];
-	const candidates = [...models.values()].sort(
-    (a, b) => compatibilityRank(a.compatibility) - compatibilityRank(b.compatibility)
-  );
+  const candidates = [...models.values()];
+  if (order === "compatibility") candidates.sort((a, b) => compatibilityRank(a.compatibility) - compatibilityRank(b.compatibility));
   for (const { model, compatibility } of candidates) {
     const providers = profiles
       .filter((profile) => profileCanRouteRoleModel(profile, role, model.id))
@@ -4840,7 +4839,7 @@ function setRoleChannel(role: RoleKey, value: string): void {
   } else {
     roleForm.value[role] = { ...routing, params, reasoning_effort, profile_id: value, model, fallbacks };
   }
-  const options = modelOptionsFor(role).filter((option) => option.value !== "");
+  const options = modelOptionsFor(role, roleForm.value[role], "compatibility").filter((option) => option.value !== "");
   if (!roleModelIsSelectable(role, model)) {
     roleForm.value[role]!.model = options.find((option) => roleModelIsSelectable(role, option.value))?.value ?? "";
   }
@@ -4993,7 +4992,7 @@ function setFallbackChannel(role: RoleKey, index: number, value: string): void {
   delete route.model_id;
   if (value.startsWith(GROUP_PREFIX)) route.group = value.slice(GROUP_PREFIX.length);
   else route.profile_id = value;
-  const options = modelOptionsFor(role, route).filter((option) => option.value !== "");
+  const options = modelOptionsFor(role, route, "compatibility").filter((option) => option.value !== "");
   if (!selectedRoleProfiles(role, route).some((profile) => profileCanRouteRoleModel(profile, role, route.model))) {
     route.model = options[0]?.value ?? "";
   }

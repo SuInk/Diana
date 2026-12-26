@@ -75,16 +75,19 @@ test("mismatched capabilities remain selectable in every provider, group and cro
   for (const name of ["normalizedModalities", "mergeModelInfo", "profileModels", "modelCompatibility", "compatibilityRank", "modelCapabilityLabel", "modelHint", "modelsForRole", "llmProviderLabel", "channelGroups", "channelOptionsFor", "selectedRoleProfiles", "profileCanRouteRoleModel", "roleModelIsSelectable", "crossProviderModelOptions", "modelOptionsFor"]) loadFunction(name, context);
   for (const role of ["chat", "vision", "intent", "image", "media_parse", "background"]) {
     const options = context.modelOptionsFor(role, { profile_id: "p" });
-    assert.equal(options.length, 3, role);
+    assert.deepEqual(Array.from(options, option => option.value), ["text", "image", "unknown"], role);
     assert.equal(options.some(option => option.disabled), false);
     const groupOptions = context.modelOptionsFor(role, { group: "pool" });
-    assert.equal(groupOptions.length, 3, role);
-    assert.equal(context.crossProviderModelOptions(role).length, 6, role);
+    assert.deepEqual(Array.from(groupOptions, option => option.value), ["text", "image", "unknown"], role);
+    assert.deepEqual(Array.from(context.crossProviderModelOptions(role), option => option.value),
+      ["p::text", "p::image", "p::unknown", "backup::text", "backup::image", "backup::unknown"], role);
     context.roleForm.value[role] = { profile_id: "p", model: "text" };
     for (const model of models) assert.equal(context.roleModelIsSelectable(role, model.id), true, `${role}/${model.id}`);
     assert.equal(context.profileCanRouteRoleModel(profiles[0], role, "not-configured"), false);
   }
   assert.match(context.modelOptionsFor("vision", { profile_id: "p" }).find(option => option.value === "text").hint, /仍可选择/);
+  assert.equal(context.modelOptionsFor("image", { profile_id: "p" }, "compatibility")[0].value, "image");
+  assert.equal(context.modelOptionsFor("vision", { group: "pool" }, "compatibility")[0].value, "unknown");
 });
 
 test("saving requires an explicit provider and model for each role", async () => {
@@ -166,7 +169,7 @@ test("persona generator picks its own provider and model, defaulting to follow c
     GROUP_PREFIX: "group:",
     MODEL_PAIR_SEP: "::",
     FOLLOW_CHAT: "__follow_chat__",
-    personaModelOptions: { value: [{ value: "m1" }, { value: "m2" }] }
+    modelOptionsFor: () => [{ value: "m1" }, { value: "m2" }]
   });
   const setPersonaChannel = loadFunction("setPersonaChannel", context);
   loadFunction("setPersonaModel", context);
