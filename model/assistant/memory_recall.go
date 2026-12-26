@@ -24,14 +24,16 @@ func (r *Runtime) memoryQueryForEvent(ctx context.Context, event MessageEvent, t
 	if crossGroup {
 		view = r.crossGroupVisibility(ctx, event)
 	}
+	profiles, prefixes := r.crossPlatformMemorySources(event, cfg)
 	return StructuredMemoryQuery{
+		PersonaID: MemoryPersonaID(cfg.SystemPrompt), RecentSpeakerIDs: r.recentMemorySpeakers(event),
 		CrossGroupRestricted: view.restricted, CrossGroupSessions: view.sessions,
 		MentionedSubjectUserIDs: mentioned,
 		SubjectUserID:           event.UserID, LinkedSubjects: r.linkedMemorySubjects(event), Session: sessionKey(event), GroupID: event.GroupID,
 		Text: text, SearchTerms: structuredMemorySearchTerms(text, 48), Now: time.Now(), MaxCandidates: limit,
 		ExcludeKinds:       []MemoryKind{MemoryKindThread},
 		CrossGroup:         crossGroup,
-		GroupSessionPrefix: groupHistorySessionPrefix(event), CrossPlatformGroupPrefixes: r.crossPlatformMemoryPrefixes(event, cfg),
+		GroupSessionPrefix: groupHistorySessionPrefix(event), CrossPlatformGroupPrefixes: prefixes, CrossPlatformProfiles: profiles,
 	}
 }
 

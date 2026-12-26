@@ -182,6 +182,9 @@
         <section>
           <h3 class="detail-section-title">
             <span>长期记忆（{{ structuredMemories.length }} 条）</span>
+            <button class="btn ghost small memory-add" :disabled="!detail.profile.bot_profile_id" @click="memoryEditor = {}">
+              <Plus :size="14" />新增
+            </button>
             <button
               v-if="structuredMemories.length > 0"
               class="btn ghost memory-clear-all"
@@ -199,6 +202,7 @@
                 <strong style="font-size: 13px">{{ memory.topic || memory.entity || "未命名记忆" }}</strong>
                 <span v-if="memory.sensitive" class="badge warn">敏感</span>
                 <span v-if="memory.source_type === 'inferred'" class="badge" title="机器人根据聊天推断，不是本人明说">推断</span>
+                <span v-if="memory.source_message_id?.startsWith('manual:')" class="badge">手动</span>
                 <button
                   class="btn ghost memory-source-toggle"
                   type="button"
@@ -208,6 +212,14 @@
                 >
                   <MessageSquareQuote :size="13" />来源
                 </button>
+                <button
+                  v-if="memory.kind !== 'summary'"
+                  class="btn ghost small memory-edit"
+                  type="button"
+                  :disabled="!detail.profile.bot_profile_id"
+                  :aria-label="`编辑记忆 ${memory.topic}`"
+                  @click="memoryEditor = { memory }"
+                ><Pencil :size="13" />编辑</button>
                 <button
                   class="btn ghost memory-forget"
                   type="button"
@@ -223,7 +235,8 @@
                 置信 {{ formatScore(memory.confidence) }} · 重要度 {{ formatScore(memory.importance) }}
                 <template v-if="memory.source_group_id"> · 群 {{ memory.source_group_id }}</template>
                 <template v-if="memory.source_event_time"> · {{ formatTime(memory.source_event_time) }}</template>
-                <template v-if="memory.expires_at"> · {{ formatTime(memory.expires_at) }} 过期</template>
+                <template v-if="memory.expires_at"> · {{ formatTime(memory.expires_at) }} 到期</template>
+                <template v-else> · 不限期</template>
               </p>
               <div v-if="sourceOpen[memory.id]" class="memory-source">
                 <p v-if="sourceLoading[memory.id]" class="muted memory-source-note">正在读取来源…</p>
@@ -259,7 +272,7 @@
           <EmptyState
             v-else
             title="还没有长期记忆"
-            description="聊天里出现值得长期记住的事实、偏好或长期要求时，才会被单独提炼成一条记进这里；普通问答和寒暄不记。"
+            description="你可以手动新增记忆，机器人也会从聊天里提取值得记住的事。"
           />
         </section>
 
@@ -304,6 +317,13 @@
         </template>
       </template>
     </Modal>
+    <MemoryEditor
+      v-if="memoryEditor && detail"
+      :profile="detail.profile"
+      :memory="memoryEditor.memory"
+      @close="memoryEditor = null"
+      @saved="memorySaved"
+    />
     <Modal v-if="confirmClearMemories && detail" title="清空长期记忆" @close="!clearingMemory && (confirmClearMemories = false)">
       <p>
         清空 {{ detail.profile.display_name || detail.profile.user_id }} 在此机器人下的 {{ structuredMemories.length }} 条长期记忆？
@@ -353,7 +373,7 @@ import BigNumber from "../components/BigNumber.vue";
 import AppSelect from "../components/AppSelect.vue";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { currentView, viewQuery } from "../router";
-import { ChevronDown, ChevronRight, ChevronUp, MessageSquareQuote, Pencil, RefreshCw, Save, Trash2, Unlink } from "@lucide/vue";
+import { ChevronDown, ChevronRight, ChevronUp, MessageSquareQuote, Pencil, Plus, RefreshCw, Save, Trash2, Unlink } from "@lucide/vue";
 import {
   getAssistantUser,
   getAssistantUserMemorySource,
@@ -378,6 +398,7 @@ import { toastError, toastSuccess } from "../lib/toast";
 import EmptyState from "../components/EmptyState.vue";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
+import MemoryEditor from "../components/MemoryEditor.vue";
 import Modal from "../components/Modal.vue";
 
 const PAGE_SIZE = 50;
@@ -404,6 +425,7 @@ const confirmDelete = ref(false);
 const confirmClearMemories = ref(false);
 const confirmForget = ref<UserStructuredMemory | null>(null);
 const clearingMemory = ref(false);
+const memoryEditor = ref<{ memory?: UserStructuredMemory } | null>(null);
 let listRequest = 0;
 
 const noteDraft = ref("");
@@ -440,6 +462,20 @@ async function saveUser(remove = false): Promise<void> {
     toastError(error instanceof Error ? error.message : "保存失败");
   } finally { saving.value = false; }
 }
+async function memorySaved(): Promise<void> {
+  const current = detail.value;
+  memoryEditor.value = null;
+  if (!current) return;
+  toastSuccess("长期记忆已保存");
+  reload();
+  try {
+    const fresh = await getAssistantUser(current.profile.user_id, current.profile.bot_profile_id);
+    if (detail.value === current) detail.value = fresh;
+  } catch {
+    toastError("记忆已保存，重新打开人员详情可查看更新");
+  }
+}
+
 // 清空长期记忆：memoryID 为空是整个清空，给了就只删那一条。
 // 接口要求显式传机器人作用域，这里取详情里那条记录自己的 bot_profile_id，
 // 而不是列表当前的筛选值——筛选可能是「全部机器人」，清空不能靠猜。
@@ -616,6 +652,7 @@ async function unlinkAccount(account: IdentityAccount): Promise<void> {
 }
 
 async function openDetail(user: UserMemoryProfile): Promise<void> {
+  memoryEditor.value = null;
   draft.value = null;
   selected.value = user;
   detail.value = null;
@@ -638,6 +675,7 @@ async function openDetail(user: UserMemoryProfile): Promise<void> {
 function closeDetail(): void {
   if (saving.value || clearingMemory.value) return;
   draft.value = null;
+  memoryEditor.value = null;
   confirmDelete.value = false;
   confirmClearMemories.value = false;
   confirmForget.value = null;
@@ -670,6 +708,7 @@ function memorySourceLabel(source: string): string {
 
 // 换了机器人，画像和记忆都是另一份，列表和详情一起重置。
 watch(botScope, () => {
+  memoryEditor.value = null;
   selected.value = null;
   draft.value = null;
   confirmDelete.value = false;
@@ -750,6 +789,9 @@ onDeactivated(closeDetail);
 }
 
 /* 清空和单条删除都放在不显眼的位置：日常看记忆的人远多于删记忆的人。 */
+.memory-add { margin-left: auto; }
+
+.memory-edit,
 .memory-clear-all {
   font-size: 12px;
   padding: 2px 8px;
@@ -760,10 +802,6 @@ onDeactivated(closeDetail);
   padding: 2px 6px;
   font-size: 12px;
   color: var(--text-secondary);
-}
-
-.memory-source-toggle + .memory-forget {
-  margin-left: 0;
 }
 
 .memory-source {
@@ -818,7 +856,6 @@ onDeactivated(closeDetail);
 }
 
 .memory-forget {
-  margin-left: auto;
   padding: 2px 6px;
   color: var(--text-secondary);
 }

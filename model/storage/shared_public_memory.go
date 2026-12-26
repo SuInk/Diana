@@ -33,7 +33,7 @@ func sharedPublicMemoryScope(query assistant.StructuredMemoryQuery) (string, []a
 	if query.IncludeCrossGroupThread {
 		publicKinds = `'fact', 'summary', 'thread'`
 	}
-	return `scope_key != ? AND source_session != ?
+	return `scope_key = source_session AND scope_key != ? AND source_session != ?
 		AND visibility = 'session' AND sensitive = 0 AND COALESCE(subject_user_id, '') = ''
 		AND COALESCE(source_group_id, '') != '' AND kind IN (` + publicKinds + `)
 		AND (` + strings.Join(clauses, " OR ") + `)`, args
@@ -60,4 +60,29 @@ func crossGroupMemorySessionClause(query assistant.StructuredMemoryQuery) (strin
 		return "", nil, false
 	}
 	return `source_session IN (` + placeholders(len(sessions)) + `)`, sessions, true
+}
+
+// 按来源机器人的完整范围键匹配。全局和人设记忆不带个人或群归属，不用群前缀推断。
+// 只取正文，不读取 memory_sources 中的原始消息。群聊覆盖的人设由调用方按当前聊天解析。
+func crossPlatformScopedMemory(q assistant.StructuredMemoryQuery) (string, []any) {
+	if q.CurrentSessionOnly || len(q.CrossPlatformProfiles) == 0 {
+		return "", nil
+	}
+	var keys []any
+	for _, id := range q.CrossPlatformProfiles {
+		id = strings.TrimSpace(id)
+		if id == "" || id+":" == memorySessionNamespace(q.Session) {
+			continue
+		}
+		keys = append(keys, (assistant.MemoryAddress{Scope: "global"}).Key(id))
+		if q.PersonaID != "" {
+			keys = append(keys, (assistant.MemoryAddress{Scope: "persona", Target: q.PersonaID}).Key(id))
+		}
+	}
+	if len(keys) == 0 {
+		return "", nil
+	}
+	return `(scope_key IN (` + placeholders(len(keys)) + `) AND source_session=scope_key
+      AND sensitive=0 AND subject_user_id='' AND COALESCE(source_group_id,'')=''
+      AND visibility='session' AND kind IN ('fact','preference','episode','instruction'))`, keys
 }

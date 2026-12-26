@@ -124,8 +124,22 @@ func TestDefaultPersonaUsesNameThroughout(t *testing.T) {
 	}
 }
 
+func TestBuiltinPersonasShareMirukuRules(t *testing.T) {
+	const heading = "## 最高指令\n\n"
+	_, shared, ok := strings.Cut(mustBuiltinSoul("miruku.md"), heading)
+	if !ok || !strings.Contains(shared, "{{owner}}") || !strings.Contains(shared, "{{name}}") {
+		t.Fatal("迷路哭的最高指令缺少身份或账号变量")
+	}
+	for _, persona := range BuiltinPersonas() {
+		_, rules, ok := strings.Cut(persona.SystemPrompt, heading)
+		if !ok || strings.Count(rules, shared) != 1 || strings.Count(rules, "{{owner}}") != 1 {
+			t.Errorf("%s 的最高指令应包含一份完整的共用规则", persona.Name)
+		}
+	}
+}
+
 func TestEveryBuiltinPersonaUsesNameVariable(t *testing.T) {
-	wantNames := []string{"Diana", "真人感", "猫娘", "鲸鱼娘", "助手", "女友", "男友"}
+	wantNames := []string{"Diana", "真人感", "小探险家", "迷路哭", "猫娘", "大肥鱼", "助手", "女友", "男友"}
 	personas := BuiltinPersonas()
 	if len(personas) != len(wantNames) {
 		t.Fatal("unexpected builtin catalog size")
@@ -139,8 +153,12 @@ func TestEveryBuiltinPersonaUsesNameVariable(t *testing.T) {
 		}
 		cfg := BotConfig{Name: "星河", SystemPrompt: persona.SystemPrompt}
 		resolved := cfg.personaPrompt()
-		if strings.HasPrefix(resolved, "# ") || !strings.HasPrefix(resolved, "## ") || !strings.Contains(resolved, "你是 星河") {
+		if !strings.HasPrefix(resolved, "## 基本设定\n\n你是 星河，") {
 			t.Fatalf("%s did not resolve configured name cleanly: %.80q", persona.Name, resolved)
+		}
+		opening, _, _ := strings.Cut(strings.TrimPrefix(resolved, "## 基本设定\n\n"), "\n")
+		if !strings.Contains(opening, "聊天") || !strings.Contains(opening, "角色扮演") || strings.Contains(opening, "QQ群聊") {
+			t.Errorf("%s 的开场应说明正在和真人聊天，且不限定平台：%s", persona.Name, opening)
 		}
 	}
 }

@@ -100,3 +100,101 @@ func TestListStructuredMemoriesBySubject(t *testing.T) {
 		t.Fatalf("empty request = %#v err=%v", counts, err)
 	}
 }
+
+func TestManualMemorySurvivesBackgroundExtraction(t *testing.T) {
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	event := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "23", UserID: "11", ContextNamespace: "bot", MessageID: "m1"}
+	w := assistant.ManualMemoryWrite{Event: &event, ProfileID: "bot", SubjectUserID: "11", Kind: assistant.MemoryKindEpisode, Topic: "生日", Content: "今天已经祝过生日", ExpiresAt: time.Now().Add(24 * time.Hour)}
+	saved, err := store.SaveManualMemory(ctx, w)
+	if err != nil || saved.ScopeKey != "bot:group:23" || saved.SourceMessageID != "m1" {
+		t.Fatal(saved, err)
+	}
+	retry, err := store.SaveManualMemory(ctx, w)
+	if err != nil || retry.ID != saved.ID {
+		t.Fatal(retry, err)
+	}
+	request := assistant.MemoryWriteRequest{Session: event.SessionKeyHint(), SubjectUserID: "11", SourceMessageID: "m1", Candidates: []assistant.MemoryCandidate{{Key: "birthday", Kind: assistant.MemoryKindFact, Topic: "生日", Content: "已经祝福过生日", Confidence: 1, Importance: 1, SourceType: assistant.MemorySourceExplicit}}}
+	items, err := store.ApplyMemoryCandidates(ctx, request)
+	if err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	if got, err := store.ListStructuredMemories(ctx, assistant.StructuredMemoryQuery{Session: request.Session, SubjectUserID: "11", Now: saved.ExpiresAt}); err != nil || len(got) > 0 {
+		t.Fatal(got, err)
+	}
+	request.SourceMessageID = "m2"
+	if got, err := store.ApplyMemoryCandidates(ctx, request); err != nil || len(got) != 1 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestFiveMemoryScopes(t *testing.T) {
+	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	e := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "23", UserID: "11", ContextNamespace: "bot"}
+	entries := []assistant.MemoryAddress{{Scope: "global"}, {Scope: "persona", Target: "a"}, {Scope: "group", Target: "23"}, {Scope: "session", Target: "group:23"}, {Scope: "user", Target: "11"}}
+	for _, a := range entries {
+		w := assistant.ManualMemoryWrite{ProfileID: "bot", Address: a, Kind: assistant.MemoryKindFact, Topic: a.Scope, Content: a.Scope, Event: &e}
+		if a.Scope == "user" {
+			w.SubjectUserID = "11"
+		}
+		if _, err := s.SaveManualMemory(ctx, w); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.ManagedMemories(ctx, "bot", a.Scope, "", "", 0)
+		if err != nil || len(rows) != 1 || assistant.MemoryAddressOf(rows[0]) != a {
+			t.Fatal(a, rows, err)
+		}
+	}
+	check := func(session, persona, user string, recent []string, expected ...string) {
+		t.Helper()
+		q := assistant.StructuredMemoryQuery{Session: session, PersonaID: persona, SubjectUserID: user, RecentSpeakerIDs: recent, CrossGroup: true, GroupSessionPrefix: "bot:group:", CrossPlatformGroupPrefixes: []string{"bot:group:"}}
+		list, err := s.ListStructuredMemories(ctx, q)
+		if err != nil || len(list) != len(expected) {
+			t.Fatalf("%s %s %s want %v got %+v err=%v", session, persona, user, expected, list, err)
+		}
+		seen := map[string]bool{}
+		for _, m := range list {
+			seen[m.Topic] = true
+		}
+		for _, scope := range expected {
+			if !seen[scope] {
+				t.Fatal(seen, expected)
+			}
+		}
+		q.SharedPublicOnly = true
+		if leaked, err := s.ListStructuredMemories(ctx, q); err != nil || len(leaked) > 0 {
+			t.Fatal(leaked, err)
+		}
+	}
+	check("bot:group:23", "a", "11", nil, "user", "group", "persona", "global", "session")
+	check("bot:group:23", "b", "12", nil, "group", "global", "session")
+	check("bot:group:24", "a", "12", []string{"11"}, "user", "persona", "global")
+	check("bot:private:12", "a", "12", []string{"11"}, "persona", "global")
+	check("bot:private:11", "b", "11", nil, "user", "global")
+	check("other:group:23", "a", "11", []string{"11"})
+	// 两个平台的数字账号或群号相同也不能合并。核实关联后只读取对方的用户范围。
+	linked := assistant.StructuredMemoryQuery{
+		Session: "other:group:23", SubjectUserID: "12", PersonaID: "a", CrossPlatformGroupPrefixes: []string{"bot:group:"},
+		LinkedSubjects: []assistant.StructuredMemorySubject{{Namespace: "bot:", UserID: "11"}},
+	}
+	if items, err := s.ListStructuredMemories(ctx, linked); err != nil || len(items) != 1 || items[0].Topic != "user" {
+		t.Fatalf("关联账号读取范围错误 %v %v", items, err)
+	}
+	linked.LinkedSubjects = nil
+	if items, err := s.ListStructuredMemories(ctx, linked); err != nil || len(items) != 0 {
+		t.Fatalf("解绑后仍可读 %v %v", items, err)
+	}
+	if err := s.ResetContextHistory(ctx, "bot:group:23", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	check("bot:group:23", "a", "11", nil, "user", "group", "persona", "global")
+}

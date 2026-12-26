@@ -149,7 +149,7 @@ func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user s
 	}
 	q := t.runtime.memoryQueryForEvent(ctx, t.event, combined, recallMemoryCandidates)
 	if t.currentOnly {
-		q.CurrentSessionOnly, q.CrossGroup, q.CrossPlatformGroupPrefixes = true, false, nil
+		q.CurrentSessionOnly, q.CrossGroup, q.CrossPlatformGroupPrefixes, q.CrossPlatformProfiles = true, false, nil, nil
 	}
 	q.ExcludeKinds = nil
 	q.IncludeCrossGroupThread = true
@@ -160,7 +160,7 @@ func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user s
 	if err != nil {
 		return nil
 	}
-	if crossGroup && (q.CrossGroup || len(q.CrossPlatformGroupPrefixes) > 0) {
+	if crossGroup && (q.CrossGroup || len(q.CrossPlatformProfiles) > 0) {
 		sharedQ := q
 		sharedQ.SharedPublicOnly = true
 		sharedQ.MaxCandidates = sharedPublicMemoryLoadLimit
@@ -220,7 +220,9 @@ func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user s
 		}
 		seen[content] = true
 		scope := "current"
-		if r.item.SourceGroupID != "" && r.item.SourceGroupID != t.event.GroupID {
+		if sharedMemoryOrigin(r.item, t.event.ContextNamespace) != "" {
+			scope = "cross_platform_" + MemoryAddressOf(r.item).Scope
+		} else if r.item.SourceGroupID != "" && r.item.SourceGroupID != t.event.GroupID {
 			scope = "other_group"
 		}
 		ts := ""

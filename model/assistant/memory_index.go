@@ -334,7 +334,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 	if err != nil {
 		return ""
 	}
-	if query.CrossGroup || len(query.CrossPlatformGroupPrefixes) > 0 {
+	if query.CrossGroup || len(query.CrossPlatformProfiles) > 0 {
 		sharedQuery := query
 		sharedQuery.SharedPublicOnly = true
 		sharedQuery.MaxCandidates = sharedPublicMemoryLoadLimit
@@ -437,6 +437,9 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 			label = firstNonEmpty(strings.TrimSpace(m.item.Entity), strings.TrimSpace(m.item.Topic), strings.TrimSpace(m.item.SubjectName))
 		}
 		var meta []string
+		if origin := sharedMemoryOrigin(m.item, event.ContextNamespace); origin != "" {
+			meta = append(meta, origin)
+		}
 		switch m.item.SourceType {
 		case MemorySourceInferred:
 			meta = append(meta, "推断，未确认")

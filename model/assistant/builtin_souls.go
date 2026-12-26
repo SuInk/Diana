@@ -25,8 +25,10 @@ var builtinSoulOrder = []struct {
 }{
 	{"builtin:default", "default.md", "Diana"},
 	{"builtin:human", "human.md", "真人感"},
+	{"builtin:explorer", "explorer.md", "小探险家"},
+	{"builtin:miruku", "miruku.md", "迷路哭"},
 	{"builtin:catgirl", "catgirl.md", "猫娘"},
-	{"builtin:whalegirl", "whalegirl.md", "鲸鱼娘"},
+	{"builtin:whalegirl", "whalegirl.md", "大肥鱼"},
 	{"builtin:assistant", "assistant.md", "助手"},
 	{"builtin:girlfriend", "girlfriend.md", "女友"},
 	{"builtin:boyfriend", "boyfriend.md", "男友"},

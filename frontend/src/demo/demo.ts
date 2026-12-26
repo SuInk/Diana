@@ -514,7 +514,31 @@ const demoStructuredMemories: Record<string, UserStructuredMemory[]> = {
   ]
 };
 
+function demoScopeItem(scope: string, target: string, topic: string, content: string, minutes: number): UserStructuredMemory {
+  return {
+    scope, target, id: "demo-" + scope, topic, content, key: "demo-" + scope, kind: "fact",
+    source_type: "explicit", confidence: 1, importance: 0.85, visibility: "session", sensitive: false,
+    version: 1, status: "active", created_at: before(minutes), updated_at: before(minutes)
+  };
+}
+
+const demoSharedMemory: Record<string, UserStructuredMemory[]> = {
+  "bot-onebot": [
+    demoScopeItem("group", "100200418", "周末读书会", "每周六下午三点在群里分享这周读完的书。", 9),
+    demoScopeItem("session", "group:100200301", "本轮评审", "这次只讨论移动端的搜索和筛选。", 36),
+    demoScopeItem("persona", "builtin:explorer", "上次的探索", "上次和大家一起拆解了机械键盘的消音结构。", 75),
+    demoScopeItem("global", "", "活动时间", "本月的线上分享会统一使用北京时间。", 122)
+  ]
+};
+
+function activeDemoMemories(userID: string) {
+  return (demoStructuredMemories[userID] ?? []).filter((item) => !item.expires_at || Date.parse(item.expires_at) > Date.now());
+}
+
 function demoMemorySource(memory: UserStructuredMemory): AssistantMemorySource {
+  if (memory.source_message_id?.startsWith("manual:")) {
+    return { memory_id: memory.id, origin: "manual", messages: [], note: "这条记忆经过手动录入或修订，没有对应的原消息。" };
+  }
   const summarized = (memory.source_message_id ?? "").startsWith("summary");
   const at = Date.parse(memory.source_event_time ?? "") || Date.now();
   const line = (offset: number, sender: string, text: string, extra: Partial<AssistantMemorySourceMessage> = {}) => ({
@@ -3360,7 +3384,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       memories: undefined,
       portrait: undefined,
       memory_count: user.memories?.length ?? 0,
-      structured_memory_count: demoStructuredMemories[user.user_id]?.length ?? 0,
+      structured_memory_count: activeDemoMemories(user.user_id).length,
       portrait_count: user.portrait?.length ?? 0
     }));
     return json({ users, total: matched.length, query: keyword || undefined, sort, order, limit: 50, offset: 0 });
@@ -3625,6 +3649,76 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     user.ai = { ...current, override, likely: override === "bot" || (override !== "human" && auto), updated_at: new Date().toISOString() };
     return json({ ok: true, ai: user.ai });
   }
+  const managedURL = path.match(/^\/api\/assistant\/memories(?:\/([^/]+))?$/);
+  if (managedURL) {
+    const profiles = (assistantConfig.profiles ?? []).map(p => ({ value: p.id, label: p.name || p.id }));
+    const profile = url.searchParams.get("profile") || profiles[0]?.value || "";
+    const people = demoUsers.filter(u => u.bot_profile_id === profile);
+    const shared = demoSharedMemory[profile] ??= [];
+    const personal = people.flatMap(u => activeDemoMemories(u.user_id).map(m => ({
+      ...m, scope: m.scope || (m.visibility === "user" ? "user" : m.source_group_id ? "group" : "session"),
+      target: m.target || (m.visibility === "user" ? u.user_id : m.source_group_id || "private:" + u.user_id),
+      legacy: !m.scope
+    })));
+    const all = [...shared, ...personal].filter(m => !m.expires_at || Date.parse(m.expires_at) > Date.now());
+    if (method === "GET") {
+      const scope = url.searchParams.get("scope");
+      const q = (url.searchParams.get("q") ?? "").toLowerCase();
+      const offset = Number(url.searchParams.get("offset") || 0);
+      const items = all.filter(m => (!scope || m.scope === scope) && [m.topic, m.content, m.subject_name, m.target].join(" ").toLowerCase().includes(q))
+        .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
+      const personas = demoPersonas.map(p => ({ value: p.id, label: p.name }));
+      return json({ profiles, profile, personas, items: items.slice(offset, offset + 50), more: items.length > offset + 50 });
+    }
+    const old = all.find(m => m.id === managedURL[1]);
+    if (method !== "POST" && !old) return json({error: "记忆已失效或已被修改"}, 409);
+    const scope = old?.scope ?? String(body.scope);
+    const target = old?.target ?? String(body.target ?? "");
+    const uid = old?.subject_user_id || (scope === "user" ? target : "");
+    const list = uid ? (demoStructuredMemories[uid] ??= []) : shared;
+    if (old) list.splice(list.findIndex(m => m.id === old.id), 1);
+    if (method === "DELETE") return json({ ok: true });
+    const id = crypto.randomUUID();
+    const memory: UserStructuredMemory = {
+      ...(old ?? demoScopeItem(scope, target, "", "", 0)), id, key: old?.key ?? "manual." + id, kind: String(body.kind),
+      topic: String(body.topic), content: String(body.content), expires_at: body.expires_at ? String(body.expires_at) : undefined,
+      version: (old?.version ?? 0) + 1, source_message_id: "manual:" + id, updated_at: new Date().toISOString(),
+      subject_user_id: uid, subject_name: people.find(u => u.user_id === uid)?.display_name,
+      visibility: scope === "user" ? "user" : "session"
+    };
+    list.unshift(memory);
+    return json({ ok: true, memory });
+  }
+  const memoryWrite = path.match(/^\/api\/assistant\/users\/([^/]+)\/memories(?:\/([^/]+))?$/);
+  if (memoryWrite && ["POST", "PUT", "DELETE"].includes(method)) {
+    const profile = url.searchParams.get("profile");
+    const userID = decodeURIComponent(memoryWrite[1]);
+    const memoryID = decodeURIComponent(memoryWrite[2] ?? "");
+    const user = demoUsers.find((item) => item.user_id === userID && item.bot_profile_id === profile);
+    if (!user) return json({ error: "人员不存在" }, 404);
+    const items = activeDemoMemories(userID);
+    const old = items.find((item) => item.id === memoryID);
+    const rest = items.filter((item) => item.id !== memoryID);
+    if (method === "DELETE") {
+      demoStructuredMemories[userID] = memoryID ? rest : [];
+      return json({ ok: true, cleared: items.length - demoStructuredMemories[userID].length });
+    }
+    if (method === "PUT" && !old) return json({ error: "记忆已失效或已被修改" }, 409);
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    const memory: UserStructuredMemory = {
+      id, scope: old?.scope ?? (!old && body.visibility === "user" ? "user" : undefined), target: old?.target,
+      key: old?.key ?? "manual." + id, subject_user_id: userID, subject_name: user.display_name,
+      kind: String(body.kind), topic: String(body.topic), content: String(body.content),
+      expires_at: body.expires_at ? String(body.expires_at) : undefined,
+      source_type: "explicit", source_message_id: "manual:" + id, source_event_time: now,
+      source_group_id: old?.source_group_id, visibility: old?.visibility ?? String(body.visibility),
+      sensitive: old?.sensitive ?? false, confidence: 1, importance: old?.importance ?? 0.85,
+      version: (old?.version ?? 0) + 1, status: "active", created_at: now, updated_at: now
+    };
+    demoStructuredMemories[userID] = [memory, ...rest];
+    return json({ ok: true, memory });
+  }
   const memorySourceMatch = path.match(/^\/api\/assistant\/users\/([^/]+)\/memories\/([^/]+)\/source$/);
   if (memorySourceMatch) {
     const memory = (demoStructuredMemories[decodeURIComponent(memorySourceMatch[1])] ?? []).find((item) => item.id === decodeURIComponent(memorySourceMatch[2]));
@@ -3639,7 +3733,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({
       profile: user,
       portrait_fields: demoPortraitFields,
-      structured_memories: demoStructuredMemories[user.user_id] ?? [],
+      structured_memories: activeDemoMemories(user.user_id),
       linked_summary: demoLinkedSummaryFor(user)
     });
   }

@@ -582,10 +582,25 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 	defer observeTransaction("ApplyMemoryCandidates")()
 	defer func() { _ = tx.Rollback() }()
 
+	// 同一条发言已通过主对话明确记下时，后台不能再换个 key 记成不限期。
+	// 只影响这条消息的个人提取，不跳过会话摘要、便签和其他发言者。
+	manuallyRecorded := false
+	if request.SourceMessageID != "" {
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+SELECT 1 FROM memory_sources s JOIN memory_items m ON s.memory_id=m.id
+WHERE s.source_session=? AND s.source_message_id=? AND s.source_type='manual' AND (m.subject_user_id=? OR m.subject_user_id=''))`,
+			request.Session, request.SourceMessageID, request.SubjectUserID).Scan(&manuallyRecorded)
+		if err != nil {
+			return nil, err
+		}
+	}
 	written := make([]assistant.StructuredMemoryItem, 0, len(normalized))
 	// touched 记下每个作用域本次新写入的记忆，容量淘汰时不动它们。
 	touched := map[memoryScope][]string{}
 	for _, candidate := range normalized {
+		if manuallyRecorded && candidate.Action == assistant.MemoryActionUpsert && candidate.Kind != assistant.MemoryKindSummary && candidate.Kind != assistant.MemoryKindThread {
+			continue
+		}
 		subjectUserID, subjectName := strings.TrimSpace(request.SubjectUserID), strings.TrimSpace(request.SubjectName)
 		scopeKey := request.Session
 		if candidate.Visibility == assistant.MemoryVisibilityUser {
@@ -1024,6 +1039,24 @@ func (s *SQLiteStore) ListStructuredMemories(ctx context.Context, query assistan
 	subjectUserID := strings.TrimSpace(query.SubjectUserID)
 	args := []any{now.Unix(), strings.TrimSpace(query.Session)}
 	scopeClause := `scope_key = ?`
+	if query.PersonaID != "" {
+		prefix := memorySessionNamespace(query.Session)
+		profile := strings.TrimSuffix(prefix, ":")
+		keys := []string{(assistant.MemoryAddress{Scope: "global"}).Key(profile), (assistant.MemoryAddress{Scope: "session", Target: strings.TrimPrefix(query.Session, prefix)}).Key(profile)}
+		if !query.CurrentSessionOnly {
+			keys = append(keys, (assistant.MemoryAddress{Scope: "persona", Target: query.PersonaID}).Key(profile))
+			if group, ok := strings.CutPrefix(query.Session, prefix+"group:"); ok && group != "" {
+				keys = append(keys, (assistant.MemoryAddress{Scope: "group", Target: group}).Key(profile))
+				for _, uid := range trimmedNonEmpty(query.RecentSpeakerIDs, 8) {
+					keys = append(keys, (assistant.MemoryAddress{Scope: "user", Target: uid}).Key(profile))
+				}
+			}
+		}
+		scopeClause = "(" + scopeClause + " OR (sensitive=0 AND scope_key IN (" + placeholders(len(keys)) + ")))"
+		for _, key := range keys {
+			args = append(args, key)
+		}
+	}
 	if !query.CurrentSessionOnly {
 		scopeClause = `(` + scopeClause + ` OR (subject_user_id = ? AND visibility = 'user'
 			AND (source_session LIKE ? ESCAPE '\' OR source_session LIKE ? ESCAPE '\')))`
@@ -1048,7 +1081,7 @@ func (s *SQLiteStore) ListStructuredMemories(ctx context.Context, query assistan
 			publicKinds = `'fact', 'summary', 'thread'`
 		}
 		scopeClause = `(` + scopeClause + ` OR (
-		visibility = 'session' AND sensitive = 0 AND COALESCE(source_group_id, '') != ''
+		scope_key = source_session AND visibility = 'session' AND sensitive = 0 AND COALESCE(source_group_id, '') != ''
 		AND ` + sessionClause + `
 		AND ((subject_user_id = '' AND kind IN (` + publicKinds + `)) OR (subject_user_id != '' AND subject_user_id = ?))
 	))`
@@ -1067,7 +1100,7 @@ func (s *SQLiteStore) ListStructuredMemories(ctx context.Context, query assistan
 		}
 		if len(namespaces) > 0 {
 			scopeClause = `(` + scopeClause + ` OR (
-				visibility = 'session' AND sensitive = 0 AND COALESCE(subject_user_id, '') = ''
+				scope_key = source_session AND visibility = 'session' AND sensitive = 0 AND COALESCE(subject_user_id, '') = ''
 				AND COALESCE(source_group_id, '') != '' AND kind IN ('fact', 'summary')
 				AND (` + strings.Join(namespaces, " OR ") + `)
 			))`
@@ -1077,6 +1110,11 @@ func (s *SQLiteStore) ListStructuredMemories(ctx context.Context, query assistan
 		publicClause, publicArgs := sharedPublicMemoryScope(query)
 		scopeClause = publicClause
 		args = append([]any{now.Unix()}, publicArgs...)
+	}
+	// 常规检索、按 ID 读取和为共享记忆预留的候选窗口使用相同的范围校验。
+	if clause, params := crossPlatformScopedMemory(query); clause != "" {
+		scopeClause = "(" + scopeClause + " OR " + clause + ")"
+		args = append(args, params...)
 	}
 	if len(query.Kinds) > 0 {
 		placeholders := make([]string, 0, len(query.Kinds))

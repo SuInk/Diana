@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/SuInk/diana/model/llm"
@@ -48,16 +49,30 @@ func expandPersonaOwner(text, owner string) string {
 
 const personaOwnerToken = "{{owner}}"
 
+// 旧版迁移把头像规则写进了人设。主聊天只跳过旧版补的原句，保留用户改写和存档。
+const legacySelfAppearanceLine = `- 没有特别说明时，你的形象和你的头像一样，画你自己时 image 的 avatars 带上 {"type":"bot"}。`
+
+func (cfg BotConfig) chatPersonaParts() (string, string) {
+	text := cfg.personaPrompt()
+	if strings.Contains(text, legacySelfAppearanceLine) {
+		lines := slices.DeleteFunc(strings.Split(text, "\n"), func(line string) bool {
+			return strings.TrimSpace(line) == legacySelfAppearanceLine
+		})
+		text = strings.Join(lines, "\n")
+	}
+	return splitPersonaChatStyle(text)
+}
+
 // personaHeadPrompt 是主聊天系统提示词开头的人设：去掉「## 闲聊口吻」一节，
 // 那一节由 personaChatStyle 接到请求末尾。
 func (cfg BotConfig) personaHeadPrompt() string {
-	head, _ := splitPersonaChatStyle(cfg.personaPrompt())
+	head, _ := cfg.chatPersonaParts()
 	return head
 }
 
 // personaChatStyle 返回人设里「## 闲聊口吻」一节的正文，没写就是空。
 func (cfg BotConfig) personaChatStyle() string {
-	_, style := splitPersonaChatStyle(cfg.personaPrompt())
+	_, style := cfg.chatPersonaParts()
 	return style
 }
 

@@ -16,8 +16,8 @@ var movedPersonaHabits = []struct{ marker, line string }{
 	{"客服式结尾", "说完就收，不加客服式结尾。真缺线索就顺着上句问具体点。"},
 }
 
-// movedReplyRules 是第二批从主聊天 <rules> 挪进 SOUL.md 的说话风格：不用 emoji、篇幅、
-// 画自己时的形象。和上一批分开登记，存量人设各迁一次：主人删过上一批的某条，
+// movedReplyRules 是第二批从主聊天 <rules> 挪进 SOUL.md 的说话风格：不用 emoji 和篇幅。
+// 和上一批分开登记，存量人设各迁一次：主人删过上一批的某条，
 // 补这一批时不会被一起补回来。联网查证那几条留在 <rules>，挪走后模型容易不搜就答。括号那条也留在 <rules>：
 // 2026-12-20 在 miku 上挪进人设后，群聊句尾挂「（）」从 15% 涨到 32%。
 //
@@ -29,7 +29,6 @@ var movedReplyRules = []struct {
 }{
 	{"彩色 emoji", replyEmojiRule, promptReplyEmojiSpec},
 	{"两三句短话说清主线", "篇幅按内容自然决定。聊天像朋友一样接话。哪怕图很长，对方随口问“解释一下”“啥意思”，也先用两三句短话说清主线和最有意思的一点就停。直接说它在讲什么，别写提纲、堆术语或把整篇塞进长句。追问哪点就讲哪点。对方要详细分析、步骤或推导时一次答全，该展开就讲透。值得附仓库/原文链接时直接给，不强行附固定追问。", promptReplyProportionSpec},
-	{"你的形象和你的头像一样", selfAppearanceRule, nil},
 }
 
 type personaLine struct{ marker, line string }

@@ -76,3 +76,81 @@ func TestPersonalMemorySameIDRemainsNamespaced(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformMemoryScopedSharing(t *testing.T) {
+	s, err := NewSQLiteStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	until := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	write := func(scope, target, topic string) assistant.StructuredMemoryItem {
+		t.Helper()
+		w := assistant.ManualMemoryWrite{ProfileID: "tg", Address: assistant.MemoryAddress{Scope: scope, Target: target}, Topic: topic, Content: topic, Kind: assistant.MemoryKindInstruction, ExpiresAt: until}
+		item, err := s.SaveManualMemory(ctx, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	global := write("global", "", "共用时间")
+	persona := write("persona", "a", "人设经历")
+	write("group", "44", "本群约定")
+	write("session", "private:11", "本次私聊")
+	secret := write("global", "", "敏感记录")
+	if _, err := s.db.ExecContext(ctx, "UPDATE memory_items SET sensitive=1 WHERE id=?", secret.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q assistant.StructuredMemoryQuery, want ...string) {
+		t.Helper()
+		got, err := s.ListStructuredMemories(ctx, q)
+		if err != nil || len(got) != len(want) {
+			t.Fatalf("query=%+v want=%v got=%+v err=%v", q, want, got, err)
+		}
+		seen := map[string]bool{}
+		for _, m := range got {
+			seen[m.ID] = true
+		}
+		for _, id := range want {
+			if !seen[id] {
+				t.Fatal(got, want)
+			}
+		}
+	}
+	for _, session := range []string{"qq:group:44", "qq:private:11"} {
+		q := assistant.StructuredMemoryQuery{Session: session, SubjectUserID: "11", PersonaID: "a"}
+		check(q)
+		q.CrossPlatformProfiles = []string{"tg-extra"}
+		check(q)
+		q.CrossPlatformProfiles = []string{"tg"}
+		check(q, global.ID, persona.ID)
+		q.SharedPublicOnly = true
+		check(q, global.ID, persona.ID)
+		q.CurrentSessionOnly = true
+		check(q)
+		q.SharedPublicOnly = false
+		check(q)
+		q.CurrentSessionOnly = false
+		q.PersonaID = "b"
+		check(q, global.ID)
+		q.IDs = []string{persona.ID}
+		check(q)
+		q.PersonaID = "a"
+		check(q, persona.ID)
+		q.IDs = nil
+		q.Now = until
+		check(q)
+	}
+	edit := assistant.ManualMemoryWrite{ProfileID: "tg", Address: assistant.MemoryAddress{Scope: "global"}, ID: global.ID, Kind: assistant.MemoryKindFact, Topic: "时间", Content: "周六"}
+	next, err := s.SaveManualMemory(ctx, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := assistant.StructuredMemoryQuery{Session: "qq:private:11", PersonaID: "b", CrossPlatformProfiles: []string{"tg"}}
+	check(q, next.ID)
+	if ok, err := s.ForgetStructuredMemory(ctx, next.ID); err != nil || !ok {
+		t.Fatal(err)
+	}
+	check(q)
+}

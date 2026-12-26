@@ -4194,6 +4194,9 @@ export type AssistantUsersOrder = "asc" | "desc";
  * 带主题和置信度、按相关性被检索进提示词。
  */
 export interface UserStructuredMemory {
+  scope?: string;
+  target?: string;
+  legacy?: boolean;
   id: string;
   subject_user_id?: string;
   subject_name?: string;
@@ -4259,6 +4262,41 @@ export function saveAssistantUser(profile: UserMemoryProfile, remove = false): P
   return requestJSON(`/api/assistant/users/${encodeURIComponent(profile.user_id)}?profile=${encodeURIComponent(profile.bot_profile_id ?? "")}`, {
     method: remove ? "DELETE" : "PUT", body: JSON.stringify({ profile })
   });
+}
+
+export interface MemoryOption { value: string; label: string }
+export interface ManagedMemories {
+  profile: string;
+  profiles: MemoryOption[];
+  personas: MemoryOption[];
+  items: UserStructuredMemory[];
+  more: boolean;
+}
+
+export function listManagedMemories(profile: string, scope: string, q: string, offset: number): Promise<ManagedMemories> {
+  const query = new URLSearchParams({ profile, scope, q, offset: String(offset) });
+  return requestJSON(`/api/assistant/memories?${query}`);
+}
+
+export function writeManagedMemory(profile: string, id: string, data?: {
+  topic: string; content: string; kind: string; expires_at: string | null; scope: string; target: string;
+}): Promise<{ ok: boolean }> {
+  const suffix = id ? "/" + encodeURIComponent(id) : "";
+  return requestJSON(`/api/assistant/memories${suffix}?profile=${encodeURIComponent(profile)}`, {
+    method: data ? id ? "PUT" : "POST" : "DELETE", body: data ? JSON.stringify(data) : undefined
+  });
+}
+
+export function saveAssistantUserMemory(
+  userID: string, profile: string,
+  data: Pick<UserStructuredMemory, "topic" | "kind" | "content" | "visibility"> & { expires_at: string | null },
+  memoryID = ""
+): Promise<{ ok: boolean; memory: UserStructuredMemory }> {
+  const suffix = memoryID ? `/${encodeURIComponent(memoryID)}` : "";
+  return requestJSON(
+    `/api/assistant/users/${encodeURIComponent(userID)}/memories${suffix}?profile=${encodeURIComponent(profile)}`,
+    { method: memoryID ? "PUT" : "POST", body: JSON.stringify(data) }
+  );
 }
 
 /** 清空一个人的结构化长期记忆；给 memoryID 就只删那一条。profile 必须显式指定。 */

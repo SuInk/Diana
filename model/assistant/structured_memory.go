@@ -144,16 +144,18 @@ type MemoryWriteRequest struct {
 }
 
 type StructuredMemoryQuery struct {
-	IDs             []string
-	RelatedEntities []string
-	RelatedTopics   []string
-	SubjectUserID   string
-	Session         string
-	GroupID         string
-	Text            string
-	SearchTerms     []string
-	Now             time.Time
-	MaxCandidates   int
+	PersonaID        string
+	RecentSpeakerIDs []string
+	IDs              []string
+	RelatedEntities  []string
+	RelatedTopics    []string
+	SubjectUserID    string
+	Session          string
+	GroupID          string
+	Text             string
+	SearchTerms      []string
+	Now              time.Time
+	MaxCandidates    int
 	// Unlimited 不设候选条数上限，MaxCandidates 被忽略。只给 memory 工具的检索翻页用：
 	// 工具要报真实总数、翻得完全部命中；自动注入上下文仍按 MaxCandidates 取候选窗口。
 	Unlimited bool
@@ -171,6 +173,8 @@ type StructuredMemoryQuery struct {
 	// Explicitly opted-in foreign profile namespaces. Only non-personal,
 	// non-sensitive group memories may be selected through these prefixes.
 	CrossPlatformGroupPrefixes []string
+	// 仅用于全局和同一人设的明确范围键，不能据此读取对方的群聊、私聊或账号记忆。
+	CrossPlatformProfiles []string
 	// SharedPublicOnly reserves candidate space for related facts/summaries
 	// outside the current conversation. Membership is applied through
 	// CrossGroupRestricted/CrossGroupSessions, not here.

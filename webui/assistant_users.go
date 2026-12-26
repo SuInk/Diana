@@ -376,3 +376,84 @@ func (h *BotHandler) setAssistantUserAI(c *gin.Context) {
 	})
 	c.JSON(http.StatusOK, gin.H{"ok": true, "ai": judgment})
 }
+
+// saveAssistantUserMemory 使用 URL 中的机器人、人员和旧版本 ID，不能由正文指定归属或来源。
+func (h *BotHandler) saveAssistantUserMemory(c *gin.Context) {
+	if h.sqlite == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "人员画像存储未配置"})
+		return
+	}
+	w := assistant.ManualMemoryWrite{ProfileID: botProfileScope(c), SubjectUserID: strings.TrimSpace(c.Param("id")), ID: strings.TrimSpace(c.Param("memory"))}
+	if w.ProfileID == "" || (c.Request.Method == http.MethodPut && w.ID == "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "必须指定记忆所属机器人和有效的记录"})
+		return
+	}
+	h.writeMemory(c, w, false)
+}
+
+func (h *BotHandler) writeMemory(c *gin.Context, w assistant.ManualMemoryWrite, scoped bool) {
+	var payload struct {
+		assistant.MemoryAddress
+		Kind       assistant.MemoryKind       `json:"kind"`
+		Topic      string                     `json:"topic"`
+		Content    string                     `json:"content"`
+		ExpiresAt  *time.Time                 `json:"expires_at"`
+		Visibility assistant.MemoryVisibility `json:"visibility"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "记忆格式错误，请检查到期时间"})
+		return
+	}
+	if scoped && w.ID == "" {
+		if payload.Scope == "" {
+			c.JSON(400, gin.H{"error": "请选择记忆范围"})
+			return
+		}
+		w.Address = payload.MemoryAddress
+		if payload.Scope == "user" {
+			w.SubjectUserID = payload.Target
+		}
+		if payload.Scope == "persona" {
+			_, options, ok := h.memoryOptions(c, w.ProfileID)
+			if !ok {
+				return
+			}
+			found := false
+			for _, o := range options {
+				if o.Value == payload.Target {
+					found = true
+					break
+				}
+			}
+			if !found {
+				c.JSON(400, gin.H{"error": "请选择已有人设"})
+				return
+			}
+		}
+	} else if !scoped && w.ID == "" && payload.Visibility == assistant.MemoryVisibilityUser {
+		w.Address = assistant.MemoryAddress{Scope: "user", Target: w.SubjectUserID}
+	}
+	w.Topic, w.Content, w.Kind, w.Visibility = payload.Topic, payload.Content, payload.Kind, payload.Visibility
+	if payload.ExpiresAt != nil {
+		w.ExpiresAt = *payload.ExpiresAt
+		if w.ExpiresAt.IsZero() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "无效的到期时间"})
+			return
+		}
+	}
+	if err := w.Validate(time.Now()); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	item, err := h.sqlite.SaveManualMemory(c.Request.Context(), w)
+	if errors.Is(err, assistant.ErrMemoryRevision) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "users_memory_save", err, w.SubjectUserID, nil)
+		return
+	}
+	recordRequestOperation(c, h.logs, "user_memory_save", "长期记忆已保存", w.SubjectUserID, map[string]any{"bot_profile_id": w.ProfileID, "memory_id": item.ID, "previous_id": w.ID})
+	c.JSON(http.StatusOK, gin.H{"ok": true, "memory": item})
+}
