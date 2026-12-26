@@ -111,11 +111,11 @@ const after = (minutes: number) => new Date(now + minutes * 60_000).toISOString(
 
 function demoUsageBreakdown(usage: LLMUsageCounters): LLMUsageBreakdown[] {
   const templates = [
-    { purpose: "reply", provider: "openai_compatible", model: "gpt-6-sol", share: 0.46, tps: 54.2, ttft: 680 },
-    { purpose: "reply", provider: "anthropic", model: "claude-sonnet-5", share: 0.16, tps: 46.8, ttft: 810 },
-    { purpose: "proactive_reply_router", provider: "openai_compatible", model: "gpt-5.6-terra", share: 0.22, tps: 78.5, ttft: 420 },
-    { purpose: "memory_extract", provider: "openai_compatible", model: "gpt-5.6-terra", share: 0.1, tps: 62.0, ttft: 510 },
-    { purpose: "image_generate", provider: "openai_compatible", model: "gpt-image-2", share: 0.06, tps: 0, ttft: 0 }
+    { purpose: "reply", provider: "openai_compatible", model: "gpt-6.2-sol", share: 0.46, tps: 54.2, ttft: 680 },
+    { purpose: "reply", provider: "anthropic", model: "claude-sonnet-5-5", share: 0.16, tps: 46.8, ttft: 810 },
+    { purpose: "proactive_reply_router", provider: "openai_compatible", model: "gpt-6.1-terra", share: 0.22, tps: 78.5, ttft: 420 },
+    { purpose: "memory_extract", provider: "openai_compatible", model: "gpt-6.1-terra", share: 0.1, tps: 62.0, ttft: 510 },
+    { purpose: "image_generate", provider: "openai_compatible", model: "gpt-image-2.6-sunburst", share: 0.06, tps: 0, ttft: 0 }
   ];
   const remaining = { ...usage };
   const totalFailed = usage.failed_calls ?? 0;
@@ -154,23 +154,22 @@ function demoUsageBreakdown(usage: LLMUsageCounters): LLMUsageBreakdown[] {
 }
 
 const modelCatalog = [
-  { id: "gpt-6.1-sol", input_modalities: ["text", "image"], output_modalities: ["text"], reasoning_efforts: ["low", "medium", "high", "xhigh", "max"], catalog_reasoning_efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { id: "gpt-6-sol", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000, reasoning_efforts: ["none", "low", "medium", "high", "xhigh", "max"], catalog_reasoning_efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
-  { id: "gpt-5.6-terra", input_modalities: ["text"], output_modalities: ["text"], context_window_tokens: 400_000 },
-  { id: "gpt-image-2.5-sunburst", input_modalities: ["text", "image"], output_modalities: ["image"] },
-  { id: "gpt-image-2.6-sunburst", input_modalities: ["text", "image"], output_modalities: ["image"] }
+  { id: "gpt-6.2-sol", input_modalities: ["text", "image", "pdf"], output_modalities: ["text"], context_window_tokens: 1_050_000, reasoning_efforts: ["low", "medium", "high", "xhigh", "max"], catalog_reasoning_efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { id: "gpt-6.1-terra", input_modalities: ["text", "image", "pdf"], output_modalities: ["text"], context_window_tokens: 1_050_000, reasoning_efforts: ["none", "low", "medium", "high", "xhigh", "max"], catalog_reasoning_efforts: ["none", "low", "medium", "high", "xhigh", "max"] },
+  { id: "gpt-image-2.6-sunburst", input_modalities: ["text", "image"], output_modalities: ["image"] },
+  { id: "gpt-image-2.6-flare", input_modalities: ["text", "image"], output_modalities: ["image"] }
 ];
 
 let llmConfig: LLMConfig = {
   default_user_agent: "diana (darwin; arm64)",
   provider: "openai_compatible",
-  model: "gpt-6-sol",
+  model: "gpt-6.2-sol",
   api_key_configured: true,
   profiles: [
-    { id: "llm-chat", name: "主对话模型", group: "default", description: "群聊、私聊与 Agent 主回复", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6-sol", models: modelCatalog, auto_sync_models: true, models_synced_at: "2026-12-12T02:00:00Z", max_output_tokens: 4096, effective_max_output_tokens: 4096, max_output_tokens_source: "user", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000, role_bindings: [{ bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", role: "chat", role_label: "对话", model: "gpt-5.6-terra" }] },
-    { id: "llm-vision", name: "视觉理解", group: "vision", description: "图片理解与 OCR", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6-sol", models: modelCatalog, max_output_tokens_source: "provider", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000 },
-    { id: "llm-intent", name: "主动回复判断", group: "intent", description: "群聊语义路由和机器人识别", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-5.6-terra", models: modelCatalog, effective_context_window_tokens: 400_000, effective_max_context_tokens: 400_000, context_window_source: "user", catalog_context_window_tokens: 400_000 },
-    { id: "llm-image", name: "图片生成", group: "image", description: "独立图片生成测试链路", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-image-2.5-sunburst", image_model: "gpt-image-2.5-sunburst", models: modelCatalog },
+    { id: "llm-chat", name: "主对话模型", group: "default", description: "群聊、私聊与 Agent 主回复", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6.2-sol", models: modelCatalog, auto_sync_models: true, models_synced_at: before(20), max_output_tokens: 4096, effective_max_output_tokens: 4096, max_output_tokens_source: "user", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000, role_bindings: [{ bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", role: "chat", role_label: "对话", model: "gpt-6.2-sol" }] },
+    { id: "llm-vision", name: "视觉理解", group: "vision", description: "图片理解与 OCR", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6.2-sol", models: modelCatalog, max_output_tokens_source: "provider", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000 },
+    { id: "llm-intent", name: "主动回复判断", group: "intent", description: "群聊语义路由和机器人识别", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6.1-terra", models: modelCatalog, effective_context_window_tokens: 400_000, effective_max_context_tokens: 400_000, context_window_source: "user", catalog_context_window_tokens: 1_050_000 },
+    { id: "llm-image", name: "图片生成", group: "image", description: "独立图片生成测试链路", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-image-2.6-sunburst", image_model: "gpt-image-2.6-sunburst", models: modelCatalog },
     { id: "llm-voice", name: "MiniMax 语音", group: "speech", description: "群聊语音消息", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "eyJh…Qx7c", base_url: "https://api.minimaxi.com/v1", model: "speech-2.6-hd", models: [{ id: "speech-2.6-hd", output_modalities: ["audio"] }], speech_params: { tts: { voice: "female-shaonv", format: "mp3", speed: "1.0" } }, role_bindings: [{ bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", role: "tts", role_label: "语音合成", model: "speech-2.6-hd" }] },
     { id: "llm-kling", name: "可灵", group: "video", description: "", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "ak-d…7Fq2", base_url: "", model: "kling-v2-6", models: [{ id: "kling-v2-6", output_modalities: ["video"] }], speech_params: { video: { api: "kling", resolution: "720p" } } },
     { id: "llm-whisper", name: "硅基流动转写", group: "speech", description: "", provider: "openai_compatible", api_style: "chat_completions", api_key_configured: true, api_key_preview: "sk-si…a91F", base_url: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall", models: [{ id: "FunAudioLLM/SenseVoiceSmall", input_modalities: ["audio"] }], speech_params: { stt: { api: "openai", language: "zh" } } },
@@ -204,9 +203,9 @@ const oneBotProfile: BotProfileConfig = {
   cross_group_memory_enabled: true, world_book_enabled: true, mood_enabled: true, poke_reply_enabled: true, dict_segment_enabled: true, semantic_search_enabled: false, agent_enabled: true, agent_mode: "standard",
   max_bot_concurrency: 4, request_timeout_ms: 60_000, model_request_timeout_ms: 0,
   model_roles: {
-    chat: { profile_id: "llm-chat", model: "gpt-6-sol", fallbacks: [{ profile_id: "llm-vision", model: "gpt-6-sol" }, { profile_id: "llm-intent", model: "gpt-5.6-terra", standby: true }] },
-    vision: { profile_id: "llm-vision", model: "gpt-6-sol" },
-    intent: { profile_id: "llm-intent", model: "gpt-5.6-terra" }, image: { profile_id: "llm-image", model: "gpt-image-2.5-sunburst", routing_strategy: "failover", fallbacks: [{ profile_id: "llm-image", model: "gpt-image-2.6-sunburst" }] },
+    chat: { profile_id: "llm-chat", model: "gpt-6.2-sol", fallbacks: [{ profile_id: "llm-vision", model: "gpt-6.2-sol" }, { profile_id: "llm-intent", model: "gpt-6.1-terra", standby: true }] },
+    vision: { profile_id: "llm-vision", model: "gpt-6.2-sol" },
+    intent: { profile_id: "llm-intent", model: "gpt-6.1-terra" }, image: { profile_id: "llm-image", model: "gpt-image-2.6-sunburst", routing_strategy: "failover", fallbacks: [{ profile_id: "llm-image", model: "gpt-image-2.6-flare" }] },
     tts: { profile_id: "llm-voice", model: "speech-2.6-hd" }
   }
 };
@@ -467,7 +466,7 @@ const telegramGroups: BotGroupSummary[] = [
 ];
 const groups: BotGroupSummary[] = [
   { group_id: "100200301", group_name: "产品讨论（演示）", avatar_url: demoGroupAvatar, member_count: 186, max_member_count: 500, enabled: true, configured: true, joined: true, group_triggers: ["Diana", "diana"], system_prompt: "以准确、简洁的方式参与产品和工程讨论。", model_call_quota: 400, image_generation_daily_group_limit: 50, video_generation_daily_group_limit: 0, quota_call_limit: 400, quota_calls_used: 168, proactive_reply_chance: 1, proactive_reply_threshold: 0.9, reply_gate: { active_hours_enabled: true, active_start: "08:00", active_end: "23:30", timezone: "Asia/Shanghai", blocked_users: ["100200999"], owner_bypass: true }, plugin_overrides: { "official.repository-watch": true }, updated_at: before(12) },
-  { group_id: "100200418", group_name: "日常交流（演示）", avatar_url: demoGroupAvatar, member_count: 74, max_member_count: 200, enabled: true, configured: true, joined: true, group_triggers: ["Diana"], system_prompt: "自然参与闲聊，事实不确定时优先搜索。", chat_model: { profile_id: "llm-intent", model: "gpt-5.6-terra" }, quota_call_limit: 400, quota_calls_used: 400, proactive_reply_chance: 1, proactive_reply_threshold: 0.9, plugin_overrides: {}, updated_at: before(28) },
+  { group_id: "100200418", group_name: "日常交流（演示）", avatar_url: demoGroupAvatar, member_count: 74, max_member_count: 200, enabled: true, configured: true, joined: true, group_triggers: ["Diana"], system_prompt: "自然参与闲聊，事实不确定时优先搜索。", chat_model: { profile_id: "llm-intent", model: "gpt-6.1-terra" }, quota_call_limit: 400, quota_calls_used: 400, proactive_reply_chance: 1, proactive_reply_threshold: 0.9, plugin_overrides: {}, updated_at: before(28) },
   { group_id: "100200519", group_name: "设计讨论（演示）", avatar_url: demoGroupAvatar, member_count: 52, max_member_count: 200, enabled: true, configured: true, joined: true, group_triggers: ["画一张", "Diana"], system_prompt: "优先理解视觉需求，并在生图前补齐必要约束。", reply_gate: { active_hours_enabled: true, active_start: "09:00", active_end: "22:00", timezone: "Asia/Shanghai", blocked_users: ["100200888", "100200889"] }, updated_at: before(45) },
   { group_id: "100200627", group_name: "只读观察群（演示）", avatar_url: demoGroupAvatar, member_count: 318, max_member_count: 500, enabled: false, configured: true, joined: true, group_triggers: [], system_prompt: "仅记录事件，不主动回复。", plugin_overrides: {}, updated_at: before(90) }
 ];
@@ -812,7 +811,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     portrait_change_count: 1,
     style_updated: true,
     style_preview: "偏工程师节奏，短句直奔结论，常拿「开摆」「上灰度」互怼调侃，句末少用句号。",
-    model: "claude-opus-4-6",
+    model: "claude-opus-5-5",
     input_tokens: 4680,
     cached_input_tokens: 2304,
     output_tokens: 612,
@@ -853,7 +852,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     ],
     portrait_change_count: 1,
     mood_delta: 1,
-    model: "gpt-5.6-terra",
+    model: "gpt-6.1-terra",
     input_tokens: 2140,
     cached_input_tokens: 1664,
     output_tokens: 245,
@@ -878,7 +877,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     memory_change_count: 0,
     portrait_changes: [],
     portrait_change_count: 0,
-    model: "gpt-5.6-terra",
+    model: "gpt-6.1-terra",
     input_tokens: 1790,
     cached_input_tokens: 1536,
     output_tokens: 68,
@@ -917,7 +916,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
       { user_id: "880031", sender_name: "Kana", field: "timezone", label: "时区", value: "Asia/Tokyo", source: "inferred" }
     ],
     portrait_change_count: 1,
-    model: "claude-sonnet-5",
+    model: "claude-sonnet-5-5",
     input_tokens: 3120,
     cached_input_tokens: 1536,
     output_tokens: 340,
@@ -936,38 +935,38 @@ function demoEventHasRunningSubtask(event: AssistantEventDetail): boolean {
 export const demoEvents: AssistantEventDetail[] = [
   { id: "demo-event-proactive-generating", at: before(0.4), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880031", sender_name: "Kana", message_id: "demo-tg-140", text: "光顾着睡大觉了", handled: false, status: "done", outcome: "merged_into_backlog_turn", decision: "processing", reason: "已通过接话评分，正在生成回复（在跟机器人说话：是；闲聊适合度 0.53）", llm_calls: 1, input_tokens: 5353, output_tokens: 0, total_tokens: 5353 },
   { id: "demo-event-proactive-queued", at: before(0.2), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880032", sender_name: "Rin", message_id: "demo-tg-141", text: "今天群里怎么这么安静", handled: false, status: "done", outcome: "merged_into_backlog_turn", decision: "pending", reason: "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论" },
-  { id: "demo-event-qq-official", at: before(1.5), kind: "group", platform: "qq-official", profile_id: "bot-onebot", group_id: "D7A4E09C3B2F48A1965C0E7B13F2A8D4", group_name: "官方机器人测试群", user_id: "5F1C8E2A9B7D4630A1E2C3D4B5F60718", sender_name: "小满", message_id: "ROBOT1.0_demoXq7Lm2Pz9Rt4Vw8Yb3Nc6Kd1Fg5Hj0Ss.eUoIaQwErTyUiOpAsDfGhJkLzXcVbNm_demoMessageIdFromQQOfficialGateway", text: "@Diana 官方机器人这边也能用吗", reply: "能用的，私聊还会边生成边显示～", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 2100, llm_calls: 1, tool_calls: 0, input_tokens: 1820, output_tokens: 96, total_tokens: 1916, reply_models: ["gpt-5.6-terra"], outbound_message_id: "ROBOT1.0_demoOutboundAb12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34Yz56_demoOutboundMessageId!!,ROBOT1.0_demoOutboundZz98Yy76Xx54Ww32Vv10Uu98Tt76Ss54Rr32Qq10Pp98Oo76_demoSecondOutboundId!!" },
+  { id: "demo-event-qq-official", at: before(1.5), kind: "group", platform: "qq-official", profile_id: "bot-onebot", group_id: "D7A4E09C3B2F48A1965C0E7B13F2A8D4", group_name: "官方机器人测试群", user_id: "5F1C8E2A9B7D4630A1E2C3D4B5F60718", sender_name: "小满", message_id: "ROBOT1.0_demoXq7Lm2Pz9Rt4Vw8Yb3Nc6Kd1Fg5Hj0Ss.eUoIaQwErTyUiOpAsDfGhJkLzXcVbNm_demoMessageIdFromQQOfficialGateway", text: "@Diana 官方机器人这边也能用吗", reply: "能用的，私聊还会边生成边显示～", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 2100, llm_calls: 1, tool_calls: 0, input_tokens: 1820, output_tokens: 96, total_tokens: 1916, reply_models: ["gpt-6.1-terra"], outbound_message_id: "ROBOT1.0_demoOutboundAb12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34Yz56_demoOutboundMessageId!!,ROBOT1.0_demoOutboundZz98Yy76Xx54Ww32Vv10Uu98Tt76Ss54Rr32Qq10Pp98Oo76_demoSecondOutboundId!!" },
   // 主回复已经发出、触发的后台脚本还在跑：这条也算「处理中」，后台任务能展开调试记录。
-  { id: "demo-event-background-job", subtasks: [{ task_id: "job-100200a1", kind: "background_job", name: "后台脚本：等 arith20 消融跑完", phase: "running", started_at: before(2.5), updated_at: before(2.5), progress: ["第 1 次调用 bash：step 6/20 acc=0.68（演示）", "第 2 次调用 bash：sleep 20", "第 3 次调用 bash：step 12/20 acc=0.71（演示）"] }, { task_id: "task-100200b2", kind: "background_agent", name: "后台任务：整理消融结果成表格", phase: "completed", started_at: before(2.45), updated_at: before(1.2), finished_at: before(1.2), tokens: 18420, progress: ["读了 arith20 和 tok16 两份结果，列好对比维度（演示）", "按题目逐题对齐，标出作答但算错的 3 题（演示）", "表格写进工作区 report/ablation.md（演示）"] }], at: before(2.6), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7330", text: "@Diana 消融实验跑完了告诉我", reply: "跑起来啦，挂了个后台脚本盯着，跑完自动回报。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 22800, llm_calls: 3, tool_calls: 2, input_tokens: 21500, output_tokens: 410, total_tokens: 21910, reply_models: ["gpt-6-sol"], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7330", self_echo_at: before(2.4) },
-  { id: "demo-event-1", subtasks: [{ task_id: "demo-research-1", kind: "subtask", name: "子任务调研", phase: "completed", detail: "核实今天的发布变更（演示）", started_at: before(1.986), updated_at: before(1.959), finished_at: before(1.959) }], at: before(2), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7319", text: "@Diana 帮我总结一下今天的发布变更", reply: "今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。引用消息同时 @机器人时也会正确进入主 Agent。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 6800, llm_calls: 2, tool_calls: 1, input_tokens: 2470, output_tokens: 376, total_tokens: 2846, reply_models: ["gpt-6-sol"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-6-sol", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7319", self_echo_at: before(1) },
+  { id: "demo-event-background-job", subtasks: [{ task_id: "job-100200a1", kind: "background_job", name: "后台脚本：等 arith20 消融跑完", phase: "running", started_at: before(2.5), updated_at: before(2.5), progress: ["第 1 次调用 bash：step 6/20 acc=0.68（演示）", "第 2 次调用 bash：sleep 20", "第 3 次调用 bash：step 12/20 acc=0.71（演示）"] }, { task_id: "task-100200b2", kind: "background_agent", name: "后台任务：整理消融结果成表格", phase: "completed", started_at: before(2.45), updated_at: before(1.2), finished_at: before(1.2), tokens: 18420, progress: ["读了 arith20 和 tok16 两份结果，列好对比维度（演示）", "按题目逐题对齐，标出作答但算错的 3 题（演示）", "表格写进工作区 report/ablation.md（演示）"] }], at: before(2.6), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7330", text: "@Diana 消融实验跑完了告诉我", reply: "跑起来啦，挂了个后台脚本盯着，跑完自动回报。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 22800, llm_calls: 3, tool_calls: 2, input_tokens: 21500, output_tokens: 410, total_tokens: 21910, reply_models: ["gpt-6.2-sol"], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7330", self_echo_at: before(2.4) },
+  { id: "demo-event-1", subtasks: [{ task_id: "demo-research-1", kind: "subtask", name: "子任务调研", phase: "completed", detail: "核实今天的发布变更（演示）", started_at: before(1.986), updated_at: before(1.959), finished_at: before(1.959) }], at: before(2), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7319", text: "@Diana 帮我总结一下今天的发布变更", reply: "今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。引用消息同时 @机器人时也会正确进入主 Agent。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 6800, llm_calls: 2, tool_calls: 1, input_tokens: 2470, output_tokens: 376, total_tokens: 2846, reply_models: ["gpt-6.2-sol"], models: [{ model: "gpt-6.1-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-6.2-sol", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7319", self_echo_at: before(1) },
   { id: "demo-event-2", at: before(9), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200418", user_id: "100200812", sender_name: "栖迟", message_id: "demo-7298", text: "[图片]", handled: false, status: "ignored", outcome: "bot_message_ignored", decision: "not_replied", reason: "识别为其他机器人发送的自动消息；“识别机器人后不回复”已启用，因此未启动视觉模型和主 Agent。", duration_ms: 42, llm_calls: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0 },
-  { id: "demo-event-image-cache", at: before(12), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880031", sender_name: "Kana", message_id: "demo-tg-131", text: "分流出口，指 ai 服务代理到 us（", handled: false, status: "ignored", outcome: "ignored", decision: "not_replied", reason: "规则触发：基础概率 15%，本条 14%（对此人回复疲劳 0.05 ×0.96），命中=false，未调用接话评分", duration_ms: 3000, llm_calls: 1, input_tokens: 1594, output_tokens: 739, total_tokens: 2333, cached_input_tokens: 448, models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], purposes: [{ purpose: "image_description_cache", calls: 1, input_tokens: 1594, cached_input_tokens: 448, total_tokens: 2333 }] },
-  { id: "demo-event-3", at: before(18), kind: "private", platform: "telegram", profile_id: "bot-telegram", user_id: "880024", sender_name: "Demo User", message_id: "demo-tg-114", text: "Zeabur 最近有什么产品更新？", edited: true, edit_time: before(15), reply: "我检索了官方更新渠道，并按发布时间整理了近期变化；真实服务会在回答中保留来源链接。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "此机器人已启用私聊；问题包含时效性要求，Agent 先调用内置联网搜索再组织答案。", duration_ms: 8200, llm_calls: 2, input_tokens: 2844, output_tokens: 387, total_tokens: 3231, reply_models: ["claude-sonnet-5"], models: [{ model: "claude-sonnet-5", provider: "anthropic", calls: 2 }], delivery_stage: "acknowledged", outbound_message_id: "demo-tg-out-114" },
+  { id: "demo-event-image-cache", at: before(12), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880031", sender_name: "Kana", message_id: "demo-tg-131", text: "分流出口，指 ai 服务代理到 us（", handled: false, status: "ignored", outcome: "ignored", decision: "not_replied", reason: "规则触发：基础概率 15%，本条 14%（对此人回复疲劳 0.05 ×0.96），命中=false，未调用接话评分", duration_ms: 3000, llm_calls: 1, input_tokens: 1594, output_tokens: 739, total_tokens: 2333, cached_input_tokens: 448, models: [{ model: "gpt-6.1-terra", provider: "openai_compatible", calls: 1 }], purposes: [{ purpose: "image_description_cache", calls: 1, input_tokens: 1594, cached_input_tokens: 448, total_tokens: 2333 }] },
+  { id: "demo-event-3", at: before(18), kind: "private", platform: "telegram", profile_id: "bot-telegram", user_id: "880024", sender_name: "Demo User", message_id: "demo-tg-114", text: "Zeabur 最近有什么产品更新？", edited: true, edit_time: before(15), reply: "我检索了官方更新渠道，并按发布时间整理了近期变化；真实服务会在回答中保留来源链接。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "此机器人已启用私聊；问题包含时效性要求，Agent 先调用内置联网搜索再组织答案。", duration_ms: 8200, llm_calls: 2, input_tokens: 2844, output_tokens: 387, total_tokens: 3231, reply_models: ["claude-sonnet-5-5"], models: [{ model: "claude-sonnet-5-5", provider: "anthropic", calls: 2 }], delivery_stage: "acknowledged", outbound_message_id: "demo-tg-out-114" },
   { id: "demo-event-4", subtasks: [{ task_id: "demo-image-1", kind: "image", name: "图片生成", phase: "completed", detail: "雨夜城市里的复古电车（演示）", started_at: before(31.3), finished_at: before(31), updated_at: before(31) }], at: before(31), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200519", user_id: "100200913", sender_name: "星野", message_id: "demo-7220", text: "画一张雨夜城市里的复古电车", reply: "图片已生成并发送。事件明细默认显示缩略图，点击后查看原图。", handled: true, status: "replied", outcome: "image_generated", decision: "replied", reason: "命中群触发词并识别为明确的图片生成请求；调用独立生图模型。", duration_ms: 18400, llm_calls: 1, input_tokens: 1410, output_tokens: 262, total_tokens: 1672, delivery_stage: "echo_missing", outbound_message_id: "demo-out-7220", delivery_error: "接入端返回了消息 ID demo-out-7220，但 2m0s 内没有收到 QQ 回推" },
   { id: "demo-event-image-failed", subtasks: [{ task_id: "demo-image-2", kind: "image", name: "图片编辑", phase: "failed", detail: "把头像改成赛博朋克风（演示）", error: "图片接口的安全审核拒绝了这次请求", started_at: before(60.2), finished_at: before(60), updated_at: before(60) }], at: before(60), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200519", user_id: "100200913", sender_name: "星野", message_id: "demo-7201", text: "把我头像改成赛博朋克风", reply: "收到，这就改～", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "识别为明确的图片编辑请求；后台图片任务失败，已在群里说明原因和处理建议。", duration_ms: 2600, llm_calls: 1, input_tokens: 1320, output_tokens: 48, total_tokens: 1368 },
   { id: "demo-event-quote-7240", at: before(40), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7240", text: "那 Zeabur 自己的控制台也是这个路子吗", quote: { message_id: "demo-out-7166", user_id: "1002009006", sender_name: "Diana", text: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。" }, handled: false, status: "done", outcome: "not_replied", decision: "not_replied", reason: "引用的是机器人的回复，但只是在和其他群友讨论，主动回复判断认为不必插话。", duration_ms: 1200 },
   // 撤回机器人回复的通知：控制台会把它合进 demo-event-5，不单独占一行。
   { id: "demo-event-recall-7167", at: before(45), kind: "notice", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "1002009006", sender_name: "Diana", message_id: "demo-out-7167", sub_type: "group_recall", original_time: before(47), operator_id: "100200914", operator_name: "白榆", operator_role: "group_admin", text: "", handled: false, status: "done", outcome: "notice_group_recall", decision: "notice", reason: "已记录平台通知" },
-  { id: "demo-event-5", at: before(47), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200914", sender_name: "白榆", message_id: "demo-7166", text: "Zeabur 风味是什么", reply: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。", handled: true, status: "replied", outcome: "proactive_replied", decision: "replied", reason: "短句虽未显式 @机器人，但包含可回答的产品语境问题；主动回复判断认为应该参与。", duration_ms: 4900, llm_calls: 2, input_tokens: 1671, output_tokens: 237, total_tokens: 1908, reply_models: ["gpt-5.6-terra"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7166,demo-out-7167", delivery: { messages: 2, images: 1, media: [{ kind: "image", label: "表情包：懂了" }] }, recalls: [{ message_id: "demo-out-7167", at: before(45), operator_id: "100200914", operator_name: "白榆", operator_role: "group_admin" }] },
+  { id: "demo-event-5", at: before(47), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200914", sender_name: "白榆", message_id: "demo-7166", text: "Zeabur 风味是什么", reply: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。", handled: true, status: "replied", outcome: "proactive_replied", decision: "replied", reason: "短句虽未显式 @机器人，但包含可回答的产品语境问题；主动回复判断认为应该参与。", duration_ms: 4900, llm_calls: 2, input_tokens: 1671, output_tokens: 237, total_tokens: 1908, reply_models: ["gpt-6.1-terra"], models: [{ model: "gpt-6.1-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-6.1-terra", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7166,demo-out-7167", delivery: { messages: 2, images: 1, media: [{ kind: "image", label: "表情包：懂了" }] }, recalls: [{ message_id: "demo-out-7167", at: before(45), operator_id: "100200914", operator_name: "白榆", operator_role: "group_admin" }] },
   { id: "demo-event-err-1", at: before(84), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7150", text: "@Diana 帮我跑一遍最近的仓库巡检摘要", handled: false, status: "done", outcome: "processing_error", decision: "error", reason: "消息处理失败：上游网关超时 504 Gateway Timeout（模拟数据）", error: "upstream request timed out: 504 Gateway Timeout（模拟数据）", duration_ms: 15200 }
 ];
 
 const trace: AppLogEntry[] = [
-  { id: "trace-job-agent-model", kind: "debug", level: "info", action: "debug_trace", message: "模型请求完成", created_at: before(1.3), metadata: { subtask_id: "task-100200b2", phase: "model_request", purpose: "scheduled_query", model: "gpt-6-sol", provider: "openai_compatible", duration_ms: 4200, request: { messages: [{ role: "system", content: "【后台任务子会话】你在后台独立执行主会话交办的长任务。（演示）" }, { role: "user", content: "【后台任务】\n目标：整理消融结果成表格\n这是第 3 轮。（演示）" }] }, response: { text: "【完成】表格已写进 report/ablation.md（演示）" }, usage: { input_tokens: 6120, output_tokens: 180, total_tokens: 6300 } } },
+  { id: "trace-job-agent-model", kind: "debug", level: "info", action: "debug_trace", message: "模型请求完成", created_at: before(1.3), metadata: { subtask_id: "task-100200b2", phase: "model_request", purpose: "scheduled_query", model: "gpt-6.2-sol", provider: "openai_compatible", duration_ms: 4200, request: { messages: [{ role: "system", content: "【后台任务子会话】你在后台独立执行主会话交办的长任务。（演示）" }, { role: "user", content: "【后台任务】\n目标：整理消融结果成表格\n这是第 3 轮。（演示）" }] }, response: { text: "【完成】表格已写进 report/ablation.md（演示）" }, usage: { input_tokens: 6120, output_tokens: 180, total_tokens: 6300 } } },
   { id: "trace-job-start", kind: "debug", level: "info", action: "debug_trace", message: "后台脚本开始", created_at: before(2.5), metadata: { subtask_id: "job-100200a1", phase: "background_job_started", tool: "codemode", tool_input: { title: "等 arith20 消融跑完", code: "while (true) {\n  const r = await tools.command({ cmd: \"tail -n 3 run.log\" });\n  if (r.output.includes(\"DONE\")) return r.output;\n  await sleep(60000);\n}" } } },
   { id: "trace-job-tool-1", kind: "debug", level: "info", action: "debug_trace", message: "Agent 调用链更新", created_at: before(1.5), metadata: { subtask_id: "job-100200a1", phase: "agent_tool_completed", trace_id: "bg-job-job-100200a1", tool: "command", duration_ms: 120, tool_input: { cmd: "tail -n 3 run.log" }, tool_output: "step 12/20 acc=0.71（演示）" } },
-  { id: "trace-image-model", kind: "debug", level: "info", action: "debug_trace", message: "图片模型请求完成", created_at: before(31), metadata: { subtask_id: "demo-image-1", phase: "model_request", purpose: "image_generate", model: "演示图片模型", duration_ms: 18000, request: { prompt: "雨夜城市里的复古电车", size: "1024x1024", n: 1 }, response: { image_count: 1 } } },
+  { id: "trace-image-model", kind: "debug", level: "info", action: "debug_trace", message: "图片模型请求完成", created_at: before(31), metadata: { subtask_id: "demo-image-1", phase: "model_request", purpose: "image_generate", model: "gpt-image-2.6-sunburst", duration_ms: 18000, request: { prompt: "雨夜城市里的复古电车", size: "1024x1024", n: 1 }, response: { image_count: 1 } } },
   { id: "trace-subtask-model", kind: "debug", level: "info", action: "debug_trace", message: "子任务模型请求", created_at: before(1.975), metadata: { subtask_id: "demo-research-1", phase: "model_request", purpose: "subtask", duration_ms: 640, request: { messages: [{ role: "user", content: "核实今天的发布变更（演示）" }] }, response: { text: "先查询发布说明。（演示）" } } },
   { id: "trace-subtask-search", kind: "debug", level: "info", action: "debug_trace", message: "子任务搜索完成", created_at: before(1.96), metadata: { subtask_id: "demo-research-1", phase: "agent_tool_completed", tool: "web_search", duration_ms: 920, tool_input: { query: "Diana 发布说明（演示）" }, tool_output: "已找到发布说明与官方文档。（演示数据）", tool_metadata: { status: "ok", stop_reason: "sufficient_evidence", providers: [{ provider: "tavily", type: "api", status: "attempted", outcome: "success", attempts: 1 }, { provider: "searxng", type: "web", status: "attempted", outcome: "timeout", attempts: 1 }, { provider: "duckduckgo", type: "web", status: "not_executed", attempts: 0 }], attempts: [{ provider: "searxng", query_hash: "demo-a", status: "timeout", error_code: "timeout", duration_ms: 4000 }, { provider: "tavily", query_hash: "demo-a", status: "success", result_count: 6, duration_ms: 860 }] } } },
-  { id: "trace-image-failed-model", kind: "debug", level: "error", action: "debug_trace", message: "图片模型请求失败", created_at: before(60), metadata: { subtask_id: "demo-image-2", phase: "model_request", purpose: "image_generate", provider: "openai_compatible", model: "演示图片模型", duration_ms: 2100, request: { prompt: "把头像改成赛博朋克风", size: "1024x1024", n: 1 }, error: "llm: openai-compatible request failed: 400 Bad Request: code=moderation_blocked（演示）" } },
+  { id: "trace-image-failed-model", kind: "debug", level: "error", action: "debug_trace", message: "图片模型请求失败", created_at: before(60), metadata: { subtask_id: "demo-image-2", phase: "model_request", purpose: "image_generate", provider: "openai_compatible", model: "gpt-image-2.6-sunburst", duration_ms: 2100, request: { prompt: "把头像改成赛博朋克风", size: "1024x1024", n: 1 }, error: "llm: openai-compatible request failed: 400 Bad Request: code=moderation_blocked（演示）" } },
   { id: "trace-image-failed", kind: "debug", level: "error", action: "debug_trace", message: "图片任务失败", created_at: before(60), metadata: { subtask_id: "demo-image-2", phase: "image_task_failed", purpose: "图片编辑", category: "content_policy", reason: "图片接口的安全审核拒绝了这次请求（不代表已经确认请求违规）", advice: "换个说法、去掉可能被误判的描述后再试。", provider_label: "openai_compatible · 演示图片模型", notice: "图片编辑失败：图片接口的安全审核拒绝了这次请求（不代表已经确认请求违规）。\n处理建议：换个说法、去掉可能被误判的描述后再试。", notice_sent: true, error: "openai_compatible · 演示图片模型 调用失败：llm: openai-compatible request failed: 400 Bad Request: code=moderation_blocked（演示）" } },
-  { id: "trace-1", kind: "debug", level: "info", action: "agent_trace", message: "模型请求", created_at: before(1.989), metadata: { phase: "model_request", purpose: "intent", provider: "openai_compatible", model: "gpt-5.6-terra", duration_ms: 640, usage: { total_tokens: 430 }, request: { messages: [{ role: "system", content: "判断消息是否明确指向机器人" }, { role: "user", content: "@Diana 帮我总结一下今天的发布变更" }] }, response: { directed_at_bot: true, answerable: true, confidence: 0.99 } } },
-  { id: "trace-2", kind: "debug", level: "info", action: "agent_trace", message: "Agent 启动", created_at: before(1.988), metadata: { phase: "agent_started", model: "gpt-6-sol", available_tools: ["repository_history", "web_search", "memory_search", "message_send"] } },
+  { id: "trace-1", kind: "debug", level: "info", action: "agent_trace", message: "模型请求", created_at: before(1.989), metadata: { phase: "model_request", purpose: "intent", provider: "openai_compatible", model: "gpt-6.1-terra", duration_ms: 640, usage: { total_tokens: 430 }, request: { messages: [{ role: "system", content: "判断消息是否明确指向机器人" }, { role: "user", content: "@Diana 帮我总结一下今天的发布变更" }] }, response: { directed_at_bot: true, answerable: true, confidence: 0.99 } } },
+  { id: "trace-2", kind: "debug", level: "info", action: "agent_trace", message: "Agent 启动", created_at: before(1.988), metadata: { phase: "agent_started", model: "gpt-6.2-sol", available_tools: ["repository_history", "web_search", "memory_search", "message_send"] } },
   { id: "trace-3", kind: "debug", level: "info", action: "agent_trace", message: "仓库工具完成", created_at: before(1.955), metadata: { phase: "agent_tool_completed", tool: "repository_history", duration_ms: 920, tool_input: { repository: "SuInk/Diana", range: "today" }, tool_output: "读取到 6 条提交和 1 个 Release（模拟数据）" } },
   {
     id: "trace-reply", kind: "debug", level: "info", action: "agent_trace", message: "主对话回复", created_at: before(1.9),
     metadata: {
-      phase: "model_request", purpose: "reply", provider: "openai_compatible", model: "gpt-6-sol", duration_ms: 3180, ttft_ms: 680,
+      phase: "model_request", purpose: "reply", provider: "openai_compatible", model: "gpt-6.2-sol", duration_ms: 3180, ttft_ms: 680,
       request: {
         messages: [
           { role: "system", content: "你是 Diana，用简短的中文总结发布变更。" },
@@ -1033,8 +1032,8 @@ export const demoStatus: BotStatus = {
   llm_concurrency: {
     active: 3, peak: 9,
     models: [
-      { provider: "openai_compatible", model: "gpt-5.6-terra", active: 2, started_at: before(0.2) },
-      { provider: "anthropic", model: "claude-sonnet-5", active: 1, started_at: before(0.6) }
+      { provider: "openai_compatible", model: "gpt-6.1-terra", active: 2, started_at: before(0.2) },
+      { provider: "anthropic", model: "claude-sonnet-5-5", active: 1, started_at: before(0.6) }
     ]
   },
   llm_usage: {
@@ -1116,7 +1115,7 @@ let demoUpdateTokenConfigured = false;
 // 「LLM 调用」页签的模拟记录：够翻两页，夹着几次失败。
 function demoLLMCallLogs(): AppLogEntry[] {
   const purposes = ["reply", "proactive_reply_router", "memory_extract", "reply", "proactive_reply_router"];
-  const models = ["gpt-6-sol", "gpt-5.6-terra", "gpt-5.6-terra"];
+  const models = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-terra"];
   return Array.from({ length: 160 }, (_, index) => {
     const failed = index % 23 === 4;
     const model = models[index % models.length];
@@ -1695,18 +1694,24 @@ function demoWebChat(profile: string): DemoWebChatMessage[] {
 }
 
 // 费用页演示数据：按天生成确定的花费曲线，金额一律是微美元，和后端口径一致。
+const demoImageModel = "gpt-image-2.6-sunburst";
+const demoImageShare = 0.03;
+const demoCNYPerUSD = 7.2;
 let demoBillingSettings: import("../api").BillingSettings = {
-  currency: "USD", cny_per_usd: 7.2, multiplier: 0.6,
+  currency: "CNY", cny_per_usd: demoCNYPerUSD, multiplier: 0.6,
   // 演示「视觉理解」那个配置档走另一家中转，单独五折。
   provider_multipliers: { "llm-vision": 0.5 },
-  overrides: [{ model: "gpt-5.6-terra", input: 1.2, output: 4.8, cache_read: 0.12, note: "演示中转站报价" }]
+  overrides: [
+    { model: "gpt-6.1-terra", input: 1.2, output: 4.8, cache_read: 0.12, note: "演示中转站报价" },
+    { model: demoImageModel, input: 0, output: 0, per_call: 0.20 / demoCNYPerUSD, note: "演示生图按次计费" }
+  ]
 };
 // providers 是这个模型经哪些配置档（演示模型配置里的 ID）调用、各占几成；价格表按它拆行。
 const demoBillingModels = [
-  { model: "gpt-5.6-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 }, providers: [["llm-intent", "主动回复判断", 1]] },
-  { model: "gpt-6-sol", share: 0.34, price: { input: 2.5, output: 15, cache_read: 0.25 }, providers: [["llm-chat", "主对话模型", 0.7], ["llm-vision", "视觉理解", 0.3]] },
-  { model: "claude-sonnet-5-high", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3, approximated_by: "claude-sonnet-5" }, providers: [["llm-chat", "主对话模型", 1]] },
-  { model: "演示图片模型", share: 0.03, price: null, providers: [["llm-image", "图片生成", 1]] }
+  { model: "gpt-6.1-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 }, providers: [["llm-intent", "主动回复判断", 1]] },
+  { model: "gpt-6.2-sol", share: 0.34, price: { input: 2, output: 10, cache_read: 0.1 }, providers: [["llm-chat", "主对话模型", 0.7], ["llm-vision", "视觉理解", 0.3]] },
+  { model: "claude-sonnet-5-5-high", share: 0.17, price: { input: 2, output: 10, cache_read: 0.1, approximated_by: "claude-sonnet-5-5" }, providers: [["llm-chat", "主对话模型", 1]] },
+  { model: demoImageModel, share: demoImageShare, price: null, providers: [["llm-image", "图片生成", 1]] }
 ] as const;
 const demoBillingGroups = [
   { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200418", share: 0.38 },
@@ -1721,24 +1726,48 @@ function demoBillingDay(offset: number): { day: string; cost: number; calls: num
   const weekend = date.getDay() === 0 || date.getDay() === 6 ? 1.35 : 1;
   // 慢波看季节起伏，快波周期约 5 天、整周相加基本抵消，按周合并时不会一高一低交替。
   const wave = 1 + 0.25 * Math.sin(offset / 40) + 0.12 * Math.sin(offset * 1.25);
-  const cost = Math.round(820_000 * weekend * wave);
+  // 今日只算已经过去的时段，避免凌晨的今日花费超过滚动 24 小时。
+  const elapsed = offset === 0 ? (date.getHours() * 60 + date.getMinutes()) / 1440 : 1;
+  const cost = Math.round(820_000 * weekend * wave * elapsed);
   return { day, cost, calls: Math.round(cost / 2_600) };
 }
 
-// 另有约一成调用走演示的包月编程套餐（k3），不计按量花费，按开放平台价折算后并入统一显示的花费。
-function demoBillingAmount(cost: number, calls: number) {
-  const planCalls = Math.round(calls * 0.1);
+// 按次生图不产生模拟文本 Token。移除覆盖价后只将生图调用标为未定价。
+function demoImageCharge(calls: number) {
+  const rate = demoBillingSettings.overrides.find(entry => entry.model.toLowerCase() === demoImageModel);
+  const perCall = Math.round((rate?.per_call ?? 0) * 1_000_000);
+  const tokenCalls = rate && !perCall ? calls : 0;
+  const tokenCost = rate ? Math.round(tokenCalls * (1500 * rate.input + 1900 * (rate.cache_read || rate.input) + 260 * rate.output)) : 0;
+  return { cost_micros: calls * perCall + tokenCost, per_call_micros: calls * perCall, unpriced_calls: rate ? 0 : calls, tokenCalls };
+}
+
+function demoBillingAmount(cost: number, calls: number, imageCalls = 0, planCalls = 0) {
+  const image = demoImageCharge(imageCalls);
+  const tokens = calls - imageCalls + image.tokenCalls;
   return {
-    cost_micros: cost, calls, input_tokens: calls * 3_400, output_tokens: calls * 260, cached_input_tokens: calls * 1_900, unpriced_calls: Math.round(calls * 0.02),
-    plan_calls: planCalls, plan_reference_micros: planCalls * 7_400, plan_unrated_calls: 0
+    cost_micros: cost + image.cost_micros, per_call_micros: image.per_call_micros, calls,
+    input_tokens: tokens * 3_400, output_tokens: tokens * 260, cached_input_tokens: tokens * 1_900, unpriced_calls: image.unpriced_calls,
+    plan_calls: planCalls, plan_reference_micros: planCalls * 5_980, plan_unrated_calls: 0
   };
 }
 
-// 和后端一样：total_micros = 按量花费 + 套餐折算，排行按它从高到低。
-function demoBillingTotal<T extends { cost_micros: number; plan_reference_micros: number }>(item: T): T & { total_micros: number } {
-  return { ...item, total_micros: item.cost_micros + item.plan_reference_micros };
+function demoBillingBucket(cost: number, calls: number) {
+  return demoBillingAmount(cost, calls, Math.round(calls * demoImageShare), Math.round(calls * 0.1));
 }
-function demoBillingRanked<T extends { cost_micros: number; plan_reference_micros: number }>(items: T[]): (T & { total_micros: number })[] {
+
+// 和后端一样：total_micros = 按量花费 + 套餐折算，排行按它从高到低。
+function demoBillingTotal<T extends ReturnType<typeof demoBillingAmount>>(item: T) {
+  const total = item.cost_micros + item.plan_reference_micros;
+  // 演示按不同的缓存读、普通输入和输出单价分摊模拟总额。
+  const cached = item.cached_input_tokens * 0.2;
+  const uncached = (item.input_tokens - item.cached_input_tokens) * 2;
+  const tokenCost = total - item.per_call_micros;
+  const scale = tokenCost / Math.max(1, cached + uncached + item.output_tokens * 10);
+  const cached_micros = Math.round(cached * scale);
+  const uncached_micros = Math.round(uncached * scale);
+  return { ...item, total_micros: total, cached_micros, uncached_micros, output_micros: tokenCost - cached_micros - uncached_micros };
+}
+function demoBillingRanked<T extends ReturnType<typeof demoBillingAmount>>(items: T[]) {
   return items.map(demoBillingTotal).sort((a, b) => b.total_micros - a.total_micros);
 }
 
@@ -1753,20 +1782,22 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
       const override = demoBillingSettings.overrides.find((entry) => entry.model.toLowerCase() === item.model.toLowerCase());
       const catalog = item.price && index > 0 ? { ...item.price } : undefined;
       const calls = Math.round(4_200 * item.share * 3 * part);
+      const image = item.model === demoImageModel ? demoImageCharge(calls) : null;
       const own = demoBillingSettings.provider_multipliers?.[providerID];
       const multiplier = own ?? demoBillingSettings.multiplier;
       return {
         model: item.model, provider_id: providerID, provider_name: providerName, calls,
-        cost_micros: item.price ? Math.round(70_000_000 * item.share * part * (override ? 1 : multiplier / 0.6)) : 0, unpriced_calls: item.price ? 0 : calls,
+        cost_micros: image?.cost_micros ?? Math.round(70_000_000 * item.share * part * (override ? 1 : multiplier / 0.6)),
+        unpriced_calls: image?.unpriced_calls ?? 0,
         priced: Boolean(override || catalog), catalog, catalog_provider: catalog ? (item.model.startsWith("claude") ? "anthropic" : "openai") : undefined,
         override,
         rate: override ? { source: "override", ...override } : catalog ? { source: "models.dev", provider: "openai", multiplier, provider_multiplier: own !== undefined, ...catalog } : undefined
       };
     })).sort((a, b) => b.calls - a.calls);
-    if (!demoBillingSettings.overrides.some((entry) => entry.model.toLowerCase() === "k3")) {
+    if (!demoBillingSettings.overrides.some((entry) => entry.model.toLowerCase() === "k3.1-pro")) {
       rows.unshift({
-        model: "k3", provider_id: "demo-kimi", provider_name: "演示编程套餐", calls: 1_260, cost_micros: 0, unpriced_calls: 0, plan_calls: 1_260, plan_reference_micros: 1_260 * 7_400, priced: false,
-        plan: { provider: "kimi-code-plan-cn", canonical: "moonshotai/kimi-k3" }, reference: { input: 3, output: 15, cache_read: 0.3 }, reference_provider: "moonshotai"
+        model: "k3.1-pro", provider_id: "demo-kimi", provider_name: "演示编程套餐", calls: 1_260, cost_micros: 0, unpriced_calls: 0, plan_calls: 1_260, plan_reference_micros: 1_260 * 5_980, priced: false,
+        plan: { provider: "kimi-code-plan-cn", canonical: "moonshotai/kimi-k3.1-pro" }, reference: { input: 2, output: 10, cache_read: 0.2 }, reference_provider: "moonshotai"
       });
     }
     const query = url.searchParams.get("model")?.trim();
@@ -1783,34 +1814,66 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
     const todayDate = new Date(now);
     const today = dayKey(todayDate);
     const to = url.searchParams.get("to") || today;
-    const from = url.searchParams.get("from") || dayKey(new Date(now - 29 * 86_400_000));
+    const rolling = url.searchParams.get("hours") === "24";
+    const from = url.searchParams.get("from") || dayKey(new Date(now - (rolling ? 1 : 29) * 86_400_000));
     // 演示数据只造今天往前两年的花费，区间里更早或晚于今天的日子按 0 计。
     const offsetOf = (day: string) => Math.round((Date.parse(`${today}T00:00:00`) - Date.parse(`${day}T00:00:00`)) / 86_400_000);
     const daily: (ReturnType<typeof demoBillingAmount> & { day: string })[] = [];
     for (let cursor = new Date(`${from}T00:00:00`); dayKey(cursor) <= to; cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1)) {
       const offset = offsetOf(dayKey(cursor));
       const item = offset >= 0 && offset < 730 ? demoBillingDay(offset) : { cost: 0, calls: 0 };
-      daily.push({ day: dayKey(cursor), ...demoBillingAmount(item.cost, item.calls) });
+      daily.push({ day: dayKey(cursor), ...demoBillingBucket(item.cost, item.calls) });
     }
-    const total = (rows: { cost_micros: number; calls: number }[]) => demoBillingAmount(rows.reduce((sum, row) => sum + row.cost_micros, 0), rows.reduce((sum, row) => sum + row.calls, 0));
-    const window = total(daily);
-    const monthRows = Array.from({ length: todayDate.getDate() }, (_, offset) => { const item = demoBillingDay(offset); return { cost_micros: item.cost, calls: item.calls }; });
-    const month = total(monthRows);
-    const todayAmount = total(monthRows.slice(0, 1));
-    const slice = (key: string, share: number, extra: Record<string, string> = {}) => ({ key, ...extra, ...demoBillingAmount(Math.round(window.cost_micros * share), Math.round(window.calls * share)) });
+    const hourly = rolling ? Array.from({ length: 24 }, (_, i) => {
+      const start = now - (24 - i) * 3_600_000;
+      const calls = Math.round(18 + 7 * Math.sin(i * 0.43) + 4 * Math.cos(i * 1.38));
+      const amount = demoBillingBucket(calls * 2600, calls);
+      amount.cached_input_tokens = Math.round(amount.input_tokens * (0.55 + 0.23 * Math.sin(i * 0.89)));
+      return demoBillingTotal({ ...amount, start: new Date(start).toISOString(), end: new Date(start + 3_600_000).toISOString() });
+    }) : undefined;
+    const days = rolling ? [] : daily.map(demoBillingTotal);
+    const sum = (rows: ReturnType<typeof demoBillingTotal>[]) => {
+      const result = demoBillingTotal(demoBillingAmount(0, 0));
+      for (const row of rows) {
+        for (const key of Object.keys(result) as (keyof typeof result)[]) result[key] += row[key];
+      }
+      return result;
+    };
+    const buckets = hourly ?? days;
+    const window = sum(buckets);
+    const monthRows = Array.from({ length: todayDate.getDate() }, (_, offset) => {
+      const item = demoBillingDay(offset);
+      return demoBillingTotal(demoBillingBucket(item.cost, item.calls));
+    });
+    // 逐桶汇总取整后的次数，保证按次金额和图表、模型、用途排行一致。
+    const imageCalls = buckets.reduce((count, row) => count + Math.round(row.calls * demoImageShare), 0);
+    const image = demoBillingAmount(0, imageCalls, imageCalls);
+    const plan = demoBillingAmount(0, window.plan_calls, 0, window.plan_calls);
+    const textCost = window.cost_micros - image.cost_micros;
+    const textCalls = window.calls - imageCalls;
+    const slice = (key: string, share: number, extra: Record<string, string> = {}) => ({
+      key, ...extra, ...demoBillingAmount(Math.round(textCost * share), Math.round(textCalls * share) + Math.round(imageCalls * share), Math.round(imageCalls * share), Math.round(window.plan_calls * share))
+    });
+    const textSlice = (key: string, share: number, name?: string) => ({
+      key, name, ...demoBillingAmount(Math.round(textCost * share), Math.round((textCalls - window.plan_calls) * share))
+    });
     return json({
-      settings: demoBillingSettings, from, to, today: demoBillingTotal(todayAmount), month: demoBillingTotal(month), window: demoBillingTotal(window), daily: daily.map(demoBillingTotal),
+      settings: demoBillingSettings, from, to, today: monthRows[0], month: sum(monthRows), window, daily: days, hourly,
       by_model: window.calls ? demoBillingRanked([
-        ...demoBillingModels.map((item) => ({ ...slice(item.model, item.share), plan_calls: 0, plan_reference_micros: 0, ...(item.price ? { unpriced_calls: 0 } : { cost_micros: 0, unpriced_calls: Math.round(window.calls * item.share) }) })),
-        { key: "k3", ...demoBillingAmount(0, window.plan_calls), unpriced_calls: 0, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros }
+        ...demoBillingModels.filter(item => item.model !== demoImageModel).map(item => textSlice(item.model, item.share / (1 - demoImageShare))),
+        { key: demoImageModel, ...image }, { key: "k3.1-pro", ...plan }
       ]) : [],
       by_group: window.calls ? demoBillingRanked(demoBillingGroups.map((item) => slice(`${item.profile_id}\u0000${item.group_id}`, item.share, { profile_id: item.profile_id, platform: item.platform, group_id: item.group_id }))) : [],
-      by_purpose: window.calls ? demoBillingRanked(demoBillingPurposes.map(([purpose, share]) => slice(purpose, share))) : [],
+      by_purpose: window.calls ? demoBillingRanked([
+        ...demoBillingPurposes.map(([key, share]) => ({
+          key, ...demoBillingAmount(Math.round(textCost * share), Math.round(textCalls * share), 0, Math.round(window.plan_calls * share))
+        })),
+        { key: "image_generate", ...image }
+      ]) : [],
       by_provider: window.calls ? demoBillingRanked([
-        { ...slice("demo-relay", 0.71, { name: "演示中转站" }), plan_calls: 0, plan_reference_micros: 0 },
-        { ...slice("demo-official", 0.24, { name: "演示官方直连" }), plan_calls: 0, plan_reference_micros: 0 },
-        { key: "demo-kimi", name: "演示编程套餐", ...demoBillingAmount(0, window.plan_calls), unpriced_calls: 0, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros },
-        { ...slice("", 0.05), plan_calls: 0, plan_reference_micros: 0 }
+        textSlice("demo-relay", 0.71, "演示中转站"), textSlice("demo-official", 0.24, "演示官方直连"), textSlice("", 0.05),
+        { key: "llm-image", name: "图片生成", ...image },
+        { key: "demo-kimi", name: "演示编程套餐", ...plan }
       ]) : [],
       by_profile: window.calls ? demoBillingRanked([slice("bot-onebot", 0.86, { profile_id: "bot-onebot" }), slice("bot-telegram", 0.14, { profile_id: "bot-telegram" })]) : []
     });
@@ -2441,7 +2504,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         app_error_logs: appErrors,
         categories: [
           ...(failedCalls > 0
-            ? [{ source: "llm", key: "llm:gpt-6-sol", label: "模型调用失败 · gpt-6-sol", model: "gpt-6-sol", purpose: "reply", action: "llm_call_failed", count: failedCalls, recovered_count: recoveredCalls, latest_at: before(9), sample: "429 Too Many Requests: rate limit exceeded（模拟数据）" }]
+            ? [{ source: "llm", key: "llm:gpt-6.2-sol", label: "模型调用失败 · gpt-6.2-sol", model: "gpt-6.2-sol", purpose: "reply", action: "llm_call_failed", count: failedCalls, recovered_count: recoveredCalls, latest_at: before(9), sample: "429 Too Many Requests: rate limit exceeded（模拟数据）" }]
             : []),
           ...(eventErrors > 0
             ? [{ source: "event", key: "event:processing_error", label: "消息处理异常 · 消息处理失败", action: "processing_error", count: eventErrors, latest_at: before(84), sample: "upstream request timed out: 504 Gateway Timeout（模拟数据）" }]
@@ -2452,7 +2515,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         ],
         recent: [
           ...(failedCalls > 0
-            ? [{ id: "llm-call-004", at: before(9), source: "llm", action: "llm_call_failed", message: "模型「gpt-6-sol」调用失败", detail: "429 Too Many Requests: rate limit exceeded（模拟数据）", model: "gpt-6-sol", provider: "openai_compatible", purpose: "reply", group_id: "100200301", group_name: "周末摸鱼群", recovered: true }]
+            ? [{ id: "llm-call-004", at: before(9), source: "llm", action: "llm_call_failed", message: "模型「gpt-6.2-sol」调用失败", detail: "429 Too Many Requests: rate limit exceeded（模拟数据）", model: "gpt-6.2-sol", provider: "openai_compatible", purpose: "reply", group_id: "100200301", group_name: "周末摸鱼群", recovered: true }]
             : []),
           ...(eventErrors > 0
             ? [{ id: "demo-event-err-1", at: before(84), source: "event", outcome: "processing_error", message: "消息处理失败：upstream request timed out: 504 Gateway Timeout（模拟数据）", detail: "upstream request timed out: 504 Gateway Timeout（模拟数据）", profile_id: "bot-onebot", group_id: "100200301", group_name: "周末摸鱼群", message_id: "demo-7150" }]
@@ -2474,11 +2537,11 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({
       checked_at: new Date().toISOString(),
       // 一条在冷却的候选，好让模型分配一览里能看到黄点。
-      candidates: [{ profile_id: "llm-vision", model: "gpt-6-sol", failure_count: 3, last_failure_at: before(4), cooldown_until: new Date(Date.now() + 6 * 60_000).toISOString() }],
+      candidates: [{ profile_id: "llm-vision", model: "gpt-6.2-sol", failure_count: 3, last_failure_at: before(4), cooldown_until: new Date(Date.now() + 6 * 60_000).toISOString() }],
       calls: [
-        { profile_id: "llm-chat", model: "gpt-6-sol", at: before(2), ok: true },
-        { profile_id: "llm-vision", model: "gpt-6-sol", at: before(47), ok: true },
-        { profile_id: "llm-intent", model: "gpt-5.6-terra", at: before(1), ok: false }
+        { profile_id: "llm-chat", model: "gpt-6.2-sol", at: before(2), ok: true },
+        { profile_id: "llm-vision", model: "gpt-6.2-sol", at: before(47), ok: true },
+        { profile_id: "llm-intent", model: "gpt-6.1-terra", at: before(1), ok: false }
       ]
     });
   }
@@ -2576,7 +2639,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/llm/config/refresh-models") {
     // 演示：上游多了一个新模型。preview 只返回、不保存；确认时带 add 才加进去。
     const id = String(body.id ?? "");
-    const fresh = { id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 };
+    const fresh = { id: "gpt-6.2-astra", input_modalities: ["text", "image", "pdf"], output_modalities: ["text"], context_window_tokens: 1_050_000 };
     const target = (llmConfig.profiles ?? []).find((profile) => profile.id === id);
     const isNew = !(target?.models ?? []).some((model) => model.id === fresh.id);
     if (body.preview) return json({ ...llmConfig, added_models: isNew ? [fresh] : [] });
@@ -2597,9 +2660,9 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/llm/test") {
     if (body.mode === "image") {
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024"><rect width="1024" height="1024" fill="#20242a"/><circle cx="512" cy="430" r="230" fill="#c44c7d"/><path d="M330 360 390 170 475 340M549 340 635 170 695 360" fill="#c44c7d"/><circle cx="440" cy="430" r="22" fill="#fff"/><circle cx="584" cy="430" r="22" fill="#fff"/><path d="M430 560 Q512 620 594 560" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round"/><text x="512" y="850" text-anchor="middle" fill="#fff" font-family="sans-serif" font-size="42">Diana 生图测试 · 模拟结果</text></svg>`;
-      return json({ provider: "openai_compatible", model: "gpt-image-2.5-sunburst", images: [`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`] });
+      return json({ provider: "openai_compatible", model: "gpt-image-2.6-sunburst", images: [`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`] });
     }
-    return json({ provider: "openai_compatible", model: String(body.model ?? "gpt-6-sol"), text: "模型测试通过。这是 Pages 演示模式返回的模拟结果，不会消耗真实 Token。", usage: { input_tokens: 36, output_tokens: 24, total_tokens: 60 } });
+    return json({ provider: "openai_compatible", model: String(body.model ?? "gpt-6.2-sol"), text: "模型测试通过。这是 Pages 演示模式返回的模拟结果，不会消耗真实 Token。", usage: { input_tokens: 36, output_tokens: 24, total_tokens: 60 } });
   }
 
   if (path === "/api/assistant/stickers/facets") return json(demoStickerFacets(url.searchParams));
@@ -3174,7 +3237,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       memory_change_count: 1,
       portrait_changes: [],
       portrait_change_count: 0,
-      model: "claude-opus-4-6",
+      model: "claude-opus-5-5",
       input_tokens: 3560,
       cached_input_tokens: 2048,
       output_tokens: 290,
@@ -3771,8 +3834,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 
   // 浏览器页与模型容灾记录：未带 kind 时按 action 和 profile 筛；带 kind 时走下方统一日志筛选。
   const failoverLogs: AppLogEntry[] = [
-    { id: "failover-log-1", kind: "error", level: "error", action: "llm_failover", message: "「对话主力 / gpt-6-sol」调用失败，已切到「视觉备用 / gpt-6-sol」；连续失败 2/3 次，下次照样先试它", detail: "429 Too Many Requests（模拟数据）", target: "llm-chat", metadata: { group: "chat", model: "gpt-6-sol", from: "llm-chat", to: "llm-vision", to_model: "gpt-6-sol" }, created_at: before(18) },
-    { id: "failover-log-2", kind: "error", level: "error", action: "llm_failover", message: "「视觉备用 / gpt-6-sol」调用失败，已切到「意图识别 / gpt-5.6-terra」；冷却到 14:32", detail: "502 Bad Gateway（模拟数据）", target: "llm-vision", metadata: { group: "chat", model: "gpt-6-sol", from: "llm-vision", to: "llm-intent", to_model: "gpt-5.6-terra" }, created_at: before(4) }
+    { id: "failover-log-1", kind: "error", level: "error", action: "llm_failover", message: "「对话主力 / gpt-6.2-sol」调用失败，已切到「视觉备用 / gpt-6.2-sol」；连续失败 2/3 次，下次照样先试它", detail: "429 Too Many Requests（模拟数据）", target: "llm-chat", metadata: { group: "chat", model: "gpt-6.2-sol", from: "llm-chat", to: "llm-vision", to_model: "gpt-6.2-sol" }, created_at: before(18) },
+    { id: "failover-log-2", kind: "error", level: "error", action: "llm_failover", message: "「视觉备用 / gpt-6.2-sol」调用失败，已切到「意图识别 / gpt-6.1-terra」；冷却到 14:32", detail: "502 Bad Gateway（模拟数据）", target: "llm-vision", metadata: { group: "chat", model: "gpt-6.2-sol", from: "llm-vision", to: "llm-intent", to_model: "gpt-6.1-terra" }, created_at: before(4) }
   ];
   if (path === "/api/logs" && url.searchParams.get("action") && !url.searchParams.get("kind")) {
     const actions = new Set((url.searchParams.get("action") ?? "").split(",").filter(Boolean));

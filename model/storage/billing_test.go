@@ -30,8 +30,8 @@ func TestBillingDailyAccumulatesAndFilters(t *testing.T) {
 	store := newBillingTestStore(t)
 	ctx := context.Background()
 	rows := []billing.DailyRow{
-		{Day: "2026-12-01", ProfileID: "qq", GroupID: "200", Model: "m", Calls: 1, InputTokens: 10, CostMicros: 100},
-		{Day: "2026-12-01", ProfileID: "qq", GroupID: "200", Model: "m", Calls: 1, InputTokens: 5, CostMicros: 50},
+		{Day: "2026-12-01", ProfileID: "qq", GroupID: "200", Model: "m", Calls: 1, InputTokens: 10, CostMicros: 100, CostParts: billing.CostParts{CachedMicros: 10, UncachedMicros: 50, OutputMicros: 40}},
+		{Day: "2026-12-01", ProfileID: "qq", GroupID: "200", Model: "m", Calls: 1, InputTokens: 5, CostMicros: 50, CostParts: billing.CostParts{CachedMicros: 5, UncachedMicros: 25, PerCallMicros: 20}},
 		{Day: "2026-12-02", ProfileID: "qq", GroupID: "201", Model: "m", Calls: 1, CostMicros: 7},
 		{Day: "2026-12-03", ProfileID: "tg", Model: "m", Calls: 1, CostMicros: 1000, UnpricedCalls: 1},
 	}
@@ -44,7 +44,7 @@ func TestBillingDailyAccumulatesAndFilters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 3 || all[0].Calls != 2 || all[0].InputTokens != 15 || all[0].CostMicros != 150 {
+	if len(all) != 3 || all[0].Calls != 2 || all[0].InputTokens != 15 || all[0].CostMicros != 150 || all[0].CostParts != (billing.CostParts{CachedMicros: 15, UncachedMicros: 75, OutputMicros: 40, PerCallMicros: 20}) {
 		t.Fatalf("rows = %#v", all)
 	}
 	checks := []struct {
@@ -91,16 +91,16 @@ func TestBillingSettingsRoundTrip(t *testing.T) {
 	store := newBillingTestStore(t)
 	ctx := context.Background()
 	settings, err := store.BillingSettings(ctx)
-	if err != nil || settings.Currency != billing.CurrencyUSD || settings.Multiplier != 1 {
+	if err != nil || settings.Currency != billing.CurrencyCNY || settings.Multiplier != 1 {
 		t.Fatalf("default = %#v %v", settings, err)
 	}
-	want := billing.Settings{Currency: "cny", CNYPerUSD: 7.1, Multiplier: 0.8,
+	want := billing.Settings{Currency: "usd", CNYPerUSD: 7.1, Multiplier: 0.8,
 		Overrides: []billing.PriceOverride{{Model: "m", Input: 1, Output: 2}}}
 	if err := store.SaveBillingSettings(ctx, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.BillingSettings(ctx)
-	if err != nil || got.Currency != billing.CurrencyCNY || got.Multiplier != 0.8 || len(got.Overrides) != 1 {
+	if err != nil || got.Currency != billing.CurrencyUSD || got.CNYPerUSD != want.CNYPerUSD || got.Multiplier != 0.8 || len(got.Overrides) != 1 {
 		t.Fatalf("got = %#v %v", got, err)
 	}
 	if err := store.SaveBillingSettings(ctx, billing.Settings{Currency: "EUR"}); err == nil {
@@ -291,5 +291,35 @@ INSERT INTO llm_cost_daily (day, model, calls, cost_micros, updated_at) VALUES (
 		if row.Model == "old" && (row.Calls != 3 || row.CostMicros != 11 || row.PlanCalls != 0) || row.Model == "k3" && row.PlanReferenceMicros != 5 {
 			t.Fatalf("row = %#v", row)
 		}
+	}
+}
+
+func TestBillingHourlyUsesExactWindow(t *testing.T) {
+	store := newBillingTestStore(t)
+	ctx := context.Background()
+	start := time.Date(2026, 12, 1, 23, 35, 27, 123000000, time.Local)
+	end := start.Add(24 * time.Hour)
+	for _, at := range []time.Time{
+		start.Add(-time.Nanosecond), start, start.Add(time.Hour - time.Nanosecond),
+		start.Add(time.Hour), end.Add(-time.Nanosecond), end,
+	} {
+		if err := store.AppendLog(ctx, applog.Entry{
+			Action: "llm_usage", CreatedAt: at, Kind: applog.KindOperation, Level: applog.LevelInfo, Message: "x",
+			Metadata: map[string]any{"profile_id": "a", "input_tokens": 100, "cached_input_tokens": 60, "cost_micros": 8},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := store.BillingHourly(ctx, billing.Pricer{}, "", start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || !rows[0].Start.Equal(start) || rows[0].Calls != 2 || rows[0].CachedInputTokens != 120 || rows[0].CostMicros != 16 ||
+		!rows[1].Start.Equal(start.Add(time.Hour)) || rows[1].Calls != 1 || !rows[2].Start.Equal(end.Add(-time.Hour)) || rows[2].Calls != 1 {
+		t.Fatalf("hourly=%#v", rows)
+	}
+	daily, err := store.BillingDaily(ctx, billing.SpendFilter{}, start.Format(billing.DayLayout), end.Format(billing.DayLayout))
+	if err != nil || len(daily) != 0 {
+		t.Fatalf("daily=%#v err=%v", daily, err)
 	}
 }

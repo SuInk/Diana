@@ -25,8 +25,9 @@ import (
 const MicrosPerUSD = 1_000_000
 
 const (
-	CurrencyUSD = "USD"
-	CurrencyCNY = "CNY"
+	CurrencyUSD     = "USD"
+	CurrencyCNY     = "CNY"
+	defaultCurrency = CurrencyCNY
 )
 
 // DefaultCNYPerUSD 是没填汇率时的人民币换算率，只影响显示。
@@ -69,7 +70,7 @@ type PriceOverride struct {
 
 // DefaultSettings 是什么都没配时的设置。
 func DefaultSettings() Settings {
-	return Settings{Currency: CurrencyUSD, CNYPerUSD: DefaultCNYPerUSD, Multiplier: 1, ProviderMultipliers: map[string]float64{}, Overrides: []PriceOverride{}}
+	return Settings{Currency: defaultCurrency, CNYPerUSD: DefaultCNYPerUSD, Multiplier: 1, ProviderMultipliers: map[string]float64{}, Overrides: []PriceOverride{}}
 }
 
 const (
@@ -84,7 +85,7 @@ func (s Settings) Normalize() (Settings, error) {
 	out := s
 	out.Currency = strings.ToUpper(strings.TrimSpace(out.Currency))
 	if out.Currency == "" {
-		out.Currency = CurrencyUSD
+		out.Currency = defaultCurrency
 	}
 	if out.Currency != CurrencyUSD && out.Currency != CurrencyCNY {
 		return s, fmt.Errorf("币种只支持 USD 或 CNY")
@@ -231,6 +232,7 @@ func (p Pricer) overrideRate(model string) (Rate, bool) {
 // Charge 是一次调用的记账结果，三选一：有单价（Rate 非空）、包月套餐（Plan 非空）、
 // 未定价（Unpriced）。
 type Charge struct {
+	CostParts
 	CostMicros int64
 	Rate       *Rate
 	Unpriced   bool
@@ -256,7 +258,7 @@ func (p Pricer) ChargeCalls(providerID, model string, usage Usage, calls int64) 
 	calls = max(calls, 1)
 	if rate, ok := p.overrideRate(model); ok && model != "" {
 		cost, applied := rate.costCalls(usage, calls)
-		return Charge{CostMicros: cost, Rate: &applied}
+		return Charge{CostMicros: cost, Rate: &applied, CostParts: applied.SplitCost(usage, cost)}
 	}
 	if p.Plan != nil && model != "" {
 		if plan, ok := p.Plan(strings.TrimSpace(providerID), model); ok {
@@ -264,6 +266,7 @@ func (p Pricer) ChargeCalls(providerID, model string, usage Usage, calls int64) 
 			if rate, ok := p.referenceRate(plan.Canonical); ok {
 				charge.ReferenceMicros, rate = rate.costCalls(usage, calls)
 				charge.Reference = &rate
+				charge.CostParts = rate.SplitCost(usage, charge.ReferenceMicros)
 			}
 			return charge
 		}
@@ -273,7 +276,7 @@ func (p Pricer) ChargeCalls(providerID, model string, usage Usage, calls int64) 
 		return Charge{Unpriced: true}
 	}
 	cost, applied := rate.costCalls(usage, calls)
-	return Charge{CostMicros: cost, Rate: &applied}
+	return Charge{CostMicros: cost, Rate: &applied, CostParts: applied.SplitCost(usage, cost)}
 }
 
 func (r Rate) costCalls(usage Usage, calls int64) (int64, Rate) {
@@ -341,6 +344,38 @@ func (r Rate) Cost(usage Usage) (int64, Rate) {
 		micros *= applied.Multiplier
 	}
 	return int64(math.Round(micros)), applied
+}
+
+// CostParts 拆分实际记账金额（含套餐折算），没有历史单价的部分留在总额里。
+type CostParts struct {
+	CachedMicros   int64 `json:"cached_micros"`
+	UncachedMicros int64 `json:"uncached_micros"`
+	OutputMicros   int64 `json:"output_micros"`
+	PerCallMicros  int64 `json:"per_call_micros"`
+}
+
+func (p *CostParts) Add(other CostParts) {
+	p.CachedMicros += other.CachedMicros
+	p.UncachedMicros += other.UncachedMicros
+	p.OutputMicros += other.OutputMicros
+	p.PerCallMicros += other.PerCallMicros
+}
+
+// SplitCost 使用记账时已选定的价格档位。累计取整再相减，保证各段之和等于原账单，
+// 按次价包含多次调用时也直接取账单扣除 Token 费用后的余数。
+func (r Rate) SplitCost(usage Usage, total int64) CostParts {
+	if total <= 0 {
+		return CostParts{}
+	}
+	r.PerCall = 0
+	cached := min(max(usage.CachedInput, 0), max(usage.Input, 0))
+	hit, _ := r.Cost(Usage{Input: cached, CachedInput: cached})
+	input, _ := r.Cost(Usage{Input: usage.Input, CachedInput: cached})
+	tokens, _ := r.Cost(usage)
+	if hit < 0 || hit > input || input > tokens || tokens > total {
+		return CostParts{}
+	}
+	return CostParts{CachedMicros: hit, UncachedMicros: input - hit, OutputMicros: tokens - input, PerCallMicros: total - tokens}
 }
 
 // MicrosToUSD 把记账单位换成美元。

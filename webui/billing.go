@@ -24,6 +24,10 @@ type billingBackfiller interface {
 	BackfillBillingDaily(ctx context.Context, pricer billing.Pricer, since, until time.Time) (storage.BackfillResult, error)
 }
 
+type billingHourlyReader interface {
+	BillingHourly(ctx context.Context, pricer billing.Pricer, profileID string, since, until time.Time) ([]storage.BillingLogBucket, error)
+}
+
 type billingSettingsInvalidator interface {
 	InvalidateBillingSettings()
 }
@@ -98,6 +102,7 @@ func (h *BotHandler) saveBillingSettings(c *gin.Context) {
 }
 
 type billingAmount struct {
+	billing.CostParts
 	// TotalMicros 是费用页统一显示的花费：按量花费 CostMicros 加上套餐调用按开放平台价
 	// 折算的 PlanReferenceMicros。账本里两者分开存，这里只在汇总时相加。
 	TotalMicros       int64 `json:"total_micros"`
@@ -114,6 +119,7 @@ type billingAmount struct {
 }
 
 func (a *billingAmount) add(row billing.DailyRow) {
+	a.CostParts.Add(row.CostParts)
 	a.PlanCalls += row.PlanCalls
 	a.PlanReferenceMicros += row.PlanReferenceMicros
 	a.PlanUnratedCalls += row.PlanUnratedCalls
@@ -131,6 +137,12 @@ type billingDay struct {
 	billingAmount
 }
 
+type billingHour struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+	billingAmount
+}
+
 type billingSlice struct {
 	Key       string `json:"key"`
 	ProfileID string `json:"profile_id,omitempty"`
@@ -144,12 +156,14 @@ type billingSlice struct {
 type billingOverview struct {
 	Settings billing.Settings `json:"settings"`
 	// From、To 是统计区间，两端都含，服务器本地日期。
-	From      string         `json:"from"`
-	To        string         `json:"to"`
-	Today     billingAmount  `json:"today"`
-	Month     billingAmount  `json:"month"`
-	Window    billingAmount  `json:"window"`
-	Daily     []billingDay   `json:"daily"`
+	From   string        `json:"from"`
+	To     string        `json:"to"`
+	Today  billingAmount `json:"today"`
+	Month  billingAmount `json:"month"`
+	Window billingAmount `json:"window"`
+	Daily  []billingDay  `json:"daily"`
+	// 近 24 小时按实际经过的时间分段，跨午夜或夏令时仍然是 24 根柱子。
+	Hourly    []billingHour  `json:"hourly,omitempty"`
 	ByModel   []billingSlice `json:"by_model"`
 	ByGroup   []billingSlice `json:"by_group"`
 	ByPurpose []billingSlice `json:"by_purpose"`
@@ -174,9 +188,16 @@ func billingDaysParam(c *gin.Context) (int, bool) {
 	return days, true
 }
 
-// billingRangeParam 读统计区间：from/to 是本地日期（两端都含），都不传时默认近 30 天，
-// 只传一头时另一头取今天或往前 30 天。
+// billingRangeParam 读统计区间。hours=24 表示从请求时间倒推 24 小时。
+// 日期查询的 from/to 两端都含，保留旧接口不传参数时的近 30 天行为。
 func billingRangeParam(c *gin.Context, now time.Time) (time.Time, time.Time, bool) {
+	if hours := c.Query("hours"); hours != "" {
+		if hours != "24" || c.Query("from") != "" || c.Query("to") != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "hours 仅支持 24，不能和日期范围同时使用"})
+			return time.Time{}, time.Time{}, false
+		}
+		return now.Add(-24 * time.Hour), now, true
+	}
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	parse := func(key string, fallback time.Time) (time.Time, bool) {
 		raw := strings.TrimSpace(c.Query(key))
@@ -215,6 +236,7 @@ func (h *BotHandler) billingOverview(c *gin.Context) {
 		return
 	}
 	now := time.Now().Local()
+	rolling := c.Query("hours") == "24"
 	fromDay, toDay, ok := billingRangeParam(c, now)
 	if !ok {
 		return
@@ -228,20 +250,13 @@ func (h *BotHandler) billingOverview(c *gin.Context) {
 	today := now.Format(billing.DayLayout)
 	windowStart, windowEnd := fromDay.Format(billing.DayLayout), toDay.Format(billing.DayLayout)
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format(billing.DayLayout)
-	// 一次读出区间和本月（今日在本月里），再按行分到各个合计。
+	// 今日和本月始终读日账本，滚动 24 小时的区间合计和排行另从调用日志读取。
 	rows, err := store.BillingDaily(ctx, billing.SpendFilter{ProfileID: botProfileScope(c)}, min(windowStart, monthStart), max(windowEnd, today))
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "billing_overview", err, "", nil)
 		return
 	}
 	out := billingOverview{Settings: settings, From: windowStart, To: windowEnd, Daily: []billingDay{}}
-	for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
-		out.Daily = append(out.Daily, billingDay{Day: day.Format(billing.DayLayout)})
-	}
-	daily := map[string]*billingDay{}
-	for index := range out.Daily {
-		daily[out.Daily[index].Day] = &out.Daily[index]
-	}
 	models, groups, purposes, profiles, providers := map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}
 	slice := func(target map[string]*billingSlice, key string, build func() billingSlice) *billingSlice {
 		if target[key] == nil {
@@ -251,27 +266,15 @@ func (h *BotHandler) billingOverview(c *gin.Context) {
 		}
 		return target[key]
 	}
-	for _, row := range rows {
-		if row.Day >= monthStart && row.Day <= today {
-			out.Month.add(row)
-		}
-		if row.Day == today {
-			out.Today.add(row)
-		}
-		if row.Day < windowStart || row.Day > windowEnd {
-			continue
-		}
+	addToWindow := func(row billing.DailyRow) {
 		out.Window.add(row)
-		if day := daily[row.Day]; day != nil {
-			day.add(row)
-		}
 		slice(models, row.Model, func() billingSlice { return billingSlice{} }).add(row)
 		purpose := row.Purpose
 		if purpose == "" {
 			purpose = "unlabeled"
 		}
 		slice(purposes, purpose, func() billingSlice { return billingSlice{} }).add(row)
-		// 行按日期升序，后来的名字覆盖先前的。
+		// 行按时间升序，后来的名字覆盖先前的。
 		provider := slice(providers, row.ProviderID, func() billingSlice { return billingSlice{} })
 		provider.add(row)
 		if row.ProviderName != "" {
@@ -283,6 +286,47 @@ func (h *BotHandler) billingOverview(c *gin.Context) {
 			slice(groups, key, func() billingSlice {
 				return billingSlice{ProfileID: row.ProfileID, Platform: row.Platform, GroupID: row.GroupID}
 			}).add(row)
+		}
+	}
+	daily := map[string]*billingDay{}
+	if !rolling {
+		for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
+			out.Daily = append(out.Daily, billingDay{Day: day.Format(billing.DayLayout)})
+		}
+		for index := range out.Daily {
+			daily[out.Daily[index].Day] = &out.Daily[index]
+		}
+	}
+	for _, row := range rows {
+		if row.Day >= monthStart && row.Day <= today {
+			out.Month.add(row)
+		}
+		if row.Day == today {
+			out.Today.add(row)
+		}
+		if day := daily[row.Day]; day != nil {
+			day.add(row)
+			addToWindow(row)
+		}
+	}
+	if rolling {
+		reader, ok := store.(billingHourlyReader)
+		if !ok {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "计费存储不支持按小时统计"})
+			return
+		}
+		hourly, err := reader.BillingHourly(ctx, h.billingPricer(settings), botProfileScope(c), fromDay, toDay)
+		if err != nil {
+			h.writeError(c, http.StatusInternalServerError, "billing_hourly", err, "", nil)
+			return
+		}
+		for start := fromDay; start.Before(toDay); start = start.Add(time.Hour) {
+			out.Hourly = append(out.Hourly, billingHour{Start: start, End: start.Add(time.Hour)})
+		}
+		for _, row := range hourly {
+			index := int(row.Start.Sub(fromDay) / time.Hour)
+			out.Hourly[index].add(row.DailyRow)
+			addToWindow(row.DailyRow)
 		}
 	}
 	out.ByModel, out.ByGroup, out.ByPurpose, out.ByProfile = sortedBillingSlices(models), sortedBillingSlices(groups), sortedBillingSlices(purposes), sortedBillingSlices(profiles)
@@ -378,7 +422,7 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 			item.UnpricedCalls += row.UnpricedCalls
 			item.PlanCalls += row.PlanCalls
 			item.PlanReferenceMicros += row.PlanReferenceMicros
-			// 行按日期升序，后来的名字覆盖先前的。
+			// 行按时间升序，后来的名字覆盖先前的。
 			if row.ProviderName != "" {
 				item.ProviderName = row.ProviderName
 			}

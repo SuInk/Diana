@@ -95,7 +95,7 @@ func TestNormalizeFillsDefaultsAndValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if settings.Currency != CurrencyUSD || settings.CNYPerUSD != DefaultCNYPerUSD || settings.Multiplier != 1 {
+	if settings.Currency != CurrencyCNY || settings.CNYPerUSD != DefaultCNYPerUSD || settings.Multiplier != 1 {
 		t.Fatalf("defaults = %#v", settings)
 	}
 	cases := map[string]Settings{
@@ -189,6 +189,9 @@ func TestChargePrecedenceAndPlanReference(t *testing.T) {
 
 	plan := pricer.Charge("kimi", "k3", usage)
 	// 600×3 + 400×0.3 + 100×15 = 3420，不乘 0.5。
+	if plan.CostParts != (CostParts{CachedMicros: 120, UncachedMicros: 1800, OutputMicros: 1500}) {
+		t.Fatalf("plan split = %#v", plan.CostParts)
+	}
 	if plan.Plan != "kimi-code-plan-cn" || plan.CostMicros != 0 || plan.Unpriced || plan.Reference == nil || plan.ReferenceMicros != 3420 || plan.Reference.Source != SourcePlanReference {
 		t.Fatalf("plan = %#v", plan)
 	}
@@ -221,7 +224,7 @@ func TestChargeCallsUsesPerCallAverage(t *testing.T) {
 			"tiered": {Input: 1, Over200K: &llm.ModelPriceTier{Input: 2}},
 		}),
 	}
-	if got := pricer.ChargeCalls("", "per-call", Usage{Input: 1000}, 3); got.CostMicros != 1000+30_000 {
+	if got := pricer.ChargeCalls("", "per-call", Usage{Input: 1000}, 3); got.CostMicros != 1000+30_000 || got.PerCallMicros != 30_000 || got.UncachedMicros != 1000 {
 		t.Fatalf("per-call = %d", got.CostMicros)
 	}
 	// 两次各 15 万：合计 30 万超线，但每次都没超，按低档。
@@ -230,5 +233,24 @@ func TestChargeCallsUsesPerCallAverage(t *testing.T) {
 	}
 	if got := pricer.ChargeCalls("", "tiered", Usage{Input: 500_000}, 2); got.CostMicros != 1_000_000 {
 		t.Fatalf("tier high = %d", got.CostMicros)
+	}
+}
+
+func TestChargeBreakdownKeepsBilledTotal(t *testing.T) {
+	pricer := Pricer{Settings: Settings{Multiplier: 0.5}, Lookup: fixedLookup(map[string]llm.ModelPrice{
+		"m": {Input: 2, CacheRead: 0.5, Output: 8, Over200K: &llm.ModelPriceTier{Input: 4, CacheRead: 1, Output: 16}},
+	})}
+	for _, tc := range []struct {
+		usage Usage
+		parts CostParts
+	}{
+		{Usage{Input: 1000, CachedInput: 400, Output: 100}, CostParts{CachedMicros: 100, UncachedMicros: 600, OutputMicros: 400}},
+		{Usage{Input: 200001, CachedInput: 10, Output: 2}, CostParts{CachedMicros: 5, UncachedMicros: 399982, OutputMicros: 16}},
+		{Usage{Input: 1, CachedInput: 2, Output: 1}, CostParts{OutputMicros: 4}},
+	} {
+		charge := pricer.Charge("", "m", tc.usage)
+		if charge.CostParts != tc.parts || charge.CachedMicros+charge.UncachedMicros+charge.OutputMicros+charge.PerCallMicros != charge.CostMicros {
+			t.Fatalf("usage=%#v charge=%#v", tc.usage, charge)
+		}
 	}
 }
