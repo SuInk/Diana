@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { parse } from "@vue/compiler-sfc";
-import { botContextLimits, modelRequestTimeoutMilliseconds } from "./configuration-sync.ts";
+import { botContextLimits, botNumberSettings, modelRequestTimeoutMilliseconds } from "./configuration-sync.ts";
 import { effectiveModelInfo, mergeModelMetadata } from "./model-metadata.ts";
 import { FALLBACK_REPLY_TONE, replyToneOverride } from "./reply-tone.ts";
 import { accountSafetyRulesOverride, FALLBACK_ACCOUNT_SAFETY_RULES } from "./account-safety-rules.ts";
@@ -17,6 +17,7 @@ const ast = ts.createSourceFile("view.ts", script, ts.ScriptTarget.Latest, true,
 function loadFunction(name, context) {
   if (name === "save") {
     context.botContextLimits = botContextLimits;
+    context.botNumberSettings = botNumberSettings;
     context.modelRequestTimeoutMilliseconds = modelRequestTimeoutMilliseconds;
     context.modelRequestTimeoutDraft ??= { value: 0 };
     context.replyToneOverride = replyToneOverride;
@@ -335,7 +336,7 @@ test("timeout saves keep newer drafts, failed edits and a different bot intact",
       botImageGenerationLimitsPayload: () => ({}), botVideoGenerationLimitsPayload: () => ({}), mediaGenerationCooldownPayload: () => ({}),
       isOneBotPlatform: { value: false }, busy: { value: false }, creating: { value: false }, page: { value: "edit" },
       tokenDrafts: {}, triggersDraft: { value: "" }, welcomeTemplatesDraft: { value: "" }, proactiveGroupsDraft: { value: "" }, proactivePayload: () => undefined, replyFilterRulesDraft: { value: [] }, replyFilterRulesPayload: () => [], replySplitRulesDraft: { value: [] }, allowlistDraft: { value: "" }, splitList: () => [], parseTriggerWords,
-      defaultRecallReplyAutoDeleteDelaySeconds: 60, admissionMode: { value: "disabled" }, privateAdmissionMode: { value: "owner_only" }, privateAllowedUsers: { value: [] },
+      admissionMode: { value: "disabled" }, privateAdmissionMode: { value: "owner_only" }, privateAllowedUsers: { value: [] },
       toastError: error => errors.push(error), toastSuccess() {}, profileSet: { value: {} }, residencyPanel: { value: null }, builtInPluginPanels: () => [], saveMediaBaseURLIfChanged: async () => {},
       saveBotProfileConfig: value => { payload = value; return new Promise((resolve, reject) => { complete = () => outcome === "failure" ? reject(new Error("failed")) : resolve(value); }); }
     });
@@ -344,6 +345,8 @@ test("timeout saves keep newer drafts, failed edits and a different bot intact",
     assert.equal(payload.model_request_timeout_ms, 1250);
     assert.equal(payload.request_timeout_ms, 180000);
     assert.equal(payload.wallet_auto_approve_cents, 20000);
+    assert.equal(payload.recall_reply_auto_delete_delay_seconds, 60);
+    assert.equal(payload.send_chunk_interval_ms, 1200);
     assert.equal(payload.max_context_tokens, 256000);
     assert.equal(payload.recent_message_limit, 80);
     if (outcome === "newer") context.modelRequestTimeoutDraft.value = 8;
@@ -395,7 +398,7 @@ test("saving writes mixed follow rows as follow_chat_route and keeps whole-role 
     botImageGenerationLimitsPayload: () => ({}), botVideoGenerationLimitsPayload: () => ({}), mediaGenerationCooldownPayload: () => ({}),
     isOneBotPlatform: { value: false }, busy: { value: false }, creating: { value: false }, page: { value: "edit" },
     tokenDrafts: {}, triggersDraft: { value: "" }, welcomeTemplatesDraft: { value: "" }, proactiveGroupsDraft: { value: "" }, proactivePayload: () => undefined, replyFilterRulesDraft: { value: [] }, replyFilterRulesPayload: () => [], replySplitRulesDraft: { value: [] }, allowlistDraft: { value: "" }, splitList: () => [], parseTriggerWords,
-    defaultRecallReplyAutoDeleteDelaySeconds: 60, admissionMode: { value: "disabled" }, privateAdmissionMode: { value: "owner_only" }, privateAllowedUsers: { value: [] },
+    admissionMode: { value: "disabled" }, privateAdmissionMode: { value: "owner_only" }, privateAllowedUsers: { value: [] },
     toastError: error => assert.fail(error), toastSuccess() {}, profileSet: { value: {} }, residencyPanel: { value: null }, builtInPluginPanels: () => [], saveMediaBaseURLIfChanged: async () => {},
     saveBotProfileConfig: async value => { payload = value; return value; }
   });

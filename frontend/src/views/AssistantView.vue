@@ -927,7 +927,7 @@
               </div>
               <div class="field">
                 <label for="bot-maxreply">单条回复上限（字符）</label>
-                <input id="bot-maxreply" v-model.number="form.max_reply_chars" class="input" inputmode="numeric" />
+                <input id="bot-maxreply" v-model.number="form.max_reply_chars" @blur="restoreBotNumber('max_reply_chars')" class="input" inputmode="numeric" />
               </div>
               <div class="field wide">
                 <label class="switch">
@@ -1044,12 +1044,12 @@
               </div>
               <div class="field">
                 <label for="bot-interval">分段发送间隔（毫秒）</label>
-                <input id="bot-interval" v-model.number="form.send_chunk_interval_ms" class="input" inputmode="numeric" placeholder="留空按 1200" />
+                <input id="bot-interval" v-model.number="form.send_chunk_interval_ms" @blur="restoreBotNumber('send_chunk_interval_ms')" class="input" inputmode="numeric" placeholder="留空按 1200" />
                 <span class="hint">连发多条之间至少停多久，发太快容易被平台风控。</span>
               </div>
               <div class="field">
                 <label for="bot-typing-speed">打字速度（毫秒/字）</label>
-                <input id="bot-typing-speed" v-model.number="form.typing_delay_per_char_ms" class="input" type="number" min="1" max="1000" step="1" inputmode="numeric" placeholder="留空按 100" :disabled="!form.typing_delay_enabled" />
+                <input id="bot-typing-speed" v-model.number="form.typing_delay_per_char_ms" @blur="restoreBotNumber('typing_delay_per_char_ms')" class="input" type="number" min="1" max="1000" step="1" inputmode="numeric" placeholder="留空按 100" :disabled="!form.typing_delay_enabled" />
                 <span class="hint">每个字等多久。100 约等于一秒十个字；越大越慢。</span>
               </div>
               <div v-if="isOneBotPlatform" class="field wide">
@@ -1102,7 +1102,7 @@
               </div>
               <div class="field">
                 <label for="bot-reply-merge-confidence">合并回复置信度阈值（%）</label>
-                <input id="bot-reply-merge-confidence" v-model.number="form.reply_merge_confidence_percent" class="input" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="75" />
+                <input id="bot-reply-merge-confidence" v-model.number="form.reply_merge_confidence_percent" @blur="restoreBotNumber('reply_merge_confidence_percent')" class="input" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="75" />
                 <span class="hint">对方在机器人回复前又补了一句时，把它并进同一次回复。数值越低越容易合并，留空默认 75。</span>
               </div>
             </div>
@@ -1279,6 +1279,7 @@
                 <input
                   id="bot-welcome-cooldown"
                   v-model.number="form.welcome_llm_cooldown_seconds"
+                  @blur="restoreBotNumber('welcome_llm_cooldown_seconds')"
                   class="input"
                   inputmode="numeric"
                   placeholder="默认 300"
@@ -1448,6 +1449,7 @@
                 <input
                   id="bot-recall-delete-delay"
                   v-model.number="form.recall_reply_auto_delete_delay_seconds"
+                  @blur="restoreBotNumber('recall_reply_auto_delete_delay_seconds')"
                   class="input"
                   type="number"
                   min="1"
@@ -1838,12 +1840,12 @@
                 </div>
                 <div v-if="boxAccess !== 'off'" class="field">
                   <label for="agent-box-disk">工作区磁盘上限（MB）</label>
-                  <input id="agent-box-disk" v-model.number="form.agent_box_disk_limit_mb" class="input" inputmode="numeric" placeholder="5120" />
+                  <input id="agent-box-disk" v-model.number="form.agent_box_disk_limit_mb" @blur="restoreBotNumber('agent_box_disk_limit_mb')" class="input" inputmode="numeric" placeholder="5120" />
                   <span class="hint">每个群或私聊的容器最多存多少 MB 文件，默认 5120（5 GB）。满了就不能再写，需要清理。</span>
                 </div>
                 <div class="field">
                   <label for="agent-timeout">插件脚本超时（毫秒）</label>
-                  <input id="agent-timeout" v-model.number="form.agent_command_timeout_ms" class="input" inputmode="numeric" />
+                  <input id="agent-timeout" v-model.number="form.agent_command_timeout_ms" @blur="restoreBotNumber('agent_command_timeout_ms')" class="input" inputmode="numeric" />
                 </div>
               </template>
               <!-- 文件交付已内化为基础能力，原插件页的参数挪到这里。 -->
@@ -1927,8 +1929,8 @@
               </div>
               <div class="field wide">
                 <label for="bot-backfill-limit">回补 / 重试条数</label>
-                <input id="bot-backfill-limit" v-model.number="form.history_backfill_message_limit" class="input" inputmode="numeric" min="1" max="100" placeholder="1" />
-                <span class="hint">重启或断线恢复后，每个群或私聊最多补回几条错过的 @ 和私聊，默认 3。</span>
+                <input id="bot-backfill-limit" v-model.number="form.history_backfill_message_limit" @blur="restoreBotNumber('history_backfill_message_limit')" class="input" inputmode="numeric" min="1" max="100" placeholder="1" />
+                <span class="hint">重启或断线恢复后，每个群或私聊最多补回几条错过的 @ 和私聊，默认 {{ botNumberDefaults.history_backfill_message_limit }} 条。</span>
               </div>
             </div>
           </section>
@@ -2075,7 +2077,7 @@
               </div>
               <div class="field">
                 <label for="bot-concurrency">全局并发数</label>
-                <input id="bot-concurrency" v-model.number="form.max_bot_concurrency" class="input" inputmode="numeric" />
+                <input id="bot-concurrency" v-model.number="form.max_bot_concurrency" @blur="restoreBotNumber('max_bot_concurrency')" class="input" inputmode="numeric" />
               </div>
             </div>
           </section>
@@ -2393,7 +2395,7 @@ import { ALL_PROFILES, botCreateRequested, botScope, setBotScope, setScopeLeaveG
 import { botPrivacyDefaults, botPrivacySummary, personalPrivacyFields } from "../lib/bot-privacy";
 import { copyBotConfiguration } from "../lib/bot-config-copy";
 import { findWebSocketConnectionConflict } from "../lib/bot-connection-conflicts";
-import { botContextLimits, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
+import { botContextLimits, botNumberDefaults, botNumberSettings, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
 import { mergeModelMetadata, effectiveModelInfo, imageModelSupportsAnimation } from "../lib/model-metadata";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Ref } from "vue";
 import { useSectionOutline } from "../lib/section-outline";
@@ -3070,7 +3072,6 @@ const residencyPanel = ref<InstanceType<typeof AgentResidencyPanel> | null>(null
 const fileParserSettings = ref<InstanceType<typeof BuiltInPluginSettings> | null>(null);
 const fileDeliverySettings = ref<InstanceType<typeof BuiltInPluginSettings> | null>(null);
 const builtInPluginPanels = () => [fileParserSettings.value, fileDeliverySettings.value];
-const defaultRecallReplyAutoDeleteDelaySeconds = 60;
 const maximumRecallReplyAutoDeleteDelaySeconds = 60 * 60;
 // 临时响应屏蔽的默认值与上限，和后端 types.go 里的同名常量保持一致。
 const defaultReplySuppressionMinMinutes = 10;
@@ -5042,6 +5043,11 @@ function setRoleModel(role: RoleKey, value: string): void {
   }
 }
 
+function restoreBotNumber(key: keyof typeof botNumberDefaults): void {
+  const current = form.value;
+  if (current && !String(current[key] ?? "").trim()) current[key] = botNumberDefaults[key];
+}
+
 function setForm(config: BotProfileConfig): void {
   savedModelRequestTimeoutMS.value = config.model_request_timeout_ms ?? 0;
   modelRequestTimeoutDraft.value = modelRequestTimeoutSeconds(config.model_request_timeout_ms);
@@ -5053,6 +5059,7 @@ function setForm(config: BotProfileConfig): void {
   form.value = {
     ...config,
     ...botContextLimits(config),
+    ...botNumberSettings(config),
     participation: participationFromConfig(config),
     proactive_messaging: proactiveFormValue(config.proactive_messaging),
     profiles: undefined,
@@ -5082,7 +5089,6 @@ function setForm(config: BotProfileConfig): void {
     // 后端归一化后总会回填 mode；旧配置没有该字段时按布尔开关折算。
     agent_command_sandbox_allow_network: config.agent_command_sandbox_allow_network ?? false,
     agent_box_access: config.agent_box_access ?? 'owner',
-    agent_box_disk_limit_mb: config.agent_box_disk_limit_mb ?? 5120,
     ...normalizeBrowserPermissions(config.agent_browser_access, config.agent_sandbox_browser_access),
     reply_reference_mode: config.reply_reference_mode ?? "auto",
     model_disclosure: config.model_disclosure ?? "everyone",
@@ -5099,7 +5105,6 @@ function setForm(config: BotProfileConfig): void {
     muted_reply_judgment_enabled: config.muted_reply_judgment_enabled ?? false,
     error_persona_reply_enabled: config.error_persona_reply_enabled ?? false,
     recall_reply_auto_delete_enabled: config.recall_reply_auto_delete_enabled ?? false,
-    recall_reply_auto_delete_delay_seconds: config.recall_reply_auto_delete_delay_seconds ?? defaultRecallReplyAutoDeleteDelaySeconds,
     member_commands_enabled: config.member_commands_enabled ?? true,
     debug_mode_enabled: config.debug_mode_enabled ?? true,
     cross_group_memory_enabled: config.cross_group_memory_enabled ?? false,
@@ -5395,7 +5400,7 @@ async function save(): Promise<void> {
   }
   const recallDeleteDelay = Number(current.recall_reply_auto_delete_delay_seconds);
   if (
-    current.recall_reply_auto_delete_enabled &&
+    current.recall_reply_auto_delete_enabled && String(current.recall_reply_auto_delete_delay_seconds ?? "").trim() &&
     (!Number.isInteger(recallDeleteDelay) || recallDeleteDelay < 1 || recallDeleteDelay > maximumRecallReplyAutoDeleteDelaySeconds)
   ) {
     toastError(`回复保留时间请输入 1 到 ${maximumRecallReplyAutoDeleteDelaySeconds} 秒之间的整数`);
@@ -5524,14 +5529,13 @@ async function save(): Promise<void> {
       // 数字框清空后 v-model.number 给的是空串，后端按整数解析会整份拒收。
       model_call_quota: Math.max(0, Math.round(Number(current.model_call_quota) || 0)),
       ...botContextLimits(current),
+      ...botNumberSettings(current),
       ...botImageGenerationLimitsPayload(current),
       ...botVideoGenerationLimitsPayload(current),
       ...mediaGenerationCooldownPayload(current),
       timezone: (current.timezone ?? "").trim(),
       forward_reply_chunk_threshold: Number(current.forward_reply_chunk_threshold) || 0,
-      reply_merge_confidence_percent: Number(current.reply_merge_confidence_percent) || 0,
       ...sendRetryPayload(current),
-      typing_delay_per_char_ms: Number(current.typing_delay_per_char_ms) || 0,
       imessage_poll_seconds: Math.max(0, Math.round(Number(current.imessage_poll_seconds) || 0)),
       ...secrets,
       group_triggers: parseTriggerWords(triggersDraft.value),
@@ -5541,16 +5545,12 @@ async function save(): Promise<void> {
         .filter((item) => item !== ""),
       reply_filter_rules: replyFilterRulesPayload(),
       reply_split_rules: replySplitRulesDraft.value.map((item) => item.trim()).filter((item) => item !== ""),
-      welcome_llm_cooldown_seconds: Number(current.welcome_llm_cooldown_seconds) || 0,
       proactive_messaging: proactivePayload(current.proactive_messaging, proactiveGroupsDraft.value),
       // 清空的输入框是空字符串，后端的整数字段读不了；0 表示用默认值。
       reply_suppression_min_minutes: Math.trunc(Number(current.reply_suppression_min_minutes)) || 0,
       reply_suppression_max_minutes: Math.trunc(Number(current.reply_suppression_max_minutes)) || 0,
       bot_reply_loop_threshold: Math.trunc(Number(current.bot_reply_loop_threshold)) || 0,
       reply_refusal_threshold: Math.trunc(Number(current.reply_refusal_threshold)) || 0,
-      recall_reply_auto_delete_delay_seconds: Number.isInteger(recallDeleteDelay)
-        ? recallDeleteDelay
-        : defaultRecallReplyAutoDeleteDelaySeconds,
       group_admission: { mode: admissionMode.value },
       private_admission: {
         mode: privateAdmissionMode.value,

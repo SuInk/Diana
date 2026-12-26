@@ -4,7 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { effectScope, nextTick } from "vue";
-import { botContextLimits, maximumModelRequestTimeoutMS, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, configurationKindForMutation, notifyConfigurationChanged, useConfigurationRefresh } from "./configuration-sync.ts";
+import { botContextLimits, botNumberSettings, maximumModelRequestTimeoutMS, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, configurationKindForMutation, notifyConfigurationChanged, useConfigurationRefresh } from "./configuration-sync.ts";
 import { describeServerFailure } from "./gateway-error.ts";
 
 test("bot context fields show and submit numeric defaults while preserving custom limits", () => {
@@ -17,6 +17,21 @@ test("bot context fields show and submit numeric defaults while preserving custo
   assert.deepEqual(botContextLimits({ ...custom, max_context_tokens: "" }), { ...custom, max_context_tokens: 256000 });
   assert.equal(botContextLimits({ recent_message_limit: 1 }).recent_message_limit, 5);
   assert.equal(botContextLimits({ recent_message_limit: 300 }).recent_message_limit, 200);
+});
+
+test("bot integer settings restore defaults for blank inputs and preserve custom values", () => {
+  const defaults = {
+    max_reply_chars: 3500, send_chunk_interval_ms: 1200, typing_delay_per_char_ms: 100,
+    reply_merge_confidence_percent: 75, welcome_llm_cooldown_seconds: 300,
+    recall_reply_auto_delete_delay_seconds: 60, agent_box_disk_limit_mb: 5120,
+    agent_command_timeout_ms: 10000, history_backfill_message_limit: 1, max_bot_concurrency: 8
+  };
+  assert.deepEqual(botNumberSettings({}), defaults);
+  for (const key of Object.keys(defaults)) {
+    for (const value of ["", "  ", 0]) assert.deepEqual(botNumberSettings({ [key]: value }), defaults);
+    assert.equal(botNumberSettings({ [key]: "25" })[key], 25);
+  }
+  assert.throws(() => botNumberSettings({ max_bot_concurrency: 1.5 }), /整数/);
 });
 
 const flush = async () => { await nextTick(); await new Promise(resolve => setImmediate(resolve)); };
