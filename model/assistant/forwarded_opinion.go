@@ -92,7 +92,9 @@ func (r *Runtime) forwardedOpinionContext(ctx context.Context, event MessageEven
 		return ""
 	}
 	session := sessionKey(event)
-	from := event.Time - int64(earlierRecallLookback/time.Second)
+	// 转发署名只能作为近期指代线索，独立于原话的向量召回范围。
+	const forwardedOpinionLookback = 7 * 24 * time.Hour
+	from := event.Time - int64(forwardedOpinionLookback/time.Second)
 	if resets, ok := store.(contextResetTimeReader); ok {
 		at, err := resets.ContextResetAt(load, session)
 		if err != nil {

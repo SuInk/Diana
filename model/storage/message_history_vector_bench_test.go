@@ -134,7 +134,7 @@ func vectorBenchQuery(index int) assistant.MessageHistoryVectorQuery {
 	}
 }
 
-// 单会话 7 天窗口：自动召回每轮都走的就是这条。
+// 单会话固定 7 天窗口，保留和历史基准相同的查询规模。
 func BenchmarkVectorSearchSingleSession(b *testing.B) {
 	store := vectorBenchStore(b)
 	ctx := context.Background()

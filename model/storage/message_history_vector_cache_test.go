@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,6 +172,61 @@ func TestMessageVectorCacheMatchesFullScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("增量同步之后")
+}
+
+func TestMessageVectorRecentMessageLimitBeforeScoring(t *testing.T) {
+	ctx := context.Background()
+	store := vectorStore(t)
+	session := "onebot-main:group:window"
+	for _, item := range []struct {
+		id     string
+		at     int64
+		vector []float32
+	}{
+		{"old", 10, []float32{1, 0}},
+		{"a", 20, []float32{1, 1}},
+		{"b", 20, []float32{1, 2}},
+		{"no-vector", 30, nil},
+		{"recent", 40, []float32{1, 3}},
+		{"future", 110, []float32{1, 0}},
+	} {
+		if err := store.AppendMessageEvent(ctx, session, vectorEvent(item.at, "window", item.id, item.id)); err != nil {
+			t.Fatal(err)
+		}
+		if item.vector != nil {
+			if err := store.SaveMessageEventVector(ctx, session, item.id, "embed-v1", item.vector); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	warmVectorCache(t, store, "embed-v1", session)
+	for _, tc := range []struct {
+		limit int
+		from  int64
+		want  string
+	}{
+		{0, 0, "old,a,b,recent"},
+		{2, 0, "recent"},
+		{3, 0, "a,b,recent"}, // 边界同秒的消息一起保留。
+		{20_000, 0, "old,a,b,recent"},
+		{20_000, 21, "recent"},
+	} {
+		q := vectorCacheTestQuery(session, []float32{1, 0})
+		start, err := store.RecentMessageWindowStart(ctx, session, tc.from, q.ThroughTime, tc.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q.FromTime = start
+		cached, scanned := vectorHitsBothWays(t, store, q)
+		assertSameVectorHits(t, tc.want, cached, scanned)
+		var ids []string
+		for _, h := range cached {
+			ids = append(ids, h.Event.MessageID)
+		}
+		if strings.Join(ids, ",") != tc.want {
+			t.Fatalf("窗口 %+v，实际 %v", tc, ids)
+		}
+	}
 }
 
 // 消息行的时间被改写而缓存还没过期时，读 payload 那步按库里的时间再核一遍，
