@@ -20,8 +20,9 @@ import (
 // 了」「投影仪也到了」，两条路都没走通，模型把扛上楼的东西认成了投影仪。向量索引里
 // 那几句原话一直都在。
 const (
-	// earlierRecallLookback 是往回找多久。再往前的多半已经不是同一件事。
-	earlierRecallLookback = 7 * 24 * time.Hour
+	// 只在最近消息窗口之前再取这么多条做向量比较。低频会话也能找回几个月前的
+	// 原话，高频会话在缓存未就绪时不用读完整个会话的向量。
+	earlierRecallMessageLimit = 20_000
 	// earlierRecallBurstWindow / earlierRecallBurstMax：同一个人在这段时间里连发的几条
 	// 并进查询。只拿最后一条查，「投影仪也到了」在生产回放里查出来全是噪声；带上前面
 	// 的「扛着爬了15楼」，早上那段对话排到了第一。
@@ -45,12 +46,16 @@ const (
 	earlierRecallMaxLines = 12
 )
 
-const earlierRecallPromptPrefix = "<earlier_messages>\n本群更早的聊天里和当前消息相关的片段（已不在最近消息里，按时间排列）。\n"
+const earlierRecallPromptPrefix = "<earlier_messages>\n本会话更早的相关片段，按时间排列。只凭片段不能断定谁从哪天开始、第一次或从没说过。问到时间可按账号查原话，区分本会话和别处，只说查到的记录。\n"
 
 const earlierRecallPromptSuffix = "</earlier_messages>"
 
 // earlierRecallNoisePattern 去掉链接和 CQ 码再数字数：只有链接或表情的消息跟什么都像。
 var earlierRecallNoisePattern = regexp.MustCompile(`https?://\S+|\[CQ:[^\]]*\]`)
+
+type earlierRecallWindowStore interface {
+	RecentMessageWindowStart(ctx context.Context, session string, from, through int64, limit int) (int64, error)
+}
 
 // earlierHistoryRecall 返回要补进上下文的更早原话，按时间排好。history 是本轮的
 // 最近消息窗口：只在它最早那条之前找，窗口里的模型本来就看得到。
@@ -82,9 +87,26 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if len(history) > 0 && history[0].Time > 0 && history[0].Time <= through {
 		through = history[0].Time - 1
 	}
-	from := current - int64(earlierRecallLookback/time.Second)
-	if through <= from {
+	session := sessionKey(event)
+	var from int64
+	if resets, ok := hitStore.(contextResetTimeReader); ok {
+		at, err := resets.ContextResetAt(ctx, session)
+		if err != nil {
+			return nil
+		}
+		if !at.IsZero() {
+			from = at.Unix() + 1
+		}
+	}
+	if through < from || through <= 0 {
 		return nil
+	}
+	if windows, ok := hitStore.(earlierRecallWindowStore); ok {
+		start, err := windows.RecentMessageWindowStart(ctx, session, from, through, earlierRecallMessageLimit)
+		if err != nil {
+			return nil
+		}
+		from = max(from, start)
 	}
 
 	embedCtx, cancel := context.WithTimeout(ctx, semanticQueryTimeout)
@@ -94,7 +116,6 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if err != nil {
 		return nil
 	}
-	session := sessionKey(event)
 	hits, err := hitStore.SearchMessageEventVectorHits(ctx, MessageHistoryVectorQuery{
 		Session:     session,
 		Vector:      vector,
@@ -106,14 +127,72 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if err != nil {
 		return nil
 	}
-	anchors := earlierRecallAnchorHits(hits, event.MessageThreadID)
+	anchors := earlierRecallAnchorHits(hits, event, current)
 	if len(anchors) == 0 {
 		return nil
 	}
-	r.mu.RLock()
-	timeline, _ := r.messageStore.(MessageTimelineStore)
-	r.mu.RUnlock()
-	return earlierRecallWithNeighbors(ctx, timeline, session, anchors, through, current, query)
+	if search, ok := hitStore.(MessageHistorySearchStore); ok {
+		earlierRecallResolveNamesake(ctx, search, event, anchors, from, through)
+	}
+	timeline, _ := hitStore.(MessageTimelineStore)
+	return earlierRecallWithNeighbors(ctx, timeline, session, anchors, from, through, current, query)
+}
+
+func earlierRecallNamesake(event, item MessageEvent) bool {
+	name := strings.TrimSpace(event.SenderName)
+	return event.Kind == EventKindGroup && name != "" && event.UserID != "" && item.UserID != "" &&
+		!item.Outbound && item.UserID != event.UserID && strings.EqualFold(name, strings.TrimSpace(item.SenderName))
+}
+
+// 同名的旧发言可能恰好有向量而本人的没有。只在这种冲突下按账号补查一次，
+// 用本人也说过的共同词确认正文，不能拿引用、昵称或图片描述的命中顶替发言。
+func earlierRecallResolveNamesake(ctx context.Context, search MessageHistorySearchStore, event MessageEvent, anchors []MessageVectorHit, from, through int64) {
+	if event.Quoted != nil {
+		return
+	}
+	for i, anchor := range anchors {
+		if !earlierRecallNamesake(event, anchor.Event) {
+			continue
+		}
+		var shared []string
+		old := strings.ToLower(historyPlainText(anchor.Event))
+		for _, term := range structuredMemorySearchTerms(historyPlainText(event), 24) {
+			if strings.Contains(old, term) {
+				shared = append(shared, term)
+			}
+		}
+		if len(shared) < 2 {
+			continue
+		}
+		session := sessionKey(event)
+		load, cancel := context.WithTimeout(ctx, memoryCueFetchTimeout)
+		items, _, err := search.SearchMessageEvents(load, MessageHistorySearchQuery{
+			Session: session, SenderUserIDs: []string{event.UserID}, Text: strings.Join(shared, " "),
+			FromTime: from, ThroughTime: through, Sort: "newest", Limit: 12,
+		})
+		cancel()
+		if err != nil {
+			return
+		}
+		for _, item := range items {
+			if item.Kind != EventKindGroup || item.UserID != event.UserID || item.Outbound || item.EditRefreshOnly || !samePromptGroupScope(event, item) ||
+				item.Time < from || item.Time > through || item.MessageThreadID != event.MessageThreadID || sessionKey(item) != session {
+				continue
+			}
+			text := strings.ToLower(historyPlainText(item))
+			matches := 0
+			for _, term := range shared {
+				if strings.Contains(text, term) {
+					matches++
+				}
+			}
+			if matches >= 2 {
+				anchors[i] = MessageVectorHit{Event: item}
+				return
+			}
+		}
+		return
+	}
 }
 
 // earlierRecallQuery 是拿去查的文本：当前这条（带引用），前面接上同一个人刚连发的几条。
@@ -146,10 +225,10 @@ func earlierRecallQuery(event MessageEvent, queryText string, history []MessageE
 
 // earlierRecallAnchorHits 挑出明显高出噪声的命中：先剔掉没有实际内容的（纯表情、纯链接、
 // 一两个字），用剩下的中位数当噪声水平，高出 earlierRecallMargin 的取前几个。
-func earlierRecallAnchorHits(hits []MessageVectorHit, thread string) []MessageVectorHit {
+func earlierRecallAnchorHits(hits []MessageVectorHit, event MessageEvent, current int64) []MessageVectorHit {
 	content := make([]MessageVectorHit, 0, len(hits))
 	for _, hit := range hits {
-		if hit.Event.MessageThreadID == thread && earlierRecallHasContent(hit.Event) {
+		if hit.Event.MessageThreadID == event.MessageThreadID && earlierRecallHasContent(hit.Event) {
 			content = append(content, hit)
 		}
 	}
@@ -161,14 +240,21 @@ func earlierRecallAnchorHits(hits []MessageVectorHit, thread string) []MessageVe
 	if len(content)%2 == 0 {
 		median = (content[len(content)/2-1].Score + median) / 2
 	}
-	var anchors []MessageVectorHit
-	for _, hit := range content {
-		if len(anchors) == earlierRecallAnchors || hit.Score < median+earlierRecallMargin {
-			break
+	// 先用原始相似度过噪声线。只给过线的候选排序，身份和新近程度各最多加
+	// 半个、四分之一个噪声间距，不能把无关的本人发言提上来。一天后时间加分减半。
+	n := sort.Search(len(content), func(i int) bool { return content[i].Score < median+earlierRecallMargin })
+	eligible := content[:n]
+	sender := strings.TrimSpace(event.UserID)
+	rank := func(hit MessageVectorHit) float64 {
+		ageDays := float64(max(0, current-hit.Event.Time)) / (24 * time.Hour).Seconds()
+		score := hit.Score + earlierRecallMargin/4/(1+ageDays)
+		if sender != "" && !hit.Event.Outbound && historySenderUserID(hit.Event) == sender {
+			score += earlierRecallMargin / 2
 		}
-		anchors = append(anchors, hit)
+		return score
 	}
-	return anchors
+	sort.SliceStable(eligible, func(i, j int) bool { return rank(eligible[i]) > rank(eligible[j]) })
+	return eligible[:min(len(eligible), earlierRecallAnchors)]
 }
 
 // earlierRecallHasContent 判断一条消息有没有能比较的文字：去掉链接和 CQ 码后至少三个字。
@@ -188,12 +274,12 @@ func earlierRecallHasContent(event MessageEvent) bool {
 
 // earlierRecallWithNeighbors 给每处命中带上前后几条，去重后按时间排好。拿不到时间线
 // 时只放命中本身。through 之后的是最近消息窗口里的，不重复带。
-func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineStore, session string, anchors []MessageVectorHit, through, current int64, query string) []MessageEvent {
+func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineStore, session string, anchors []MessageVectorHit, from, through, current int64, query string) []MessageEvent {
 	seen := map[string]bool{}
 	var out []MessageEvent
 	add := func(item MessageEvent) {
 		key := messageHistoryDedupeKey(item)
-		if key == "" || seen[key] || item.Time > through {
+		if key == "" || seen[key] || item.Time < from || item.Time > through {
 			return
 		}
 		seen[key] = true
@@ -205,7 +291,7 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 		var around []MessageEvent
 		if timeline != nil && anchor.Event.Time > 0 {
 			loadCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			around, _ = timeline.ListMessageEventsBetween(loadCtx, session, anchor.Event.Time-span, min(anchor.Event.Time+span, through))
+			around, _ = timeline.ListMessageEventsBetween(loadCtx, session, max(from, anchor.Event.Time-span), min(anchor.Event.Time+span, through))
 			cancel()
 		}
 		position := -1
@@ -309,6 +395,11 @@ func renderEarlierHistoryRecall(ctx context.Context, current MessageEvent, cfg B
 			scope.registerEvent(item)
 		}
 		if line := strings.TrimSpace(historyPromptTextAt(item, current.Time, cfg)); line != "" {
+			if earlierRecallNamesake(current, item) {
+				if prefix := historyLinePrefix(item); strings.HasPrefix(line, prefix) {
+					line = prefix + "[与当前发言人同名，账号不同] " + strings.TrimPrefix(line, prefix)
+				}
+			}
 			lines = append(lines, line)
 		}
 	}

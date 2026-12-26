@@ -407,6 +407,23 @@ LIMIT ?
 	return events, nil
 }
 
+// RecentMessageWindowStart 用会话时间覆盖索引定位第 limit 条消息。同秒消息保留在
+// 同一侧，未向量化的消息也占一条。向量检索、按账号补查和前后文共用这个下界。
+func (s *SQLiteStore) RecentMessageWindowStart(ctx context.Context, session string, from, through int64, limit int) (int64, error) {
+	if limit <= 0 {
+		return from, nil
+	}
+	var cutoff int64
+	err := s.eventReader().QueryRowContext(ctx, `
+SELECT event_time FROM message_events
+WHERE session = ? AND event_time BETWEEN ? AND ?
+ORDER BY event_time DESC LIMIT 1 OFFSET ?`, session, from, through, limit-1).Scan(&cutoff)
+	if errors.Is(err, sql.ErrNoRows) {
+		return from, nil
+	}
+	return cutoff, err
+}
+
 // ListMessageEventsBetween returns the complete persisted timeline inside a
 // semantic time window. Callers are responsible for ranking a bounded set of
 // candidates before sending anything to an LLM.
