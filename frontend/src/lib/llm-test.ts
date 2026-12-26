@@ -29,7 +29,7 @@ export function modelTestKind(profile: LLMConfig, modelID: string): LLMTestKind 
 export function testModelIDs(profile: LLMConfig): string[] {
   const seen = new Set<string>();
   const models: string[] = [];
-  for (const id of [profile.model ?? "", ...(profile.models ?? []).map((model) => model.id)]) {
+  for (const id of [...(profile.models ?? []).map((model) => model.id), profile.model ?? ""]) {
     const value = id.trim();
     if (!value || seen.has(value) || profile.models?.some(model => model.id === value && model.disabled)) continue;
     seen.add(value);
