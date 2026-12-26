@@ -26,7 +26,7 @@ type dianaMemoryTool struct {
 
 func (t *dianaMemoryTool) Name() string { return dianaMemoryToolName }
 func (t *dianaMemoryTool) Description() string {
-	return "主动记录有长期价值的事实、偏好、经历和明确要求。区分用户、群、会话、人设、全局，选最小必要范围，隐私不要共享，玩笑、传闻不记。先查重，新增用 create，纠正或改期限用 update，成功后再说已记住。普通人只改自己，管理员按权限操作。search 可按关键词、时间范围（from_time/days/hours）、类型（kind=summary 等）查索引并支持 order=newest，read 读全文和证据，forget 删掉记错或过时的记忆。记忆可能过时，不能替代 chat_history 读完整原始聊天。"
+	return "主动记录和查阅长期记忆。先查重，选最小范围，隐私不共享，玩笑和传闻不记。成功后再说已记住。普通人只改自己，群共享需群管理权限，人设和全局需机器人管理权限。双方开启跨平台记忆后共享全局和同人设记忆，外部记录只读。记忆可能过时，核对原话用 chat_history。"
 }
 func (t *dianaMemoryTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
@@ -38,10 +38,10 @@ func (t *dianaMemoryTool) InputSchema() map[string]any {
 		"days":           toolIntParam("只看最近多少天记下的记忆", 1, 365),
 		"topic":          toolStringParam("create 必填，主题最多 80 字。update 省略保留原值"),
 		"content":        toolStringParam("create 必填，独立可读的记忆正文，最多 320 字。update 省略保留原值"),
-		"scope":          toolEnumParam("create 选择范围。user 公开称呼和偏好，跟随账号，在群中也可能被其他人提起；group 本群共同约定；session 仅当前会话，/new 后失效；persona 当前人设自身；global 当前机器人所有聊天。双方开启跨平台记忆时，全局和同人设记忆也会共享，其他平台的记录只读。省略则只记当前聊天中发言者的事。群共享需群管理权限，人设、全局需机器人管理权限。search 可按范围筛选，update 不转移范围", "global", "persona", "group", "user", "session"),
+		"scope":          toolEnumParam("create 指定或 search 筛选。user 跟随账号的公开偏好，group 本群约定，session 当前会话（/new 后失效），persona 当前人设，global 全局。新增默认只记本聊天的发言者，修改不换范围", "global", "persona", "group", "user", "session"),
 		"target_user_id": toolStringParam("create 默认当前发言者，管理员代记时填目标账号。update 依原记忆归属"),
-		"expires_at":     toolStringParam("create/update 到期时间，填带时区的 RFC3339 或本地时间 2006-01-02 15:04；填 never 取消期限。省略时新增不限期，修改保留原期限"),
-		"retention_days": toolIntParam("从现在起保留多少天，和 expires_at 二选一", 1, 3650),
+		"expires_at":     toolStringParam("仅填带时区的 RFC3339 或本地时间 2006-01-02 15:04，never 取消期限。按天保留用 retention_days。省略时新增不限期，修改保留原期限"),
+		"retention_days": toolIntParam("从现在起保留的天数，如记七天填 7，不填 expires_at", 1, 3650),
 		"kind":           toolEnumParam("搜索或写入的记忆类型，新增默认 fact，摘要仅可搜索：summary 主题/时间线摘要、fact 事实、preference 偏好、episode 情景、instruction 长期要求", "summary", "fact", "preference", "episode", "instruction"),
 		"order":          toolEnumParam("排序：有 query 默认 relevance，按时间或类型查默认 newest", "relevance", "newest", "oldest"),
 		"id":             toolStringParam("read、update、forget 必填：search 返回的记忆 ID"),
