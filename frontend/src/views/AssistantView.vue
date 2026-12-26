@@ -1882,10 +1882,11 @@
               </div>
               <div class="field wide memory-settings">
                 <label class="switch">
-                  <input v-model="form.cross_platform_memory_enabled" type="checkbox" title="需要双方机器人都开跨平台记忆；仅共享非敏感群公共记忆，不合并会话上下文" />
+                  <input v-model="form.cross_platform_memory_enabled" type="checkbox" title="双方开启后共享全局记忆、相同人设的记忆和非敏感群公共记忆" />
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">跨平台记忆</span>
                 </label>
+                <span class="hint">不同平台的机器人都开启后，群聊和私聊可读取对方的全局记忆和相同人设的记忆。群聊还可检索非敏感群公共事实和摘要。原始聊天不共享。</span>
               </div>
               <div class="field wide memory-settings">
                 <label class="switch">

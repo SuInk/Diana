@@ -82,6 +82,12 @@ func (h *BotHandler) getAssistantUserMemorySource(c *gin.Context) {
 		SourceMessageID: strings.TrimSpace(memory.SourceMessageID),
 		Messages:        []memorySourceMessage{},
 	}
+	if strings.HasPrefix(response.SourceMessageID, "manual:") {
+		response.Origin = "manual"
+		response.Note = "这条记忆经过手动录入或修订，没有对应的原消息。"
+		c.JSON(http.StatusOK, response)
+		return
+	}
 	session := response.SourceSession
 	messageID := response.SourceMessageID
 	center := memory.SourceEventTime.Unix()

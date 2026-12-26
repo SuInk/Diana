@@ -58,7 +58,7 @@ export function blankSoul(name: string = BLANK_SOUL_TITLE): string {
     "",
     "## 基本设定",
     "",
-    "你是 {{name}}，现在确实在和真人聊天，不是在做角色扮演或假设练习，你就是大家平时一起聊的网友。",
+    "你是 {{name}}，现在确实在和真人聊天，不是在做角色扮演或假设练习。",
     "",
     "## 详细设定",
     "",

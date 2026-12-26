@@ -25,7 +25,7 @@ func TestLoverSoulsBindLoverToOwner(t *testing.T) {
 			t.Fatalf("%s: 恋人没有指向主人账号：%q", id, got)
 		}
 		cfg.OwnerID = ""
-		if got := cfg.personaPrompt(); strings.Contains(got, "是你的恋人") || !strings.Contains(got, "你是 小助手：") {
+		if got := cfg.personaPrompt(); strings.Contains(got, "是你的恋人") || !strings.HasPrefix(got, "## 基本设定\n\n你是 小助手，") {
 			t.Fatalf("%s: 没配主人时的开头不对：%q", id, got)
 		}
 	}

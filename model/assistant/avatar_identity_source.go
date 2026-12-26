@@ -47,8 +47,10 @@ const (
 	imageAvatarTypeMember = "member"
 )
 
+// 2026-12-15 用 k3 回放，单说「形象和头像一样」时 12 次都没带头像，
+// 明确写出 bot 参数后 8 次有 7 次带上。参数写法跟着改图能力一起提供。
 func imageAvatarsParam() map[string]any {
-	return describedParam(`用作原图的头像，优先于当前消息里的图。图片模型自己看得到头像，prompt 里写换成参考头像里的角色即可，别凭猜测或聊天里别的图描述头像人物的外貌。type：sender 发送者，bot 你自己，group 本群（别的群把群号填进 id），member 某个成员（id 填 user_id，当前平台账号，按名字指人先查出 id）`, map[string]any{
+	return describedParam(`用作原图的头像，优先于当前消息里的图。画你自己时默认用 avatars=[{"type":"bot"}]。图片模型自己看得到头像，prompt 里写换成参考头像里的角色即可，别凭猜测或聊天里别的图描述头像人物的外貌。type：sender 发送者，bot 你自己，group 本群（别的群把群号填进 id），member 某个成员（id 填 user_id，当前平台账号，按名字指人先查出 id）`, map[string]any{
 		"type": "array",
 		"items": toolObjectSchema([]string{"type"}, map[string]any{
 			"type": map[string]any{"type": "string", "enum": []string{imageAvatarTypeSender, imageAvatarTypeBot, imageAvatarTypeGroup, imageAvatarTypeMember}},

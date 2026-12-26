@@ -17,7 +17,7 @@ import (
 // 一次性迁移，2026-12 加入，按约定保留 6 个月。
 const personaHabitsMigrationKey = "storage.personas.moved_chat_habits"
 
-// 第二批：不用 emoji、括号旁白、篇幅、画自己时的形象从主聊天 <rules> 挪进 SOUL.md。
+// 第二批目前只补不用 emoji 和篇幅。括号和自身形象由主聊天 <rules> 提供。
 // 单独一个标记，主人删过第一批的条目不会因为这次迁移被补回来。
 //
 // 一次性迁移，2026-12 加入，按约定保留 6 个月。

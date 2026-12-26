@@ -12,6 +12,9 @@ import (
 func TestBuiltinPersonasCarryMovedHabits(t *testing.T) {
 	// 其他人设有各自的篇幅要求，只校验默认人设。
 	for _, persona := range BuiltinPersonas() {
+		if strings.Contains(persona.SystemPrompt, "你的形象和你的头像一样") {
+			t.Fatalf("内置人设 %s 重复了头像规则", persona.ID)
+		}
 		if persona.ID != "builtin:default" {
 			continue
 		}
@@ -37,6 +40,35 @@ func TestBuiltinPersonasCarryMovedHabits(t *testing.T) {
 		if strings.Contains(rest, habit.marker) {
 			t.Fatalf("人设之后的规则里还在重复 %q", habit.marker)
 		}
+	}
+}
+
+func TestSelfAppearanceRuleInChatRules(t *testing.T) {
+	cfg := DefaultBotConfig()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	const custom = "画自己时穿蓝色外套。"
+	for _, source := range []string{
+		cfg.SystemPrompt,
+		custom,
+		custom + "\r\n" + legacySelfAppearanceLine + "\r\n## 闲聊口吻\r\n说短句。",
+		custom + "\n## 闲聊口吻\n说短句。\n" + legacySelfAppearanceLine,
+	} {
+		cfg.SystemPrompt = source
+		for _, event := range []MessageEvent{{Kind: EventKindPrivate, UserID: "2"}, {Kind: EventKindGroup, GroupID: "1", UserID: "2"}} {
+			head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+			_, rest, start := strings.Cut(head, "<rules>")
+			rules, _, end := strings.Cut(rest, "</rules>")
+			if !start || !end || !strings.Contains(rules, "- "+selfAppearanceRule+"\n") ||
+				strings.Count(head+cfg.personaChatStyle(), "你的形象和你的头像一样") != 1 {
+				t.Fatalf("%s 的头像规则应只在 <rules> 出现一次", event.Kind)
+			}
+			if strings.Contains(source, custom) && !strings.Contains(head, custom) {
+				t.Fatal("自定义形象应保留")
+			}
+		}
+	}
+	if desc, _ := imageAvatarsParam()["description"].(string); !strings.Contains(desc, `avatars=[{"type":"bot"}]`) {
+		t.Fatal("改图工具应写明画自己时的头像参数")
 	}
 }
 

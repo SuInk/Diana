@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/assistant"
 )
 
 func (s *SQLiteStore) migrateContextHistory() error {
@@ -99,7 +101,9 @@ ON CONFLICT(session) DO UPDATE SET generation = generation + 1, reset_at = exclu
 	if _, err := tx.ExecContext(ctx, `DELETE FROM group_prompt_sessions WHERE session = ?`, session); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE source_session = ? AND kind = 'thread' AND status = 'active'`, at.Unix(), session); err != nil {
+	namespace := memorySessionNamespace(session)
+	sessionScope := assistant.MemoryAddress{Scope: "session", Target: strings.TrimPrefix(session, namespace)}
+	if _, err := tx.ExecContext(ctx, `UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE source_session = ? AND (kind = 'thread' OR scope_key = ?) AND status = 'active'`, at.Unix(), session, sessionScope.Key(strings.TrimSuffix(namespace, ":"))); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `

@@ -26,26 +26,34 @@ type dianaMemoryTool struct {
 
 func (t *dianaMemoryTool) Name() string { return dianaMemoryToolName }
 func (t *dianaMemoryTool) Description() string {
-	return "按需查阅已提取的长期记忆（长期记忆不会每轮自动注入上下文）：search 可按关键词、时间范围（from_time/days/hours）、类型（kind=summary 等）查索引并支持 order=newest，read 读全文和证据，forget 删掉记错或过时的记忆。记忆只是后台提炼的阶段摘要，不能替代 chat_history 读完整原始聊天。"
+	return "主动记录和查阅长期记忆。先查重，选最小范围，隐私不共享，玩笑和传闻不记。成功后再说已记住。普通人只改自己，群共享需群管理权限，人设和全局需机器人管理权限。双方开启跨平台记忆后共享全局和同人设记忆，外部记录只读。记忆可能过时，核对原话用 chat_history。"
 }
 func (t *dianaMemoryTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation":    toolEnumParam("search 查索引；read 读单条全文；forget 删掉一条记错或过时的记忆", "search", "read", "forget"),
-		"query":        toolStringParam("关键词，≤512 字符；给了时间范围、kind 或 order=newest/oldest 时可省略"),
-		"from_time":    toolStringParam(`起始时间（按记忆来源时间筛选），Unix 秒或 "2006-01-02 15:04" / "2006-01-02"`),
-		"through_time": toolStringParam("结束时间，格式同 from_time"),
-		"hours":        toolIntParam("只看最近多少小时记下的记忆", 1, 24*365),
-		"days":         toolIntParam("只看最近多少天记下的记忆", 1, 365),
-		"kind":         toolEnumParam("按记忆类型筛选：summary 主题/时间线摘要、fact 事实、preference 偏好、episode 情景、instruction 长期要求", "summary", "fact", "preference", "episode", "instruction"),
-		"order":        toolEnumParam("排序：有 query 默认 relevance，按时间或类型查默认 newest", "relevance", "newest", "oldest"),
-		"id":           toolStringParam("read、forget 必填：search 返回的记忆 ID"),
-		"reason":       toolStringParam("forget 必填：哪里记错了、怎么核实的，≤200 字符"),
-		"limit":        toolCountParam("search 条数，默认 8，不设上限；超出单次结果上限时按整条分页", 1),
-		"cursor":       toolStringParam("search 续读：原样填上一页的 next_cursor，query 等其他参数不变"),
+		"operation":      toolEnumParam("search 查索引；read 读单条全文；create 新增；update 修改；forget 删掉一条记错或过时的记忆", "search", "read", "create", "update", "forget"),
+		"query":          toolStringParam("关键词，≤512 字符；给了时间范围、kind 或 order=newest/oldest 时可省略"),
+		"from_time":      toolStringParam(`起始时间（按记忆来源时间筛选），Unix 秒或 "2006-01-02 15:04" / "2006-01-02"`),
+		"through_time":   toolStringParam("结束时间，格式同 from_time"),
+		"hours":          toolIntParam("只看最近多少小时记下的记忆", 1, 24*365),
+		"days":           toolIntParam("只看最近多少天记下的记忆", 1, 365),
+		"topic":          toolStringParam("create 必填，主题最多 80 字。update 省略保留原值"),
+		"content":        toolStringParam("create 必填，独立可读的记忆正文，最多 320 字。update 省略保留原值"),
+		"scope":          toolEnumParam("create 指定或 search 筛选。user 跟随账号的公开偏好，group 本群约定，session 当前会话（/new 后失效），persona 当前人设，global 全局。新增默认只记本聊天的发言者，修改不换范围", "global", "persona", "group", "user", "session"),
+		"target_user_id": toolStringParam("create 默认当前发言者，管理员代记时填目标账号。update 依原记忆归属"),
+		"expires_at":     toolStringParam("仅填带时区的 RFC3339 或本地时间 2006-01-02 15:04，never 取消期限。按天保留用 retention_days。省略时新增不限期，修改保留原期限"),
+		"retention_days": toolIntParam("从现在起保留的天数，如记七天填 7，不填 expires_at", 1, 3650),
+		"kind":           toolEnumParam("搜索或写入的记忆类型，新增默认 fact，摘要仅可搜索：summary 主题/时间线摘要、fact 事实、preference 偏好、episode 情景、instruction 长期要求", "summary", "fact", "preference", "episode", "instruction"),
+		"order":          toolEnumParam("排序：有 query 默认 relevance，按时间或类型查默认 newest", "relevance", "newest", "oldest"),
+		"id":             toolStringParam("read、update、forget 必填：search 返回的记忆 ID"),
+		"reason":         toolStringParam("forget 必填：哪里记错了、怎么核实的，≤200 字符"),
+		"limit":          toolCountParam("search 条数，默认 8，不设上限；超出单次结果上限时按整条分页", 1),
+		"cursor":         toolStringParam("search 续读：原样填上一页的 next_cursor，query 等其他参数不变"),
 	})
 }
 
 type memoryToolItem struct {
+	Scope           string    `json:"scope"`
+	ExpiresAt       time.Time `json:"expires_at,omitzero"`
 	ID              string    `json:"id"`
 	Kind            string    `json:"kind,omitempty"`
 	Topic           string    `json:"topic"`
@@ -211,6 +219,7 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 	var cursor *memorySearchCursor
 	var fromTime, throughTime int64
 	var hasTimeRange bool
+	scopeFilter := strings.TrimSpace(configToolString(input, "scope"))
 	var scope string
 	limit := chatHistoryCount(input, "limit", 8)
 	switch op {
@@ -240,11 +249,14 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		if order == "relevance" && text == "" {
 			return "", fmt.Errorf("order=relevance 需要提供 query；不传 query 时请用 newest 或 oldest")
 		}
-		hasFilter := text != "" || kind != "" || fromRaw != "" || throughRaw != "" || days > 0 || hours > 0 || strings.TrimSpace(configToolString(input, "order")) != ""
+		hasFilter := scopeFilter != "" || text != "" || kind != "" || fromRaw != "" || throughRaw != "" || days > 0 || hours > 0 || strings.TrimSpace(configToolString(input, "order")) != ""
 		if !hasFilter {
 			return "", fmt.Errorf("search 至少提供 query、时间范围（from_time/days/hours）、kind 或 order=newest/oldest 之一")
 		}
 		scope = memorySearchScope(t.event, text, kind, order, fromRaw, throughRaw, days, hours)
+		if scopeFilter != "" {
+			scope += "/" + scopeFilter
+		}
 		var err error
 		if cursor, err = decodeMemorySearchCursor(configToolString(input, "cursor"), scope); err != nil {
 			return "", err
@@ -256,10 +268,12 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		}
 		text = ""
 		limit = 1
+	case "create", "update":
+		return t.save(ctx, store, input, op)
 	case "forget":
 		return t.forget(ctx, store, strings.TrimSpace(configToolString(input, "id")), strings.TrimSpace(configToolString(input, "reason")))
 	default:
-		return "", fmt.Errorf("operation 必须为 search、read 或 forget")
+		return "", fmt.Errorf("operation 必须为 search、read、create、update 或 forget")
 	}
 	query := r.memoryQueryForEvent(ctx, t.event, text, 0)
 	if op == "read" {
@@ -298,7 +312,7 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		return "", err
 	}
 	if op == "search" {
-		if query.CrossGroup || len(query.CrossPlatformGroupPrefixes) > 0 {
+		if query.CrossGroup || len(query.CrossPlatformProfiles) > 0 {
 			shared := query
 			shared.SharedPublicOnly = true
 			if extra, err := store.ListStructuredMemories(loadCtx, shared); err == nil {
@@ -311,9 +325,12 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 			markLinkedMemorySubjects(query, items)
 			items = rankStructuredMemoriesWith(items, t.event, text, query.Now, toolMemoryRank)
 		}
-		if kind != "" || hasTimeRange {
+		if kind != "" || hasTimeRange || scopeFilter != "" {
 			filtered := items[:0]
 			for _, item := range items {
+				if scopeFilter != "" && MemoryAddressOf(item).Scope != scopeFilter {
+					continue
+				}
 				if kind != "" && item.Kind != MemoryKind(kind) {
 					continue
 				}
@@ -360,16 +377,29 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		}
 		// 谁的、什么时候记下的：不给这两样，模型只能把「早上吃了布洛芬」安到当前发言者头上、当成今天。
 		// search 也给全文，不再截成片段；read 另外带证据和来源消息。
-		entry := memoryToolItem{ID: item.ID, Kind: string(item.Kind), Topic: item.Topic, Subject: firstNonEmpty(strings.TrimSpace(item.SubjectName), strings.TrimSpace(item.SubjectUserID)), Recorded: memoryRecordedLabel(item.SourceEventTime, item.CreatedAt, time.Now()), Entity: item.Entity, Content: item.Content, Origin: origin, Version: item.Version, UpdatedAt: item.UpdatedAt, Reason: item.RetrievalReason}
-		if op == "read" {
+		address := MemoryAddressOf(item)
+		switch address.Scope {
+		case "global":
+			origin = "当前机器人全局"
+		case "persona":
+			origin = "当前人设"
+		case "user":
+			origin = "用户"
+		}
+		foreign := sharedMemoryOrigin(item, t.event.ContextNamespace)
+		if foreign != "" {
+			origin = foreign + "（只读）"
+		}
+		entry := memoryToolItem{Scope: address.Scope, ID: item.ID, ExpiresAt: item.ExpiresAt, Kind: string(item.Kind), Topic: item.Topic, Subject: firstNonEmpty(strings.TrimSpace(item.SubjectName), strings.TrimSpace(item.SubjectUserID)), Recorded: memoryRecordedLabel(item.SourceEventTime, item.CreatedAt, time.Now()), Entity: item.Entity, Content: item.Content, Origin: origin, Version: item.Version, UpdatedAt: item.UpdatedAt, Reason: item.RetrievalReason}
+		if op == "read" && foreign == "" {
 			entry.Evidence = item.Evidence
-			if item.SourceSession == query.Session {
+			if item.SourceSession == query.Session && !strings.HasPrefix(item.SourceMessageID, "manual:") {
 				entry.SourceMessageID = item.SourceMessageID
 			}
 		}
 		entries = append(entries, entry)
 	}
-	const guidance = "检索范围遵循当前记忆开关；空结果可能是不存在、已失效、被新版替代或不可访问。旧记忆不代表当前事实，必要时核对；recorded 是记下的日期，内容里的时间说法相对那一天；记忆只是后台阶段摘要，不能替代 chat_history 读完整原始聊天。"
+	const guidance = "检索范围遵循当前记忆开关；空结果可能是不存在、已失效、被新版替代或不可访问。旧记忆不代表当前事实，必要时核对；recorded 是记下的日期，内容里的时间说法相对那一天；记忆可能不完整，不能替代 chat_history 读完整原始聊天。"
 	budget := agent.ToolOutputBudget(ctx)
 	if budget <= 0 {
 		budget = agent.ToolOutputMaxChars
@@ -444,7 +474,7 @@ func (t *dianaMemoryTool) forget(ctx context.Context, store StructuredMemoryStor
 	if len(items) == 0 || items[0].ID != id {
 		return "", fmt.Errorf("没找到这条记忆：可能已失效，或不在当前会话能访问的范围")
 	}
-	if err := t.authorizeForget(ctx, items[0], query.Session); err != nil {
+	if err := t.authorizeMemoryChange(ctx, items[0], query.Session); err != nil {
 		return "", err
 	}
 	forgotten, err := forgetter.ForgetStructuredMemory(ctx, id)
@@ -465,7 +495,10 @@ func (t *dianaMemoryTool) forget(ctx context.Context, store StructuredMemoryStor
 	return string(body), nil
 }
 
-func (t *dianaMemoryTool) authorizeForget(ctx context.Context, item StructuredMemoryItem, session string) error {
+func (t *dianaMemoryTool) authorizeMemoryChange(ctx context.Context, item StructuredMemoryItem, session string) error {
+	if sharedMemoryOrigin(item, t.event.ContextNamespace) != "" {
+		return fmt.Errorf("跨平台共享的记忆只读，请在来源机器人上修改或删除")
+	}
 	speaker := strings.TrimSpace(t.event.UserID)
 	if subject := strings.TrimSpace(item.SubjectUserID); subject != "" && subject == speaker {
 		return nil
@@ -474,16 +507,156 @@ func (t *dianaMemoryTool) authorizeForget(ctx context.Context, item StructuredMe
 	if policy := t.runtime.relationshipPolicy(ctx, t.event); policy.Owner || policy.Admin {
 		return nil
 	}
-	denied := fmt.Errorf("这条记的是别人的事，只有本人、机器人主人，或本群群主、群管理员（限本群记下的记忆）能删；当前发言者不能删，如实告诉对方这条可能记错了即可")
+	denied := fmt.Errorf("当前发言者没有这个范围的写入权限。普通人只能改自己的记忆，群主和群管理员可代管本群记录，全局和人设限机器人管理账号")
+	address := MemoryAddressOf(item)
+	if address.Scope == "session" && strings.HasPrefix(item.ScopeKey, "@memory/") && t.event.Kind == EventKindPrivate && sameSession && item.SubjectUserID == "" {
+		return nil
+	}
+	if address.Scope == "global" || address.Scope == "persona" || address.Scope == "user" {
+		return denied
+	}
 	if !sameSession || t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
 		return denied
 	}
 	role, err := t.runtime.liveGroupRole(ctx, t.event, t.event.GroupID, speaker)
 	if err != nil {
-		return fmt.Errorf("无法确认你在本群的身份，暂不删除：%w", err)
+		return fmt.Errorf("无法确认你在本群的身份，暂不改动：%w", err)
 	}
 	if !GroupRoleCanConfigure(role) {
 		return denied
 	}
 	return nil
+}
+
+func (t *dianaMemoryTool) save(ctx context.Context, store StructuredMemoryStore, input map[string]any, op string) (string, error) {
+	writer, ok := store.(ManualMemoryStore)
+	if !ok {
+		return "", fmt.Errorf("当前存储不支持手动写入长期记忆")
+	}
+	event := t.event
+	if strings.TrimSpace(event.UserID) == "" || (event.Kind != EventKindGroup && event.Kind != EventKindPrivate) ||
+		(event.Kind == EventKindGroup && event.GroupID == "") {
+		return "", fmt.Errorf("缺少有效的发言者或会话")
+	}
+	str := func(k string) string { return strings.TrimSpace(configToolString(input, k)) }
+	w := ManualMemoryWrite{ProfileID: strings.TrimSpace(event.ContextNamespace), SubjectUserID: event.UserID, SubjectName: event.SenderNameOrID(), Event: &event, Kind: MemoryKindFact, ID: str("id")}
+	target := stripAccountIDMarkup(str("target_user_id"))
+	var previousContent string
+	if op == "update" {
+		if w.ID == "" || len(w.ID) > 128 {
+			return "", fmt.Errorf("请先搜索要修改的记忆 ID")
+		}
+		q := t.runtime.memoryQueryForEvent(ctx, event, "", 1)
+		q.IDs = []string{w.ID}
+		items, err := store.ListStructuredMemories(ctx, q)
+		if err != nil {
+			return "", err
+		}
+		if len(items) != 1 || items[0].ID != w.ID {
+			return "", ErrMemoryRevision
+		}
+		old := items[0]
+		if old.Kind == MemoryKindSummary || old.Kind == MemoryKindThread || (target != "" && target != old.SubjectUserID) {
+			return "", fmt.Errorf("不能修改摘要、会话状态或记忆归属")
+		}
+		if err := t.authorizeMemoryChange(ctx, old, q.Session); err != nil {
+			return "", err
+		}
+		if scope := str("scope"); scope != "" && scope != MemoryAddressOf(old).Scope {
+			return "", fmt.Errorf("修改时不能变更记忆范围")
+		}
+		if strings.HasPrefix(old.ScopeKey, "@memory/") {
+			w.Address = MemoryAddressOf(old)
+		}
+		w.SubjectUserID, w.SubjectName = old.SubjectUserID, old.SubjectName
+		w.Topic, w.Content, w.Kind, w.ExpiresAt = old.Topic, old.Content, old.Kind, old.ExpiresAt
+		previousContent = old.Content
+		if str("topic") == "" && str("content") == "" && str("kind") == "" && str("expires_at") == "" && input["retention_days"] == nil {
+			return "", fmt.Errorf("请提供要修改的内容或有效期")
+		}
+	} else {
+		if w.ID != "" {
+			return "", fmt.Errorf("新增记忆不填 id，修改已有记忆请用 update")
+		}
+		scope := str("scope")
+		if scope != "" && scope != "user" {
+			if target != "" {
+				return "", fmt.Errorf("共享记忆不填 target_user_id")
+			}
+			w.SubjectUserID, w.SubjectName = "", ""
+			w.Address.Scope = scope
+			switch scope {
+			case "global":
+			case "persona":
+				w.Address.Target = MemoryPersonaID(t.runtime.effectiveConfigForEvent(event).SystemPrompt)
+			case "group":
+				if event.Kind != EventKindGroup {
+					return "", fmt.Errorf("只有群聊可以记本群约定")
+				}
+				w.Address.Target = event.GroupID
+			case "session":
+				w.Address.Target = "private:" + event.UserID
+				if event.Kind == EventKindGroup {
+					w.Address.Target = "group:" + event.GroupID
+				}
+			default:
+				return "", fmt.Errorf("未知记忆范围")
+			}
+			if err := t.authorizeMemoryChange(ctx, StructuredMemoryItem{ScopeKey: w.Address.Key(w.ProfileID), SourceSession: sessionKey(event)}, sessionKey(event)); err != nil {
+				return "", err
+			}
+		} else if target != "" && target != event.UserID {
+			if err := t.authorizeMemoryChange(ctx, StructuredMemoryItem{SubjectUserID: target, Visibility: MemoryVisibility(scope), SourceSession: sessionKey(event)}, sessionKey(event)); err != nil {
+				return "", err
+			}
+			w.SubjectUserID, w.SubjectName = target, ""
+		}
+		if scope == "user" {
+			w.Address = MemoryAddress{Scope: "user", Target: w.SubjectUserID}
+		}
+	}
+	if input["topic"] != nil {
+		w.Topic = str("topic")
+	}
+	if input["content"] != nil {
+		w.Content = str("content")
+	}
+	if str("kind") != "" {
+		w.Kind = MemoryKind(str("kind"))
+	}
+	now := time.Now()
+	if input["retention_days"] != nil {
+		days := intFromAny(input["retention_days"])
+		if n, ok := input["retention_days"].(float64); ok && n != float64(days) {
+			return "", fmt.Errorf("retention_days 必须是整数天")
+		}
+		if days < 1 || days > 3650 || str("expires_at") != "" {
+			return "", fmt.Errorf("retention_days 需为 1 到 3650 天，不能和 expires_at 同时填写")
+		}
+		w.ExpiresAt = now.Add(time.Duration(days) * 24 * time.Hour)
+	} else if str("expires_at") == "never" {
+		w.ExpiresAt = time.Time{}
+	} else if input["expires_at"] != nil {
+		seconds, _, ok := chatHistoryTimeValue(input, "expires_at", profileLocation(event.ProfileID))
+		if !ok {
+			return "", fmt.Errorf("expires_at 格式无效，请指定到期时间或 never")
+		}
+		w.ExpiresAt = time.Unix(seconds, 0)
+	}
+	if err := w.Validate(now); err != nil {
+		return "", err
+	}
+	saved, err := writer.SaveManualMemory(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	if w.ID != "" {
+		t.runtime.transcriptTurns.forget(replySessionKey(event), previousContent, "[memory_id="+w.ID+"]")
+	}
+	out, err := json.Marshal(struct {
+		OK        bool      `json:"ok"`
+		ID        string    `json:"id"`
+		ExpiresAt time.Time `json:"expires_at,omitzero"`
+	}{true, saved.ID, saved.ExpiresAt})
+	return string(out), err
 }

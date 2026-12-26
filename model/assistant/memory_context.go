@@ -90,7 +90,6 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 
 	queryText = memoryRetrievalText(event, queryText)
 	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false) && (event.Kind == EventKindGroup || event.Kind == EventKindPrivate)
-	crossPlatformPrefixes := r.crossPlatformMemoryPrefixes(event, cfg)
 	loadCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	query := r.memoryQueryForEvent(loadCtx, event, queryText, structuredMemoryLoadLimit)
 	items, err := store.ListStructuredMemories(loadCtx, query)
@@ -100,7 +99,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		text, usage := formatStructuredMemoryContextWithTokenBudget(profile, nil, memoryBudget)
 		return text, usage
 	}
-	if crossGroup || len(crossPlatformPrefixes) > 0 {
+	if crossGroup || len(query.CrossPlatformProfiles) > 0 {
 		// A busy local conversation must not exhaust the entire SQL candidate
 		// window before public memories from another group reach the ranker.
 		sharedQuery := query
@@ -122,7 +121,11 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		if crossGroup && items[index].SubjectUserID == "" && items[index].SourceSession != sessionKey(event) && strings.HasPrefix(items[index].SourceSession, groupHistorySessionPrefix(event)) {
 			items[index].SubjectName = "其他群公共记忆"
 		}
-		for _, prefix := range crossPlatformPrefixes {
+		if origin := sharedMemoryOrigin(items[index], event.ContextNamespace); origin != "" {
+			items[index].SubjectName = origin
+			continue
+		}
+		for _, prefix := range query.CrossPlatformGroupPrefixes {
 			if strings.HasPrefix(items[index].SourceSession, prefix) && items[index].SubjectUserID == "" {
 				items[index].SubjectName = "其他平台群公共记忆"
 				break
@@ -627,6 +630,14 @@ func formatStructuredMemoryLine(item StructuredMemoryItem) string {
 	subject := firstNonEmpty(strings.TrimSpace(item.SubjectName), strings.TrimSpace(item.SubjectUserID))
 	if subject == "" {
 		subject = "本会话"
+		switch MemoryAddressOf(item).Scope {
+		case "persona":
+			subject = "当前人设"
+		case "global":
+			subject = "全局"
+		case "group":
+			subject = "群聊"
+		}
 	}
 	// 只给模型用得上的三样：类型、主题、记下的日期。置信度已经由分段（低置信度单独
 	// 一段）表达过；重要度、版本号和检索依据是排序和排障用的内部字段，模型不需要，

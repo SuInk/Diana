@@ -14,6 +14,7 @@ export type ViewID =
   | "bot"
   | "groups"
   | "users"
+  | "memories"
   | "notebook"
   | "world-book"
   | "feed"
@@ -68,7 +69,7 @@ export const navItems: NavItem[] = [
   { id: "workspace", label: "文件", hint: "Agent 工作区里的文件：按分区浏览、预览、下载与删除", group: "capabilities" },
   { id: "browser", label: "浏览器", hint: "浏览器管理与网页渲染", group: "capabilities" },
   { id: "chat", label: "聊天", hint: "和机器人私聊、语音通话", group: "operate" },
-  { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
+  { id: "users", label: "记忆", hint: "人员、长期记忆、笔记本与世界书", group: "operate", covers: ["memories", "notebook", "world-book"] },
   { id: "space", label: "小窝", hint: "机器人的房间、钱包与动态", group: "operate", covers: ["feed"] },
   { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志、记忆账本与目标", group: "operate", covers: ["logs", "ledger", "goals"] },
   { id: "billing", label: "用量", hint: "Token、调用次数、花费统计与单价", group: "operate" },
@@ -100,7 +101,7 @@ export function navSections(): { group?: NavGroup; items: NavItem[] }[] {
   return sections;
 }
 
-const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "plugins", "browser", "workspace", "logs", "ledger", "goals", "billing", "settings"]);
+const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "memories", "notebook", "world-book", "feed", "space", "plugins", "browser", "workspace", "logs", "ledger", "goals", "billing", "settings"]);
 
 // 首页：地址栏里是根路径，也是所有认不出来的地址的落点。
 const homeView: ViewID = "dashboard";

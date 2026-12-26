@@ -128,7 +128,7 @@ test("browser has independent navigation from extensions", async () => {
 
 test("memory and home routes belong to separate navigation entries", async () => {
   const { router } = await load("/users");
-  for (const view of ["users", "notebook", "world-book"]) {
+  for (const view of ["users", "memories", "notebook", "world-book"]) {
     assert.equal(router.navItemForView(view), "users");
   }
   for (const view of ["space", "feed"]) {

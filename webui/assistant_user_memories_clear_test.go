@@ -162,3 +162,121 @@ func TestDeletingUserAlsoClearsStructuredMemories(t *testing.T) {
 		t.Fatalf("人删了，长期记忆还剩 %d 条", len(items))
 	}
 }
+
+func TestSaveAssistantUserMemory(t *testing.T) {
+	store, router := newAssistantUsersTestRouter(t)
+	seedMemories(t, store, "qq", "201", 0)
+	seedMemories(t, store, "tg", "201", 0)
+	seedMemories(t, store, "qq", "202", 0)
+	ctx := context.Background()
+	const path = "/api/assistant/users/201/memories"
+	send := func(method, url string, body any, want int) assistant.StructuredMemoryItem {
+		t.Helper()
+		data, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, url, bytes.NewReader(data)))
+		if rec.Code != want {
+			t.Fatalf("%s %s = %d %s", method, url, rec.Code, rec.Body.String())
+		}
+		var response struct {
+			Memory assistant.StructuredMemoryItem `json:"memory"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response.Memory
+	}
+	body := map[string]any{"topic": "饮食", "content": "喜欢喝茶", "kind": "preference"}
+	send("POST", path, body, 400)
+	send("POST", path+"?profile=missing", body, 409)
+	send("POST", path+"?profile=qq", map[string]string{"kind": "fact", "topic": "无正文"}, 400)
+	body["expires_at"] = time.Now().Add(-time.Hour)
+	send("POST", path+"?profile=qq", body, 400)
+	until := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	body["expires_at"] = until
+	first := send("POST", path+"?profile=qq", body, 200)
+	if first.ID == "" || first.ScopeKey != "qq:private:201" || !first.ExpiresAt.Equal(until) || first.Version != 1 {
+		t.Fatal(first)
+	}
+	if memoryCount(t, router, "qq", "201") != 1 || memoryCount(t, router, "tg", "201") != 0 {
+		t.Fatal("个人记忆归属错误")
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", path+"/"+first.ID+"/source?profile=qq", nil))
+	if rec.Code != 200 || !bytes.Contains(rec.Body.Bytes(), []byte(`"origin":"manual"`)) {
+		t.Fatal(rec.Body.String())
+	}
+	body["visibility"] = "user"
+	body["content"] = "喜欢绿茶"
+	body["expires_at"] = until.Add(-time.Hour)
+	send("PUT", path+"/"+first.ID+"?profile=tg", body, 409)
+	send("PUT", "/api/assistant/users/202/memories/"+first.ID+"?profile=qq", body, 409)
+	next := send("PUT", path+"/"+first.ID+"?profile=qq", body, 200)
+	if next.ID == first.ID || next.SupersedesID != first.ID || next.Version != 2 || next.Visibility != "session" || !next.ExpiresAt.Equal(until.Add(-time.Hour)) {
+		t.Fatal(next)
+	}
+	send("PUT", path+"/"+first.ID+"?profile=qq", body, 409)
+	query := assistant.StructuredMemoryQuery{SubjectUserID: "201", Session: "qq:private:201", Now: next.ExpiresAt}
+	if items, err := store.ListStructuredMemories(ctx, query); err != nil || len(items) != 0 {
+		t.Fatalf("到期仍可查 %+v %v", items, err)
+	}
+	body["expires_at"] = nil
+	last := send("PUT", path+"/"+next.ID+"?profile=qq", body, 200)
+	if !last.ExpiresAt.IsZero() || memoryCount(t, router, "qq", "201") != 1 {
+		t.Fatal(last)
+	}
+	if items, err := store.ListStructuredMemories(ctx, query); err != nil || len(items) != 1 || items[0].Content != "喜欢绿茶" {
+		t.Fatal(items, err)
+	}
+	query.Session = "qq:group:10"
+	if items, err := store.ListStructuredMemories(ctx, query); err != nil || len(items) != 0 {
+		t.Fatal(items, err)
+	}
+	shared := send("POST", path+"?profile=qq", body, 200)
+	if items, err := store.ListStructuredMemories(ctx, query); err != nil || len(items) != 1 || items[0].ID != shared.ID {
+		t.Fatal(items, err)
+	}
+}
+
+func TestManagedMemoryScopes(t *testing.T) {
+	store, router := newAssistantUsersTestRouter(t)
+	seedMemories(t, store, "qq", "11", 0)
+	const path = "/api/assistant/memories"
+	send := func(method, url, body string, code int) assistant.StructuredMemoryItem {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(method, url, bytes.NewBufferString(body)))
+		if rec.Code != code {
+			t.Fatalf("%s %s %d %s", method, url, rec.Code, rec.Body.String())
+		}
+		var data struct {
+			Memory assistant.StructuredMemoryItem `json:"memory"`
+			Items  []assistant.MemoryAddress      `json:"items"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		if method == "GET" && (len(data.Items) != 1 || data.Items[0].Scope == "") {
+			t.Fatal(rec.Body.String())
+		}
+		return data.Memory
+	}
+	for _, a := range []assistant.MemoryAddress{{Scope: "global"}, {Scope: "persona", Target: "builtin:default"}, {Scope: "group", Target: "23"}, {Scope: "user", Target: "11"}, {Scope: "session", Target: "private:11"}} {
+		raw, _ := json.Marshal(map[string]string{"scope": a.Scope, "target": a.Target, "topic": "茶会", "kind": "fact", "content": "周六"})
+		first := send("POST", path+"?profile=qq", string(raw), 200)
+		if assistant.MemoryAddressOf(first) != a {
+			t.Fatal(first)
+		}
+		send("GET", path+"?profile=qq&scope="+a.Scope, "", 200)
+		send("DELETE", path+"/"+first.ID+"?profile=tg", "", 409)
+		second := send("PUT", path+"/"+first.ID+"?profile=qq", `{"scope":"global","topic":"茶会","kind":"fact","content":"周日"}`, 200)
+		if second.ScopeKey != first.ScopeKey || second.Version != 2 {
+			t.Fatal(second)
+		}
+		send("PUT", path+"/"+first.ID+"?profile=qq", string(raw), 409)
+		send("DELETE", path+"/"+second.ID+"?profile=qq", "", 200)
+	}
+}
