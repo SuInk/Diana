@@ -5,6 +5,7 @@ import type { RandomRepeatConfig } from "./lib/random-repeat";
 import { trackScopeRequest } from "./lib/scope-transition";
 import { configurationKindForMutation, notifyConfigurationChanged } from "./lib/configuration-sync";
 import { describeServerFailure } from "./lib/gateway-error";
+import type { BillingRange } from "./lib/billing";
 import type { SendRetrySettings } from "./lib/send-retry-settings";
 import type { AgentSafeModeCategory } from "./lib/agent-mode";
 
@@ -5285,6 +5286,11 @@ export interface BillingSettings {
 export interface BillingAmount {
   /** 统一显示的花费：按量花费 cost_micros 加套餐折算 plan_reference_micros。 */
   total_micros: number;
+  /** 各分项含套餐折算，历史记录未拆分的金额只在 total_micros 里。 */
+  cached_micros?: number;
+  uncached_micros?: number;
+  output_micros?: number;
+  per_call_micros?: number;
   /** 按量计费的花费，不含套餐调用。 */
   cost_micros: number;
   calls: number;
@@ -5318,6 +5324,7 @@ export interface BillingOverview {
   month: BillingAmount;
   window: BillingAmount;
   daily: (BillingAmount & { day: string })[];
+  hourly?: (BillingAmount & { start: string; end: string })[];
   by_model: BillingSlice[];
   by_group: BillingSlice[];
   by_purpose: BillingSlice[];
@@ -5381,8 +5388,8 @@ export function saveBillingSettings(settings: BillingSettings): Promise<BillingS
   return requestJSON<BillingSettings>("/api/assistant/billing/settings", { method: "PUT", body: JSON.stringify(settings) });
 }
 
-export function getBillingOverview(range: { from: string; to: string }, profile = ""): Promise<BillingOverview> {
-  const params = new URLSearchParams({ from: range.from, to: range.to });
+export function getBillingOverview(range: BillingRange, profile = ""): Promise<BillingOverview> {
+  const params = new URLSearchParams(range);
   if (profile) params.set("profile", profile);
   return requestJSON<BillingOverview>(`/api/assistant/billing/overview?${params}`);
 }

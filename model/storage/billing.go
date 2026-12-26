@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS llm_cost_daily (
   plan_calls INTEGER NOT NULL DEFAULT 0,
   plan_reference_micros INTEGER NOT NULL DEFAULT 0,
   plan_unrated_calls INTEGER NOT NULL DEFAULT 0,
+  cached_micros INTEGER NOT NULL DEFAULT 0,
+  uncached_micros INTEGER NOT NULL DEFAULT 0,
+  output_micros INTEGER NOT NULL DEFAULT 0,
+  per_call_micros INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (day, profile_id, platform, group_id, purpose, model, provider_id)
 );
@@ -46,7 +50,11 @@ func (s *SQLiteStore) migrateBilling() error {
 		return fmt.Errorf("create billing schema: %w", err)
 	}
 	// v0.9.19 建的表没有套餐三列，补上（升级兼容，2027-06 后可删）。
-	for _, column := range []string{"plan_calls", "plan_reference_micros", "plan_unrated_calls"} {
+	// 旧账本只记总价，没有当时的分项，新增四列保留零值，不用现价改写历史。
+	for _, column := range []string{
+		"plan_calls", "plan_reference_micros", "plan_unrated_calls",
+		"cached_micros", "uncached_micros", "output_micros", "per_call_micros",
+	} {
 		exists, err := s.hasColumn("llm_cost_daily", column)
 		if err != nil {
 			return fmt.Errorf("migrate billing schema: %w", err)
@@ -101,8 +109,8 @@ func (s *SQLiteStore) AddBillingDaily(ctx context.Context, row billing.DailyRow)
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO llm_cost_daily
 (day, profile_id, platform, group_id, purpose, model, provider_id, provider_name, calls, input_tokens, output_tokens, cached_input_tokens, cost_micros, unpriced_calls,
- plan_calls, plan_reference_micros, plan_unrated_calls, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ plan_calls, plan_reference_micros, plan_unrated_calls, cached_micros, uncached_micros, output_micros, per_call_micros, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(day, profile_id, platform, group_id, purpose, model, provider_id) DO UPDATE SET
   provider_name = CASE WHEN excluded.provider_name <> '' THEN excluded.provider_name ELSE llm_cost_daily.provider_name END,
   calls = llm_cost_daily.calls + excluded.calls,
@@ -114,11 +122,16 @@ ON CONFLICT(day, profile_id, platform, group_id, purpose, model, provider_id) DO
   plan_calls = llm_cost_daily.plan_calls + excluded.plan_calls,
   plan_reference_micros = llm_cost_daily.plan_reference_micros + excluded.plan_reference_micros,
   plan_unrated_calls = llm_cost_daily.plan_unrated_calls + excluded.plan_unrated_calls,
+  cached_micros = llm_cost_daily.cached_micros + excluded.cached_micros,
+  uncached_micros = llm_cost_daily.uncached_micros + excluded.uncached_micros,
+  output_micros = llm_cost_daily.output_micros + excluded.output_micros,
+  per_call_micros = llm_cost_daily.per_call_micros + excluded.per_call_micros,
   updated_at = excluded.updated_at`,
 		row.Day, strings.TrimSpace(row.ProfileID), strings.TrimSpace(row.Platform), strings.TrimSpace(row.GroupID),
 		strings.TrimSpace(row.Purpose), strings.TrimSpace(row.Model), strings.TrimSpace(row.ProviderID), strings.TrimSpace(row.ProviderName),
 		row.Calls, row.InputTokens, row.OutputTokens, row.CachedInputTokens, row.CostMicros, row.UnpricedCalls,
-		row.PlanCalls, row.PlanReferenceMicros, row.PlanUnratedCalls, time.Now().Unix())
+		row.PlanCalls, row.PlanReferenceMicros, row.PlanUnratedCalls,
+		row.CachedMicros, row.UncachedMicros, row.OutputMicros, row.PerCallMicros, time.Now().Unix())
 	return err
 }
 
@@ -144,7 +157,8 @@ func (s *SQLiteStore) BillingDaily(ctx context.Context, filter billing.SpendFilt
 	}
 	clause, args := billingFilterSQL(filter)
 	rows, err := s.eventReader().QueryContext(ctx, `SELECT day, profile_id, platform, group_id, purpose, model, provider_id, provider_name,
-calls, input_tokens, output_tokens, cached_input_tokens, cost_micros, unpriced_calls, plan_calls, plan_reference_micros, plan_unrated_calls
+calls, input_tokens, output_tokens, cached_input_tokens, cost_micros, unpriced_calls, plan_calls, plan_reference_micros, plan_unrated_calls,
+cached_micros, uncached_micros, output_micros, per_call_micros
 FROM llm_cost_daily WHERE day >= ? AND day <= ?`+clause+` ORDER BY day, profile_id, group_id, purpose, model, provider_id`,
 		append([]any{fromDay, toDay}, args...)...)
 	if err != nil {
@@ -156,7 +170,8 @@ FROM llm_cost_daily WHERE day >= ? AND day <= ?`+clause+` ORDER BY day, profile_
 		var row billing.DailyRow
 		if err := rows.Scan(&row.Day, &row.ProfileID, &row.Platform, &row.GroupID, &row.Purpose, &row.Model, &row.ProviderID, &row.ProviderName,
 			&row.Calls, &row.InputTokens, &row.OutputTokens, &row.CachedInputTokens, &row.CostMicros, &row.UnpricedCalls,
-			&row.PlanCalls, &row.PlanReferenceMicros, &row.PlanUnratedCalls); err != nil {
+			&row.PlanCalls, &row.PlanReferenceMicros, &row.PlanUnratedCalls,
+			&row.CachedMicros, &row.UncachedMicros, &row.OutputMicros, &row.PerCallMicros); err != nil {
 			return nil, err
 		}
 		out = append(out, row)

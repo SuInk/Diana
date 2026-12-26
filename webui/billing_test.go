@@ -254,3 +254,56 @@ func TestBillingPricesSplitsRowsByProvider(t *testing.T) {
 		t.Fatalf("按用量排序：%#v", body.Models[0])
 	}
 }
+
+func TestBillingOverviewLast24Hours(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ctx := context.Background()
+	now := time.Now()
+	for _, item := range []struct {
+		profile string
+		age     time.Duration
+		values  map[string]any
+	}{
+		{"a", 23*time.Hour + 30*time.Minute, map[string]any{"cost_micros": 11, "price": billing.Rate{Input: 0.15, CacheRead: 0.05}}},
+		{"a", 30 * time.Minute, map[string]any{"cost_plan": "plan", "plan_reference_micros": 17, "plan_reference_price": billing.Rate{Input: 0.25, CacheRead: 0.05}}},
+		{"b", time.Hour, map[string]any{"cost_micros": 50}},
+		{"a", 25 * time.Hour, map[string]any{"cost_micros": 100}},
+	} {
+		meta := item.values
+		meta["profile_id"], meta["group_id"], meta["session_kind"] = item.profile, "200", "group"
+		meta["model"], meta["provider_id"], meta["purpose"] = "m", "p", "reply"
+		meta["input_tokens"], meta["cached_input_tokens"] = 100, 40
+		if err := store.AppendLog(ctx, storage.AppLogEntry{Action: "llm_usage", CreatedAt: now.Add(-item.age), Metadata: meta, Message: "x"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AddBillingDaily(ctx, billing.DailyRow{Day: now.Format(billing.DayLayout), ProfileID: "a", Calls: 7, CostMicros: 99}); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/assistant/billing/overview?hours=24&profile=a"
+	result := billingRequest(router, http.MethodGet, path, "")
+	var overview billingOverview
+	if err := json.Unmarshal(result.Body.Bytes(), &overview); err != nil || result.Code != http.StatusOK {
+		t.Fatalf("status=%d err=%v body=%s", result.Code, err, result.Body.String())
+	}
+	if len(overview.Daily) != 0 || len(overview.Hourly) != 24 || overview.Hourly[23].End.Sub(overview.Hourly[0].Start) != 24*time.Hour ||
+		overview.Hourly[0].TotalMicros != 11 || overview.Hourly[1].Calls != 0 || overview.Hourly[23].TotalMicros != 17 {
+		t.Fatalf("hourly=%#v", overview.Hourly)
+	}
+	if overview.Window.CachedMicros != 4 || overview.Window.UncachedMicros != 24 || overview.Hourly[0].CachedMicros != 2 || overview.Hourly[23].UncachedMicros != 15 {
+		t.Fatalf("split=%#v", overview.Window)
+	}
+	if overview.Window.Calls != 2 || overview.Window.TotalMicros != 28 || overview.Window.CachedInputTokens != 80 || overview.Today.Calls != 7 || overview.Month.TotalMicros != 99 {
+		t.Fatalf("window=%#v today=%#v month=%#v", overview.Window, overview.Today, overview.Month)
+	}
+	for _, items := range [][]billingSlice{overview.ByModel, overview.ByGroup, overview.ByProvider, overview.ByProfile, overview.ByPurpose} {
+		if len(items) != 1 || items[0].billingAmount != overview.Window {
+			t.Fatalf("items=%#v", items)
+		}
+	}
+	for _, query := range []string{"?hours=1", "?hours=24&from=2026-12-01"} {
+		if got := billingRequest(router, http.MethodGet, "/api/assistant/billing/overview"+query, ""); got.Code != http.StatusBadRequest {
+			t.Fatalf("query=%s status=%d", query, got.Code)
+		}
+	}
+}

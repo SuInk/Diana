@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -77,66 +78,140 @@ func (s *SQLiteStore) fillMissingBillingDays(ctx context.Context, pricer billing
 		}
 		existing[day] = true
 	}
+	if err := dayRows.Err(); err != nil {
+		dayRows.Close()
+		return 0, err
+	}
 	dayRows.Close()
-	const seconds = "2006-01-02T15:04:05"
-	rows, err := s.eventReader().QueryContext(ctx, `SELECT metadata, created_at FROM app_logs WHERE created_at >= ? AND created_at < ? AND action = 'llm_usage'`,
-		since.UTC().Format(seconds), until.UTC().Add(time.Second).Format(seconds))
+	totals, err := s.billingLogBuckets(ctx, pricer, "", since, until, func(at time.Time) time.Time {
+		local := at.Local()
+		if existing[local.Format(billing.DayLayout)] {
+			return time.Time{}
+		}
+		return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
+	})
 	if err != nil {
 		return 0, err
 	}
-	type key struct{ day, profile, platform, group, purpose, model, provider string }
-	totals := map[key]*billing.DailyRow{}
+	filled := map[string]bool{}
+	for _, row := range totals {
+		if err := s.AddBillingDaily(ctx, row.DailyRow); err != nil {
+			return len(filled), err
+		}
+		filled[row.Day] = true
+	}
+	return len(filled), nil
+}
+
+// BillingLogBucket 按调用时间和计费维度汇总，Start 是这一段的起点。
+type BillingLogBucket struct {
+	Start time.Time
+	billing.DailyRow
+}
+
+// BillingHourly 按 [since, until) 内的调用日志统计，从 since 起每小时一段，不写日账本。
+func (s *SQLiteStore) BillingHourly(ctx context.Context, pricer billing.Pricer, profileID string, since, until time.Time) ([]BillingLogBucket, error) {
+	defer s.observeStorage(ctx, "BillingHourly", "read")()
+	if s == nil || s.db == nil {
+		return nil, fmt.Errorf("billing storage unavailable")
+	}
+	pricer.Plan = memoizedPlan(pricer.Plan)
+	return s.billingLogBuckets(ctx, pricer, profileID, since, until, func(at time.Time) time.Time {
+		return since.Add(at.Sub(since).Truncate(time.Hour))
+	})
+}
+
+// 日账本回填与小时统计共用同一套计价和归属规则。返回零时间会跳过该条日志。
+func (s *SQLiteStore) billingLogBuckets(ctx context.Context, pricer billing.Pricer, profileID string, since, until time.Time, bucketStart func(time.Time) time.Time) ([]BillingLogBucket, error) {
+	const seconds = "2006-01-02T15:04:05"
+	query := `SELECT metadata, created_at FROM app_logs WHERE created_at >= ? AND created_at < ? AND action = 'llm_usage'`
+	args := []any{since.UTC().Format(seconds), until.UTC().Add(time.Second).Format(seconds)}
+	if profileID != "" {
+		query += ` AND json_valid(metadata) AND trim(json_extract(metadata,'$.profile_id')) = ?`
+		args = append(args, profileID)
+	}
+	rows, err := s.eventReader().QueryContext(ctx, query+" ORDER BY created_at ASC", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	type key struct {
+		start                                              time.Time
+		profile, platform, group, purpose, model, provider string
+	}
+	totals := map[key]*BillingLogBucket{}
 	for rows.Next() {
 		var metadata sql.NullString
 		var timestamp string
 		if err := rows.Scan(&metadata, &timestamp); err != nil {
-			rows.Close()
-			return 0, err
+			return nil, err
 		}
 		at, err := time.Parse(time.RFC3339Nano, timestamp)
 		if err != nil || at.Before(since) || !at.Before(until) {
 			continue
 		}
-		day := at.Local().Format(billing.DayLayout)
-		if existing[day] {
+		start := bucketStart(at)
+		if start.IsZero() {
 			continue
 		}
-		var meta map[string]any
-		if metadata.Valid && strings.TrimSpace(metadata.String) != "" {
-			if json.Unmarshal([]byte(metadata.String), &meta) != nil {
-				continue
-			}
+		var meta struct {
+			Profile        string          `json:"profile_id"`
+			Platform       string          `json:"platform"`
+			SessionKind    string          `json:"session_kind"`
+			Group          string          `json:"group_id"`
+			Purpose        string          `json:"purpose"`
+			Model          string          `json:"model"`
+			Provider       string          `json:"provider_id"`
+			ProviderName   string          `json:"provider_name"`
+			Input          int64           `json:"input_tokens"`
+			Output         int64           `json:"output_tokens"`
+			Cached         int64           `json:"cached_input_tokens"`
+			Cost           *int64          `json:"cost_micros"`
+			Price          json.RawMessage `json:"price"`
+			Plan           string          `json:"cost_plan"`
+			Reference      *int64          `json:"plan_reference_micros"`
+			ReferencePrice json.RawMessage `json:"plan_reference_price"`
 		}
-		str := func(name string) string { v, _ := meta[name].(string); return strings.TrimSpace(v) }
-		group := str("group_id")
-		if str("session_kind") != "group" {
-			group = ""
+		if metadata.Valid && strings.TrimSpace(metadata.String) != "" && json.Unmarshal([]byte(metadata.String), &meta) != nil {
+			continue
 		}
-		model := str("model")
-		k := key{day, str("profile_id"), str("platform"), group, str("purpose"), model, str("provider_id")}
+		group := ""
+		if strings.TrimSpace(meta.SessionKind) == "group" {
+			group = strings.TrimSpace(meta.Group)
+		}
+		model := strings.TrimSpace(meta.Model)
+		k := key{start, strings.TrimSpace(meta.Profile), strings.TrimSpace(meta.Platform), group,
+			strings.TrimSpace(meta.Purpose), model, strings.TrimSpace(meta.Provider)}
 		row := totals[k]
 		if row == nil {
-			row = &billing.DailyRow{Day: day, ProfileID: k.profile, Platform: k.platform, GroupID: group, Purpose: k.purpose, Model: model, ProviderID: k.provider}
+			row = &BillingLogBucket{Start: start, DailyRow: billing.DailyRow{
+				Day: start.Local().Format(billing.DayLayout), ProfileID: k.profile, Platform: k.platform,
+				GroupID: group, Purpose: k.purpose, Model: model, ProviderID: k.provider,
+			}}
 			totals[k] = row
 		}
-		// 名字取这一天最后一条日志里的，和实时记账「以最新名字为准」一致。
-		if name := str("provider_name"); name != "" {
+		// 名字取这段时间最后一条日志里的，和实时记账「以最新名字为准」一致。
+		if name := strings.TrimSpace(meta.ProviderName); name != "" {
 			row.ProviderName = name
 		}
-		usage := billing.Usage{Input: int64FromAny(meta["input_tokens"]), Output: int64FromAny(meta["output_tokens"]), CachedInput: int64FromAny(meta["cached_input_tokens"])}
+		usage := billing.Usage{Input: meta.Input, Output: meta.Output, CachedInput: meta.Cached}
 		row.Calls++
 		row.InputTokens += usage.Input
 		row.OutputTokens += usage.Output
 		row.CachedInputTokens += usage.CachedInput
 		// 记账时已经定过的照原样用，和实时记账一致；没定过的按现在的规则算。
-		if _, ok := meta["cost_micros"]; ok {
-			row.CostMicros += int64FromAny(meta["cost_micros"])
+		if meta.Cost != nil {
+			cost := *meta.Cost
+			row.CostMicros += cost
+			row.CostParts.Add(logCostParts(meta.Price, usage, cost))
 			continue
 		}
-		if str("cost_plan") != "" {
+		if strings.TrimSpace(meta.Plan) != "" {
 			row.PlanCalls++
-			if _, ok := meta["plan_reference_micros"]; ok {
-				row.PlanReferenceMicros += int64FromAny(meta["plan_reference_micros"])
+			if meta.Reference != nil {
+				cost := *meta.Reference
+				row.PlanReferenceMicros += cost
+				row.CostParts.Add(logCostParts(meta.ReferencePrice, usage, cost))
 			} else {
 				row.PlanUnratedCalls++
 			}
@@ -145,18 +220,26 @@ func (s *SQLiteStore) fillMissingBillingDays(ctx context.Context, pricer billing
 		row.AddCharge(pricer.Charge(k.provider, model, usage), 1)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, err
+		return nil, err
 	}
-	rows.Close()
-	filled := map[string]bool{}
+	out := make([]BillingLogBucket, 0, len(totals))
 	for _, row := range totals {
-		if err := s.AddBillingDaily(ctx, *row); err != nil {
-			return len(filled), err
-		}
-		filled[row.Day] = true
+		out = append(out, *row)
 	}
-	return len(filled), nil
+	sort.Slice(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	return out, nil
+}
+
+// 只按日志里随调用保存的单价拆分。缺价或与记录的总额对不上时保留未拆分金额。
+func logCostParts(price json.RawMessage, usage billing.Usage, cost int64) billing.CostParts {
+	var rate billing.Rate
+	if cost <= 0 || len(price) == 0 || json.Unmarshal(price, &rate) != nil {
+		return billing.CostParts{}
+	}
+	if expected, _ := rate.Cost(usage); expected != cost {
+		return billing.CostParts{}
+	}
+	return rate.SplitCost(usage, cost)
 }
 
 // repriceUnpricedBillingRows 重算区间里整行未定价的汇总行。一行是同一天、同一供应商、
@@ -196,10 +279,12 @@ FROM llm_cost_daily WHERE day >= ? AND day <= ? AND calls > 0 AND unpriced_calls
 		priced.AddCharge(charge, row.Calls)
 		// 条件里再带一次 unpriced_calls = calls：读完到写之间有新调用记进来就不动这一行。
 		result, err := s.db.ExecContext(ctx, `UPDATE llm_cost_daily SET cost_micros = ?, unpriced_calls = 0,
-plan_calls = ?, plan_reference_micros = ?, plan_unrated_calls = ?, updated_at = ?
+plan_calls = ?, plan_reference_micros = ?, plan_unrated_calls = ?,
+cached_micros = ?, uncached_micros = ?, output_micros = ?, per_call_micros = ?, updated_at = ?
 WHERE day = ? AND profile_id = ? AND platform = ? AND group_id = ? AND purpose = ? AND model = ? AND provider_id = ?
 AND calls = ? AND unpriced_calls = calls`,
-			priced.CostMicros, priced.PlanCalls, priced.PlanReferenceMicros, priced.PlanUnratedCalls, time.Now().Unix(),
+			priced.CostMicros, priced.PlanCalls, priced.PlanReferenceMicros, priced.PlanUnratedCalls,
+			priced.CachedMicros, priced.UncachedMicros, priced.OutputMicros, priced.PerCallMicros, time.Now().Unix(),
 			row.Day, row.ProfileID, row.Platform, row.GroupID, row.Purpose, row.Model, row.ProviderID, row.Calls)
 		if err != nil {
 			return repriced, err

@@ -11,6 +11,7 @@ const DayLayout = "2006-01-02"
 // DailyRow 是按日汇总表的一行：某天、某台机器人、某个群、某个用途、某个模型的合计。
 // 统计页读这张表，不扫调用日志——日志会按保留期清理，月度和更长的统计等不起。
 type DailyRow struct {
+	CostParts
 	Day       string `json:"day"`
 	ProfileID string `json:"profile_id"`
 	Platform  string `json:"platform"`
@@ -36,6 +37,7 @@ type DailyRow struct {
 
 // AddCharge 把 calls 次调用的记账结果计进这一行（不含 Calls 和 token）。
 func (r *DailyRow) AddCharge(charge Charge, calls int64) {
+	r.CostParts.Add(charge.CostParts)
 	switch {
 	case charge.Plan != "":
 		r.PlanCalls += calls
