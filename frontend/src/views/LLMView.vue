@@ -354,21 +354,19 @@
               <label for="llm-baseurl">API 地址</label>
               <input
                 id="llm-baseurl"
-                v-model="form.base_url"
+                v-model="baseURLInput"
                 class="input mono"
                 :class="{ invalid: invalidField === 'base_url' }"
                 :aria-invalid="invalidField === 'base_url'"
-                :placeholder="videoOnly ? (videoServiceBaseURLs[videoService] || 'https://your-video-api') : voiceOnly ? (currentVoiceService?.baseURL || 'https://your-tts-server') : supportsOpenAIOptions ? 'https://api.example.com/v1' : '留空使用官方地址'"
+                :placeholder="defaultBaseURL || '填写服务根地址'"
                 @input="clearInvalid('base_url')"
+                @blur="restoreBaseURL"
               />
-              <span v-if="videoOnly" class="hint">{{ videoServiceBaseURLs[videoService] ? "留空用官方地址。" : "填服务根地址。" }}</span>
-              <span v-else-if="voiceOnly" class="hint">{{ currentVoiceService?.baseURL ? (currentVoiceService.local ? "留空用本机默认地址。" : "留空用官方地址。") : "填服务根地址。" }}</span>
-              <span v-else class="hint">
-                {{ selectedPreset?.hint }}；{{
-                  supportsOpenAIOptions
-                    ? "填完整的接口地址，记得带上 /v1 这类路径。"
-                    : "一般留空用官方地址，走代理或自建网关时再填。"
-                }}
+              <span class="hint">
+                <template v-if="!mediaOnly">{{ selectedPreset?.hint }}。</template>
+                <template v-if="defaultBaseURL">清空后恢复该服务的默认地址。</template>
+                <template v-else-if="voiceOnly && voiceService === 'azure'">留空按区域使用官方地址。</template>
+                <template v-else>填写完整的接口地址，包括服务要求的 /v1 等路径。</template>
               </span>
             </div>
             <div class="field wide">
@@ -519,16 +517,13 @@
                 id="llm-ua"
                 v-model="form.user_agent"
                 class="input mono"
-                required
                 autocomplete="off"
                 spellcheck="false"
-                :class="{ invalid: invalidField === 'user_agent' }"
-                :aria-invalid="invalidField === 'user_agent'"
-                :placeholder="defaultUserAgent || 'diana (darwin; arm64)'"
-                @input="clearInvalid('user_agent')"
+                placeholder="使用服务端默认值"
+                @blur="fillDefaultUserAgent"
               />
               <span class="hint">
-                一般不用改，网关只认特定客户端时再改。
+                清空后恢复默认值。网关只认特定客户端时再改。
               </span>
             </div>
             <div class="field">
@@ -656,7 +651,7 @@ interface LLMFormState {
   api_style: "responses" | "chat_completions" | "";
   group: string;
   model: string;
-  base_url: string;
+  base_url?: string;
   api_key: string;
   user_agent: string;
   description: string;
@@ -664,9 +659,6 @@ interface LLMFormState {
   auto_sync_models: boolean;
   /** default 表示跟随模型，保存时显式提交，好把之前设过的值清掉。 */
 }
-
-// 和后端 llm.DefaultContextWindowTokens 一致：没填过窗口时默认填这个。
-const defaultContextWindowTokens = 128000;
 
 const emptyForm: LLMFormState = {
   speech_params: {},
@@ -677,7 +669,6 @@ const emptyForm: LLMFormState = {
   api_style: "responses",
   group: "default",
   model: "",
-  base_url: "",
   api_key: "",
   user_agent: "",
   description: "",
@@ -769,10 +760,11 @@ const supportsOpenAIOptions = computed(() => currentProviderKind.value.supportsO
 /** 切换接入类型：在 OpenAI Responses 与 OpenAI Completions 之间互切时保留已填写地址和模型，其余按类型落到首个服务商。 */
 function applyProviderKind(provider: string): void {
   const nextProvider = provider as Provider;
-  if (isOpenAIProvider(form.value.provider) && isOpenAIProvider(nextProvider) && form.value.base_url.trim() !== "") {
+  if (isOpenAIProvider(form.value.provider) && isOpenAIProvider(nextProvider) && baseURLInput.value.trim() !== "") {
+    form.value.base_url = baseURLInput.value;
     form.value.provider = nextProvider;
     form.value.api_style = apiStyleForProvider(nextProvider) ?? "";
-    selectedService.value = detectLLMService(form.value.base_url, nextProvider);
+    selectedService.value = detectLLMService(baseURLInput.value, nextProvider);
     invalidField.value = "";
     return;
   }
@@ -802,13 +794,21 @@ function applyServicePreset(id: string): void {
   form.value.api_style = preset.apiStyle;
   form.value.base_url = preset.baseURL;
   form.value.model = preset.model;
-  modelOptions.value = [];
+  modelOptions.value = preset.model ? [{ id: preset.model }] : [];
   invalidField.value = "";
 }
 
 const profiles = computed<LLMConfig[]>(() => profileSet.value?.profiles ?? []);
 const defaultUserAgent = computed(() => profileSet.value?.default_user_agent ?? "");
 
+function fillDefaultUserAgent(): void {
+  if (editorOpen.value && supportsOpenAIOptions.value && !form.value.user_agent.trim()) {
+    form.value.user_agent = defaultUserAgent.value;
+  }
+}
+
+// 新建弹窗可能先于配置加载完成。只在打开、切换协议或默认值到达时补空，避免打断输入。
+watch([editorOpen, supportsOpenAIOptions, defaultUserAgent], fillDefaultUserAgent);
 
 function providerLabel(provider: Provider, apiStyle?: LLMConfig["api_style"]): string {
   const normalized = normalizeOpenAIProvider(provider, apiStyle);
@@ -848,7 +848,7 @@ const mediaOnly = computed(() => voiceOnly.value || videoOnly.value);
 const editorParamRoles = computed(() => speechRoles.filter((role) => videoOnly.value || editorMode.value === "video" ? role.key === "video" : role.key !== "video" && form.value.speech_params[role.key] !== undefined));
 function speechFieldsFor(role: "tts" | "stt" | "video") {
   // 语音服务已经在连接一节选过，参数里不再重复列接口。
-  return speechServiceFields(role, form.value.speech_params[role] ?? {}, form.value.base_url).filter((field) => !(mediaOnly.value && field.key === "api"));
+  return speechServiceFields(role, form.value.speech_params[role] ?? {}, form.value.base_url ?? "").filter((field) => !(mediaOnly.value && field.key === "api"));
 }
 function speechWarningFor(role: "tts" | "stt" | "video", key: string): string {
   if (role !== "tts") return "";
@@ -869,13 +869,26 @@ function applyVideoService(value: string): void {
   const label = videoAPIOptions.find((option) => option.value === api)?.label ?? "";
   if (!form.value.name.trim() || videoAPIOptions.some((option) => option.label === form.value.name.trim())) form.value.name = label;
 }
-// 纯语音提供商先选服务：接口写进语音参数，地址只当占位（留空走官方地址），不用再选接入类型。
+// 纯语音提供商先选服务，接口写进语音参数，不用再选接入类型。
 const voiceServiceOptions = speechServices.map((service) => ({ value: service.value, label: service.label, hint: service.hint || undefined }));
 const voiceService = computed(() => {
   const params = form.value.speech_params.tts ?? form.value.speech_params.stt ?? {};
   return resolveSpeechAPI(params.api, form.value.base_url);
 });
 const currentVoiceService = computed(() => speechServices.find((service) => service.value === voiceService.value));
+// 未指定的地址随服务切换，保留空配置让后端按服务选择地址。编辑中的空串等失焦后再补。
+const defaultBaseURL = computed(() => {
+  if (videoOnly.value) return videoServiceBaseURLs[videoService.value] ?? "";
+  if (voiceOnly.value) return currentVoiceService.value?.baseURL ?? "";
+  return selectedPreset.value?.baseURL ?? "";
+});
+const baseURLInput = computed({
+  get: () => form.value.base_url ?? defaultBaseURL.value,
+  set: (value: string) => { form.value.base_url = value; }
+});
+function restoreBaseURL(): void {
+  if (!baseURLInput.value.trim()) form.value.base_url = mediaOnly.value ? undefined : defaultBaseURL.value;
+}
 function applyVoiceService(value: string): void {
   const service = speechServices.find((item) => item.value === value);
   if (!service) return;
@@ -909,24 +922,24 @@ function startCreate(mode: EditorMode = "model"): void {
   editingConfigured.value = false;
   editingKeyPreview.value = "";
   editingProfile.value = null;
-  form.value = { ...emptyForm, user_agent: defaultUserAgent.value };
-  selectedService.value = "deepseek";
-  applyServicePreset("deepseek");
-  modelOptions.value = [];
+  form.value = { ...emptyForm };
+  if (mode === "model") applyServicePreset("deepseek");
+  else {
+    // 语音、视频按各自的服务取地址，不能沿用对话预设。
+    modelOptions.value = [];
+  }
   resetHeaderRows(undefined);
   modelMetadataEditing.value = false;
   invalidField.value = "";
   if (mode === "voice") {
     // 语音提供商多是自建或专门的语音服务：从自定义兼容接口起步，单独成组，
     // 免得落进默认分组被对话的失败降级轮到。
-    applyServicePreset("custom");
     form.value.group = speechGroup;
     form.value.speech_params = { tts: { api: "openai" } };
     form.value.name = "";
   }
   if (mode === "video") {
     // 视频提供商同理单独成组；默认 Sora 格式，换服务后参数跟着换。
-    applyServicePreset("custom");
     form.value.group = videoGroup;
     form.value.speech_params = { video: {} };
     form.value.name = "";
@@ -1162,11 +1175,10 @@ function startEdit(profile: LLMConfig, mode: EditorMode = "model"): void {
     api_style: apiStyleForProvider(normalizedProvider) ?? "",
     group: profile.group === "default" ? "" : (profile.group ?? ""),
     model: profile.model,
-    base_url: profile.base_url ?? "",
+    base_url: profile.base_url?.trim() || undefined,
     api_key: "",
-    user_agent: profile.user_agent || defaultUserAgent.value,
+    user_agent: profile.user_agent ?? "",
     description: profile.description ?? "",
-    // 老配置没填窗口时先填上默认值（清单里有就用清单的），保存前人能看到、能改。
     context_window_tokens: profile.context_window_tokens ? String(profile.context_window_tokens) : "",
     auto_sync_models: Boolean(profile.auto_sync_models),
   };
@@ -1279,7 +1291,7 @@ function formToPayload(): LLMConfig {
     api_style: apiStyleForProvider(form.value.provider),
     group: form.value.group.trim() || "default",
     model: resolvedDefaultModel(),
-    base_url: form.value.base_url.trim() || undefined,
+    base_url: form.value.base_url?.trim() || undefined,
     api_key: form.value.api_key.trim() || undefined,
     models: modelOptions.value,
     auto_sync_models: form.value.auto_sync_models,
@@ -1290,8 +1302,6 @@ function formToPayload(): LLMConfig {
     headers: isOpenAIProvider(form.value.provider) ? headersFromRows() : {},
     description: form.value.description.trim() || undefined
   };
-  // 窗口保存前已校验必填，这里照常提交。
-  //
   // temperature、max_context_tokens、max_output_tokens 界面上没有入口，所以一律不
   // 提交——nil 在后端表示「没碰过」，通过 API 设过值的部署不会被这个表单悄悄清掉。
   // 最大输出没填就不发，交给服务端按模型处理；只有 Anthropic 必填，按 config.yaml 的
@@ -1353,11 +1363,6 @@ async function save(): Promise<void> {
   const rps = Number(form.value.max_rps);
   if (!Number.isInteger(concurrency) || concurrency < 0 || concurrency > 10000 || !Number.isFinite(rps) || rps < 0 || rps > 10000 || (rps > 0 && rps < 0.001)) {
     toastError("并发须为 0–10000 的整数；RPS 须为 0 或 0.001–10000，0 表示不限");
-    return;
-  }
-  if (isOpenAIProvider(form.value.provider) && form.value.user_agent.trim() === "") {
-    invalidField.value = "user_agent";
-    toastError("请填写 User-Agent");
     return;
   }
   if (modelMetadataEditing.value || modelsLoading.value) return;
@@ -1478,6 +1483,14 @@ async function loadModels(selectFirst: boolean): Promise<boolean> {
   modelsLoading.value = true;
   try {
     const payload = formToPayload();
+    // 模型列表接口不识别媒体服务的默认地址，空地址会把请求发到 OpenAI。
+    if (mediaOnly.value && !payload.base_url) {
+      if (!defaultBaseURL.value) {
+        toastError("请填写模型 ID 或服务地址");
+        return false;
+      }
+      payload.base_url = defaultBaseURL.value;
+    }
     const result = await listLLMModels(payload);
     if (result.models.length === 0) {
       toastError("该提供商未返回模型列表");

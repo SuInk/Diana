@@ -67,10 +67,11 @@
               class="input mono"
               :class="{ invalid: invalidField === 'base_url' }"
               :aria-invalid="invalidField === 'base_url'"
-              placeholder="https://api.example.com/v1"
+              :placeholder="selectedPreset?.baseURL || '填写服务根地址'"
+              @blur="restoreBaseURL"
               @input="clearInvalid('base_url')"
             />
-            <span class="hint">{{ selectedPreset?.hint }}；请填写完整 API 根地址，包括服务要求的 `/v1` 等路径。</span>
+            <span class="hint">{{ selectedPreset?.hint }}；{{ selectedPreset?.baseURL ? "清空后恢复该服务的默认地址。" : "填写完整的接口地址，包括服务要求的 /v1 等路径。" }}</span>
           </div>
           <div class="field wide">
             <label for="wizard-apikey">API Key</label>
@@ -450,7 +451,7 @@ const manualModelDraft = ref("");
 const llmForm = ref<{ provider: Provider; api_style: "responses" | "chat_completions" | ""; base_url: string; api_key: string }>({
   provider: "openai_responses",
   api_style: "responses",
-  base_url: "https://api.deepseek.com",
+  base_url: "",
   api_key: ""
 });
 
@@ -501,6 +502,30 @@ function applyServicePreset(id: string): void {
   invalidField.value = "";
 }
 
+function restoreBaseURL(): void {
+  if (!llmForm.value.base_url.trim()) llmForm.value.base_url = selectedPreset.value?.baseURL ?? "";
+}
+
+function loadProviderForm(llm: LLMConfig): void {
+  // 第一次启动时服务端返回空的 provider，保留新建预设。
+  if (!llm.provider) return;
+  const provider = normalizeOpenAIProvider(llm.provider, llm.api_style);
+  llmForm.value.provider = provider;
+  llmForm.value.api_style = apiStyleForProvider(provider) ?? "";
+  selectedService.value = detectLLMService(llm.base_url, provider);
+  llmForm.value.base_url = llm.base_url?.trim() || selectedPreset.value?.baseURL || "";
+  modelOptions.value = llm.models?.length ? [...llm.models] : llm.model ? [{ id: llm.model }] : [];
+}
+
+// 向导里没有 User-Agent 输入框，同步和保存都沿用已配置的值。
+const providerUserAgent = computed(() => {
+  if (!isOpenAIProvider(llmForm.value.provider)) return undefined;
+  const saved = savedLLM.value;
+  return (isOpenAIProvider(saved?.provider) && saved?.user_agent?.trim()) || saved?.default_user_agent;
+});
+
+applyServicePreset("deepseek");
+
 /** 手填模型：同步不可用时（中转、自建网关常见）这是唯一的入口。 */
 function addManualModels(): void {
   const existing = new Set(modelOptions.value.map((model) => model.id));
@@ -527,6 +552,7 @@ async function loadModels(selectFirst: boolean): Promise<boolean> {
       provider: llmForm.value.provider,
       api_style: apiStyleForProvider(llmForm.value.provider),
       base_url: llmForm.value.base_url.trim() || undefined,
+      user_agent: providerUserAgent.value,
       api_key: llmForm.value.api_key.trim() || undefined,
       model: modelOptions.value[0]?.id ?? ""
     });
@@ -767,6 +793,7 @@ async function saveAndTestLLM(): Promise<void> {
       model: modelOptions.value[0]?.id ?? "",
       models: modelOptions.value,
       base_url: llmForm.value.base_url.trim() || undefined,
+      user_agent: providerUserAgent.value,
       api_key: llmForm.value.api_key.trim() || undefined
     };
     const saved = await saveConfig(payload);
@@ -929,14 +956,7 @@ onMounted(async () => {
     savedBot.value = bot;
     llmConfigured.value = Boolean(llm.api_key_configured);
     tokenConfigured.value = Boolean(bot.onebot_access_token_configured);
-    const normalizedProvider = normalizeOpenAIProvider(llm.provider, llm.api_style);
-    llmForm.value.provider = normalizedProvider;
-    llmForm.value.api_style = apiStyleForProvider(normalizedProvider) ?? "";
-    llmForm.value.base_url = llm.base_url ?? "";
-    // 已经配过的实例重进向导时，模型列表要回填出来——它现在是这一步唯一的
-    // 模型来源，空着的话会看起来像配置丢了。老配置可能只存了单个 model。
-    modelOptions.value = llm.models?.length ? [...llm.models] : llm.model ? [{ id: llm.model }] : [];
-    selectedService.value = detectLLMService(llm.base_url, normalizedProvider);
+    loadProviderForm(llm);
     // 老配置可能压根没存 platform，按 OneBot 处理，和后端的归一化一致。
     botForm.value.platform = bot.platform || PlatformOneBotV11;
     const savedPlatform = botForm.value.platform;

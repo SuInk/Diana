@@ -81,6 +81,8 @@ export interface LLMServicePreset {
   /** 原生协议留空：后端只允许 openai_compatible 带这个字段。 */
   apiStyle: "responses" | "chat_completions" | "";
   baseURL: string;
+  /** 后端在该协议下收到空地址时实际使用的服务。和新建时首选的服务可以不同。 */
+  defaultWhenURLMissing?: boolean;
   model: string;
   hint: string;
 }
@@ -103,6 +105,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     provider: "openai_responses",
     apiStyle: "responses",
     baseURL: "https://api.openai.com/v1",
+    defaultWhenURLMissing: true,
     model: "",
     hint: "OpenAI Responses API"
   },
@@ -141,6 +144,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     provider: "openai_chat",
     apiStyle: "chat_completions",
     baseURL: "https://api.openai.com/v1",
+    defaultWhenURLMissing: true,
     model: "",
     hint: "OpenAI Chat Completions API"
   },
@@ -173,14 +177,13 @@ export const llmServicePresets: LLMServicePreset[] = [
   },
 
   // —— Google Gemini 原生 ——
-  // 原生这边 base_url 留空即走官方地址；填了是为了代理或自建网关，所以同样
-  // 提供一个自定义项，而不是把地址栏藏起来。
   {
     id: "gemini-native",
     label: "Google 官方",
     provider: "gemini",
     apiStyle: "",
-    baseURL: "",
+    baseURL: "https://generativelanguage.googleapis.com",
+    defaultWhenURLMissing: true,
     model: "",
     hint: "直连 generativelanguage.googleapis.com"
   },
@@ -200,7 +203,8 @@ export const llmServicePresets: LLMServicePreset[] = [
     label: "Anthropic 官方",
     provider: "anthropic",
     apiStyle: "",
-    baseURL: "",
+    baseURL: "https://api.anthropic.com",
+    defaultWhenURLMissing: true,
     model: "",
     hint: "直连 api.anthropic.com"
   },
@@ -221,6 +225,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     provider: "typesafe",
     apiStyle: "",
     baseURL: "https://api.typesafe.ai",
+    defaultWhenURLMissing: true,
     model: "jev-latest",
     hint: "直连 api.typesafe.ai 的 System One 接口"
   },
@@ -244,12 +249,15 @@ export function presetsForProvider(provider: Provider, apiStyle?: "responses" | 
 /**
  * 按已保存的配置反查该选中哪一项。
  *
- * 只按地址匹配会认错：原生 Gemini 和原生 Anthropic 的默认地址都是空串，光看
- * 地址分不出是哪一个，所以必须连 provider 一起比。
+ * 已保存的空地址按协议走官方服务。新建配置用的首选预设则可能是其他服务。
  */
 export function detectLLMService(baseURL?: string, provider?: Provider, apiStyle?: "responses" | "chat_completions" | ""): string {
-  const normalized = (baseURL ?? "").replace(/\/+$/, "");
+  const normalized = (baseURL ?? "").trim().replace(/\/+$/, "");
   const candidates = provider ? presetsForProvider(provider, apiStyle) : llmServicePresets;
+  if (!normalized && provider) {
+    const official = candidates.find((preset) => preset.defaultWhenURLMissing);
+    if (official) return official.id;
+  }
   const matched = candidates.find((preset) => preset.baseURL.replace(/\/+$/, "") === normalized && preset.baseURL !== "");
   if (matched) return matched.id;
   // 地址对不上任何预设时落到该类型的自定义项。
@@ -263,7 +271,7 @@ export function defaultPresetForProvider(provider: Provider, apiStyle?: "respons
 }
 
 /** 一次 Provider 请求失败时，该标红哪个输入框。空串表示怪不到具体某一个。 */
-export type LLMErrorField = "api_key" | "base_url" | "context_window_tokens" | "user_agent" | "";
+export type LLMErrorField = "api_key" | "base_url" | "context_window_tokens" | "";
 
 /**
  * 从报错文本里判断是哪个字段填错了。

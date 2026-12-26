@@ -32,6 +32,31 @@ export function botContextLimits(config: { max_context_tokens?: number | string;
   };
 }
 
+// 仅用于机器人级别、非正值按内置默认处理的整数项。0 表示关闭或不限的字段不能放进来。
+export const botNumberDefaults = {
+  max_reply_chars: 3500,
+  send_chunk_interval_ms: 1200,
+  typing_delay_per_char_ms: 100,
+  reply_merge_confidence_percent: 75,
+  welcome_llm_cooldown_seconds: 300,
+  recall_reply_auto_delete_delay_seconds: 60,
+  agent_box_disk_limit_mb: 5120,
+  agent_command_timeout_ms: 10000,
+  history_backfill_message_limit: 1,
+  max_bot_concurrency: 8
+};
+
+type BotNumberKey = keyof typeof botNumberDefaults;
+export function botNumberSettings(config: Partial<Record<BotNumberKey, number | string>>) {
+  const values = { ...botNumberDefaults };
+  for (const key of Object.keys(values) as BotNumberKey[]) {
+    const value = Number(config[key] ?? 0);
+    if (!Number.isSafeInteger(value)) throw new Error("请输入整数，或清空输入框恢复默认值");
+    if (value > 0) values[key] = value;
+  }
+  return values;
+}
+
 export type ConfigurationKind = "bot" | "llm" | "search";
 const revisions = reactive<Record<ConfigurationKind, number>>({ bot: 0, llm: 0, search: 0 });
 

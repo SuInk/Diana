@@ -76,7 +76,7 @@ export const videoAPIOptions: AppSelectOption[] = [
   { value: "custom", label: "自定义", hint: "照下面的字段描述接口，可先套用预设" }
 ];
 // 新建视频提供商时的默认地址，和后端 model/llm/video_presets.go 里各预设的 BaseURL 一致；
-// 地址留空就走这里，所以界面只拿它当占位。Sora 格式留空走 OpenAI 官方地址。
+// 未覆盖地址时输入框跟随服务切换。Sora 格式留空走 OpenAI 官方地址。
 export const videoServiceBaseURLs: Record<string, string> = {
   "": "https://api.openai.com/v1",
   kling: "https://api-beijing.klingai.com",
@@ -232,7 +232,7 @@ export function mediaParamFields(role: string, api: string, builtin = false): Me
 
 
 // 新建语音提供商时先选服务。地址和后端 model/llm/speech*.go 里的默认地址一致：留空就走这里，
-// 所以界面只拿它当占位提示；本机服务没有 Key 也得填一个，因为配置保存要求 Key 非空。
+// 界面预填但不写成自定义地址；本机服务没有 Key 也得填一个，因为配置保存要求 Key 非空。
 export type SpeechServiceOption = { value: string; label: string; hint: string; baseURL: string; local?: boolean; stt?: boolean };
 export const speechServices: SpeechServiceOption[] = [
   { value: "openai", label: "OpenAI 兼容", hint: "OpenAI、硅基流动、Kokoro-FastAPI 等走 /audio/speech 的服务", baseURL: "https://api.openai.com/v1", stt: true },

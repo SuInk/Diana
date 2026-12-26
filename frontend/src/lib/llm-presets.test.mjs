@@ -25,3 +25,17 @@ test("OpenAI Responses and OpenAI Completions are distinct top-level provider ki
   assert.equal(detectLLMService("https://relay.example/v1", "openai_chat"), "openai-chat-custom");
 });
 
+test("empty URLs follow the backend provider, independently of the new profile preset", () => {
+  assert.equal(defaultPresetForProvider("openai_responses").id, "deepseek");
+  assert.equal(detectLLMService(undefined, "openai_compatible", "responses"), "openai");
+  assert.equal(detectLLMService("", "openai_chat"), "openai-chat");
+  for (const [provider, service, url] of [
+    ["gemini", "gemini-native", "https://generativelanguage.googleapis.com"],
+    ["anthropic", "anthropic-native", "https://api.anthropic.com"],
+    ["typesafe", "typesafe-systemone", "https://api.typesafe.ai"]
+  ]) {
+    assert.equal(detectLLMService(" ", provider), service);
+    assert.equal(detectLLMService(url + "/", provider), service);
+    assert.equal(detectLLMService("https://relay.example", provider), service + "-custom");
+  }
+});
