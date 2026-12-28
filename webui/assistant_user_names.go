@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuInk/diana/model/assistant"
 	"github.com/gin-gonic/gin"
 )
 
@@ -41,19 +42,23 @@ const (
 var qqOfficialOpenIDPattern = regexp.MustCompile(`^[0-9A-Fa-f]{32}$`)
 
 type userNameCacheEntry struct {
-	name      string
-	fetchedAt time.Time
+	name       string
+	externalID string
+	fetchedAt  time.Time
 }
 
 type assistantUserNamesResponse struct {
 	// Names 只放查到的，查不到的号直接不出现在 map 里。
 	Names map[string]string `json:"names"`
+	// ExternalIDs 放查到的外部平台用户标识（可选扩展字段），无值时不返回。
+	ExternalIDs map[string]string `json:"external_ids,omitempty"`
 }
 
-// lookupAssistantUserNames 批量把用户 ID 换成昵称。
+// lookupAssistantUserNames 批量把用户 ID 换成昵称与可选的外部展示标识。
 func (h *BotHandler) lookupAssistantUserNames(c *gin.Context) {
 	ids := parseUserNameLookupIDs(c.Query("ids"))
 	names := make(map[string]string, len(ids))
+	externalIDs := make(map[string]string)
 	if len(ids) == 0 {
 		c.JSON(http.StatusOK, assistantUserNamesResponse{Names: names})
 		return
@@ -64,9 +69,12 @@ func (h *BotHandler) lookupAssistantUserNames(c *gin.Context) {
 	}
 	pending := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if name, ok := h.cachedUserName(profileID, id); ok {
-			if name != "" {
-				names[id] = name
+		if entry, ok := h.cachedUserName(profileID, id); ok {
+			if entry.name != "" {
+				names[id] = entry.name
+			}
+			if entry.externalID != "" {
+				externalIDs[id] = entry.externalID
 			}
 			continue
 		}
@@ -79,39 +87,59 @@ func (h *BotHandler) lookupAssistantUserNames(c *gin.Context) {
 		if lookupCtx.Err() != nil {
 			break
 		}
-		name := h.resolveUserName(lookupCtx, profileID, id)
+		name, externalID := h.resolveUserIdentityHint(lookupCtx, profileID, id)
 		// 预算耗尽导致的空结果不能进缓存，否则一次超时能让这个号五分钟查不出名字。
 		if lookupCtx.Err() == nil {
-			h.storeUserName(profileID, id, name)
+			h.storeUserName(profileID, id, name, externalID)
 		}
 		if name != "" {
 			names[id] = name
 		}
+		if externalID != "" {
+			externalIDs[id] = externalID
+		}
 	}
-	c.JSON(http.StatusOK, assistantUserNamesResponse{Names: names})
+	resp := assistantUserNamesResponse{Names: names}
+	if len(externalIDs) > 0 {
+		resp.ExternalIDs = externalIDs
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
-// resolveUserName 先查本地画像，再问 OneBot。
-func (h *BotHandler) resolveUserName(ctx context.Context, profileID string, userID string) string {
+// resolveUserIdentityHint 先查本地画像，再问 OneBot。
+func (h *BotHandler) resolveUserIdentityHint(ctx context.Context, profileID string, userID string) (string, string) {
+	var name, externalID string
 	if h.sqlite != nil {
 		profile, found, err := h.sqlite.GetUserMemory(ctx, profileID, userID)
 		if err == nil && found {
 			// 画像里没抓到昵称时 DisplayName 会退化成用户 ID 本身，
 			// 那不是昵称，原样返回等于在号码旁边再写一遍号码。
-			if name := strings.TrimSpace(profile.DisplayName); name != "" && name != userID {
-				return name
+			if candidate := strings.TrimSpace(profile.DisplayName); candidate != "" && candidate != userID {
+				name = candidate
+			}
+			if candidate := strings.TrimSpace(profile.ExternalUserID); candidate != "" && candidate != userID {
+				externalID = candidate
 			}
 		}
 	}
-	return h.strangerNickname(ctx, profileID, userID)
+	if name == "" {
+		remoteName, remoteExternalID := h.strangerIdentityHint(ctx, profileID, userID)
+		if name == "" {
+			name = remoteName
+		}
+		if externalID == "" {
+			externalID = remoteExternalID
+		}
+	}
+	return name, externalID
 }
 
-// strangerNickname 问 OneBot 要陌生人昵称。
-func (h *BotHandler) strangerNickname(ctx context.Context, profileID string, userID string) string {
+// strangerIdentityHint 问 OneBot 要陌生人昵称与可选的外部用户标识。
+func (h *BotHandler) strangerIdentityHint(ctx context.Context, profileID string, userID string) (string, string) {
 	// 只有 OneBot 有 get_stranger_info。Telegram 的 Bot API 没有「查任意用户」这种
 	// 接口，机器人只认得跟自己说过话的人，所以那边只能靠本地画像。
 	if h == nil || h.runtime == nil || !h.isOneBotProfile(profileID) {
-		return ""
+		return "", ""
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -123,13 +151,13 @@ func (h *BotHandler) strangerNickname(ctx context.Context, profileID string, use
 		"no_cache": false,
 	})
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	name := strings.TrimSpace(firstNonEmptyWebUI(stringFromAnyWebUI(data["nickname"]), stringFromAnyWebUI(data["nick"])))
 	if name == userID {
-		return ""
+		name = ""
 	}
-	return name
+	return name, assistant.ExternalUserIDFromData(data, userID)
 }
 
 // parseUserNameLookupIDs 解析 ids=1,2,3，顺带去重和限流。
@@ -160,18 +188,18 @@ func userNameCacheKey(profileID string, userID string) string {
 	return profileID + "\x00" + userID
 }
 
-func (h *BotHandler) cachedUserName(profileID string, userID string) (string, bool) {
+func (h *BotHandler) cachedUserName(profileID string, userID string) (userNameCacheEntry, bool) {
 	h.userNameMu.Lock()
 	defer h.userNameMu.Unlock()
 	entry, ok := h.userNameCache[userNameCacheKey(profileID, userID)]
 	if !ok || time.Since(entry.fetchedAt) >= userNameCacheTTL {
-		return "", false
+		return userNameCacheEntry{}, false
 	}
-	return entry.name, true
+	return entry, true
 }
 
 // storeUserName 记下结果，查不到也记——不然每敲一次键盘都要再问一次 OneBot。
-func (h *BotHandler) storeUserName(profileID string, userID string, name string) {
+func (h *BotHandler) storeUserName(profileID string, userID string, name string, externalID string) {
 	h.userNameMu.Lock()
 	defer h.userNameMu.Unlock()
 	if h.userNameCache == nil {
@@ -182,5 +210,5 @@ func (h *BotHandler) storeUserName(profileID string, userID string, name string)
 	if len(h.userNameCache) >= userNameCacheMaxSize {
 		h.userNameCache = make(map[string]userNameCacheEntry, userNameCacheMaxSize)
 	}
-	h.userNameCache[userNameCacheKey(profileID, userID)] = userNameCacheEntry{name: name, fetchedAt: time.Now()}
+	h.userNameCache[userNameCacheKey(profileID, userID)] = userNameCacheEntry{name: name, externalID: externalID, fetchedAt: time.Now()}
 }

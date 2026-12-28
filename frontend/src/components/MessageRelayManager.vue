@@ -183,7 +183,7 @@ const blockingProblem = computed(() => draft.find((pair) => pairProblem(pair)) !
 
 function platformLabel(platform?: string): string {
   return (
-    ({ "onebot-v11": "QQ", telegram: "Telegram", "qq-official": "QQ 官方", weixin: "微信", imessage: "iMessage" } as Record<string, string>)[
+    ({ "onebot-v11": "QQ", "onebot-v11-ext": "OneBot 扩展", telegram: "Telegram", "qq-official": "QQ 官方", weixin: "微信", imessage: "iMessage" } as Record<string, string>)[
       String(platform ?? "")
     ] ?? String(platform ?? "未选择平台")
   );

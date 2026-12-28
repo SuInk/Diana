@@ -13,12 +13,13 @@ import (
 
 func TestSupportedPlatformsCoverAllAdapters(t *testing.T) {
 	want := map[string]bool{
-		PlatformOneBotV11:  false,
-		PlatformTelegram:   false,
-		PlatformQQOfficial: false,
-		PlatformWeixin:     false,
-		PlatformIMessage:   false,
-		PlatformLocal:      false,
+		PlatformOneBotV11:    false,
+		PlatformOneBotV11Ext: false,
+		PlatformTelegram:     false,
+		PlatformQQOfficial:   false,
+		PlatformWeixin:       false,
+		PlatformIMessage:     false,
+		PlatformLocal:        false,
 	}
 	for _, platform := range SupportedPlatforms() {
 		if _, ok := want[platform.ID]; !ok {

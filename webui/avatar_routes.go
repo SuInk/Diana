@@ -266,9 +266,9 @@ func (h *BotHandler) remoteAvatarURL(kind, profileID, id string) string {
 			}
 		}
 	}
-	// 用 isOneBotProfile 而不是直接看配置：它带着老部署的兜底（事件里 profile_id
-	// 为空、整个部署又只有 OneBot 机器人时仍按 OneBot 算）。
-	if !h.isOneBotProfile(profileID) {
+	// 只有标准 QQ OneBot v11 才适用 qlogo 头像规则；onebot-v11-ext 映射的外部桥接编号
+	// 不是 QQ 号，不能送去腾讯 qlogo 拉陌生人头像。
+	if !h.isQQOneBotProfile(profileID) {
 		return ""
 	}
 	// 空 profile 时只在部署里全是 QQ 系机器人才按 QQ 号去 qlogo：Telegram 的用户 ID
@@ -285,14 +285,14 @@ func (h *BotHandler) remoteAvatarURL(kind, profileID, id string) string {
 	return assistant.OneBotMemberAvatarURL(id)
 }
 
-// hasNonQQProfile 判断部署里有没有 OneBot 和 QQ 官方以外的机器人。
+// hasNonQQProfile 判断部署里有没有标准 QQ OneBot 和 QQ 官方以外的机器人。
 func (h *BotHandler) hasNonQQProfile() bool {
 	if h.profiles == nil {
 		return false
 	}
 	for _, profile := range h.profiles.Profiles().Profiles {
 		platform := assistant.NormalizePlatformID(profile.Platform)
-		if !assistant.IsOneBotPlatform(profile.Platform) && platform != assistant.PlatformQQOfficial {
+		if !assistant.IsQQOneBotPlatform(profile.Platform) && platform != assistant.PlatformQQOfficial {
 			return true
 		}
 	}

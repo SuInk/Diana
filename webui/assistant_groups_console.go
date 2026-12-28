@@ -38,12 +38,13 @@ type consoleGroupsResponse struct {
 
 type consoleGroupItem struct {
 	assistant.GroupConfig
-	GroupName      string `json:"group_name,omitempty"`
-	AvatarURL      string `json:"avatar_url,omitempty"`
-	MemberCount    int    `json:"member_count,omitempty"`
-	MaxMemberCount int    `json:"max_member_count,omitempty"`
-	Configured     bool   `json:"configured"`
-	Joined         bool   `json:"joined"`
+	ExternalGroupID string `json:"external_group_id,omitempty"`
+	GroupName       string `json:"group_name,omitempty"`
+	AvatarURL       string `json:"avatar_url,omitempty"`
+	MemberCount     int    `json:"member_count,omitempty"`
+	MaxMemberCount  int    `json:"max_member_count,omitempty"`
+	Configured      bool   `json:"configured"`
+	Joined          bool   `json:"joined"`
 	// SharedWith 是复用同一条连接、并且在这个群也开着的其它机器人。
 	// 同一个平台账号上多台机器人都放行一个群，这个群就会收到多份回复。
 	SharedWith []consoleGroupSharedBot `json:"shared_with,omitempty"`
@@ -579,7 +580,7 @@ func (h *BotHandler) localConsoleGroups(ctx context.Context, profileID string) (
 		groups = append(groups, botAutoGroupInfo{
 			GroupID:      item.GroupID,
 			GroupName:    h.resolveGroupName(ctx, item.BotProfileID, item.GroupID, item.GroupName),
-			QQAvatar:     h.isOneBotProfile(item.BotProfileID),
+			QQAvatar:     h.isQQOneBotProfile(item.BotProfileID),
 			BotProfileID: item.BotProfileID,
 		})
 	}
@@ -651,6 +652,26 @@ func (h *BotHandler) isOneBotProfile(profileID string) bool {
 	// 就可以确定这个群不属于 OneBot。
 	for _, profile := range profiles {
 		if assistant.IsOneBotPlatform(profile.Platform) {
+			return true
+		}
+	}
+	return len(profiles) == 0
+}
+
+// isQQOneBotProfile 判断这台机器人是否适用 QQ 的头像规则（排除外部桥接扩展 onebot-v11-ext）。
+func (h *BotHandler) isQQOneBotProfile(profileID string) bool {
+	if h.profiles == nil {
+		return true
+	}
+	profiles := h.profiles.Profiles().Profiles
+	profileID = strings.TrimSpace(profileID)
+	for _, profile := range profiles {
+		if strings.TrimSpace(profile.ID) == profileID {
+			return assistant.IsQQOneBotPlatform(profile.Platform)
+		}
+	}
+	for _, profile := range profiles {
+		if assistant.IsQQOneBotPlatform(profile.Platform) {
 			return true
 		}
 	}
@@ -831,9 +852,10 @@ func (h *BotHandler) liveConsoleGroups(ctx context.Context, profileID string, re
 			return nil, err
 		}
 		groups := autoGroupsFromOneBotData(data)
+		qqAvatar := h.isQQOneBotProfile(profileID)
 		for index := range groups {
-			// 这一份来自 OneBot 的 get_group_list，群号就是 QQ 群号，头像规则适用。
-			groups[index].QQAvatar = true
+			// 只有标准 QQ OneBot v11 的群号适用 QQ 群头像规则；外部桥接扩展不套用。
+			groups[index].QQAvatar = qqAvatar
 		}
 		h.liveGroupMu.Lock()
 		if h.liveGroupCache == nil {
@@ -965,13 +987,14 @@ func mergeConsoleGroupItems(base assistant.BotConfig, set assistant.GroupConfigS
 			cfg.BotProfileID = profileID
 		}
 		items = append(items, consoleGroupItem{
-			GroupConfig:    cfg.WithDefaultsResolved(groupID, base, resolve),
-			GroupName:      strings.TrimSpace(live.GroupName),
-			AvatarURL:      groupAvatar(profileID, groupID),
-			MemberCount:    live.MemberCount,
-			MaxMemberCount: live.MaxMemberCount,
-			Configured:     configured,
-			Joined:         true,
+			GroupConfig:     cfg.WithDefaultsResolved(groupID, base, resolve),
+			ExternalGroupID: strings.TrimSpace(live.ExternalGroupID),
+			GroupName:       strings.TrimSpace(live.GroupName),
+			AvatarURL:       groupAvatar(profileID, groupID),
+			MemberCount:     live.MemberCount,
+			MaxMemberCount:  live.MaxMemberCount,
+			Configured:      configured,
+			Joined:          true,
 		})
 	}
 	for key, cfg := range saved {

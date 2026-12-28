@@ -280,6 +280,16 @@ var expectedPlatformWriteOperations = map[string][]string{
 	},
 	// 微信 iLink 只有私聊，没有群，群管写操作无从谈起。
 	PlatformWeixin: nil,
+	// OneBot v11 扩展复用标准 OneBot v11 写操作集。
+	PlatformOneBotV11Ext: {
+		platformOpRecall, platformOpMute, platformOpUnmute, platformOpKick,
+		platformOpAnnounce, platformOpAnnounceList, platformOpAnnounceDelete,
+		platformOpEssenceSet, platformOpEssenceUnset,
+		platformOpSetCard, platformOpSetTitle,
+		platformOpMuteAll, platformOpUnmuteAll, platformOpRecallMessages,
+		platformOpSetGroupName, platformOpSetAdmin, platformOpUnsetAdmin,
+		platformOpLeaveGroup, platformOpFriendList,
+	},
 	// iMessage 本身没有群管理（踢人、禁言、公告、置顶都没有），BlueBubbles 也没有对应接口。
 	PlatformIMessage: nil,
 	// 内置机器人不接平台，本地群是 Diana 自己的会话，没有平台群管。

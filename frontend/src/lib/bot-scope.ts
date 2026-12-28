@@ -68,6 +68,7 @@ const knownBotProfiles = ref<BotProfileConfig[]>([]);
 
 const botPlatformLabels: Record<string, string> = {
   "onebot-v11": "OneBot",
+  "onebot-v11-ext": "OneBot 扩展",
   "qq-official": "QQ 官方",
   qq: "QQ",
   telegram: "Telegram",

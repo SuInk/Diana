@@ -93,6 +93,9 @@ type oneBotEnvelope struct {
 	RetCode int    `json:"retcode,omitempty"`
 	Data    any    `json:"data,omitempty"`
 	Wording string `json:"wording,omitempty"`
+
+	// 与标准 OneBot v11 字段分开的可选外部标识扩展（见 onebot_external_id.go）。
+	oneBotExternalIDs
 }
 
 // NewOneBotChannel 创建正向 OneBot WebSocket channel。
@@ -779,18 +782,22 @@ func messageEventFromEnvelope(envelope oneBotEnvelope) MessageEvent {
 		if subType == "group_msg_emoji_like" {
 			return oneBotEmojiLikeEvent(envelope, messageID)
 		}
+		userID := stringifyID(envelope.UserID)
+		groupID := stringifyID(envelope.GroupID)
 		return MessageEvent{
-			Kind:        EventKindNotice,
-			SubType:     subType,
-			Time:        envelope.Time,
-			SelfID:      stringifyID(envelope.SelfID),
-			UserID:      stringifyID(envelope.UserID),
-			TargetID:    stringifyID(envelope.TargetID),
-			OperatorID:  stringifyID(envelope.OperatorID),
-			GroupID:     stringifyID(envelope.GroupID),
-			MessageID:   messageID,
-			MessageType: envelope.MessageType,
-			Segments:    noticeSegmentsFromEnvelope(envelope, subType, messageID),
+			Kind:            EventKindNotice,
+			SubType:         subType,
+			Time:            envelope.Time,
+			SelfID:          stringifyID(envelope.SelfID),
+			UserID:          userID,
+			ExternalUserID:  envelope.resolveUserID(userID),
+			TargetID:        stringifyID(envelope.TargetID),
+			OperatorID:      stringifyID(envelope.OperatorID),
+			GroupID:         groupID,
+			ExternalGroupID: envelope.resolveGroupID(groupID),
+			MessageID:       messageID,
+			MessageType:     envelope.MessageType,
+			Segments:        noticeSegmentsFromEnvelope(envelope, subType, messageID),
 		}
 	}
 	kind := EventKindPrivate
@@ -808,13 +815,17 @@ func messageEventFromEnvelope(envelope oneBotEnvelope) MessageEvent {
 		rawMessage = PlainText(segments)
 	}
 	selfID := stringifyID(envelope.SelfID)
+	userID := stringifyID(envelope.UserID)
+	groupID := stringifyID(envelope.GroupID)
 	event := MessageEvent{
 		Kind:             kind,
 		SubType:          envelope.SubType,
 		Time:             envelope.Time,
 		SelfID:           selfID,
-		UserID:           stringifyID(envelope.UserID),
-		GroupID:          stringifyID(envelope.GroupID),
+		UserID:           userID,
+		ExternalUserID:   envelope.resolveUserID(userID),
+		GroupID:          groupID,
+		ExternalGroupID:  envelope.resolveGroupID(groupID),
 		MessageID:        stringifyID(envelope.MessageID),
 		MessageSeq:       stringifyID(envelope.MessageSeq),
 		MessageType:      envelope.MessageType,
@@ -852,16 +863,20 @@ func oneBotEmojiLikeEvent(envelope oneBotEnvelope, messageID string) MessageEven
 	if envelope.IsAdd != nil && !*envelope.IsAdd {
 		mode = messageReactionRemove
 	}
+	userID := stringifyID(envelope.UserID)
+	groupID := stringifyID(envelope.GroupID)
 	return MessageEvent{
-		Kind:        EventKindNotice,
-		SubType:     messageReactionSubType,
-		Time:        envelope.Time,
-		SelfID:      stringifyID(envelope.SelfID),
-		UserID:      stringifyID(envelope.UserID),
-		GroupID:     stringifyID(envelope.GroupID),
-		MessageID:   messageID,
-		MessageType: "notice",
-		Segments:    []MessageSegment{messageReactionSegment(messageID, emojis, mode)},
+		Kind:            EventKindNotice,
+		SubType:         messageReactionSubType,
+		Time:            envelope.Time,
+		SelfID:          stringifyID(envelope.SelfID),
+		UserID:          userID,
+		ExternalUserID:  envelope.resolveUserID(userID),
+		GroupID:         groupID,
+		ExternalGroupID: envelope.resolveGroupID(groupID),
+		MessageID:       messageID,
+		MessageType:     "notice",
+		Segments:        []MessageSegment{messageReactionSegment(messageID, emojis, mode)},
 	}
 }
 

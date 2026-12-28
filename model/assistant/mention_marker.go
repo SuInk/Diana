@@ -320,7 +320,7 @@ func mentionIDAcceptable(platform, id string) bool {
 		return false
 	}
 	switch NormalizePlatformID(platform) {
-	case PlatformOneBotV11, PlatformTelegram:
+	case PlatformOneBotV11, PlatformOneBotV11Ext, PlatformTelegram:
 		return numericChatID(id)
 	}
 	return true

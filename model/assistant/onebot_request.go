@@ -104,16 +104,18 @@ func oneBotRequestMessageEvent(envelope oneBotEnvelope) MessageEvent {
 		data["comment"] = comment
 	}
 	return MessageEvent{
-		Kind:        EventKindRequest,
-		SubType:     firstNonEmpty(subType, requestType),
-		Time:        envelope.Time,
-		SelfID:      stringifyID(envelope.SelfID),
-		UserID:      userID,
-		GroupID:     groupID,
-		MessageID:   messageID,
-		MessageType: requestType,
-		RawMessage:  oneBotRequestSummary(requestType, subType),
-		Segments:    []MessageSegment{{Type: "request", Data: data}},
+		Kind:            EventKindRequest,
+		SubType:         firstNonEmpty(subType, requestType),
+		Time:            envelope.Time,
+		SelfID:          stringifyID(envelope.SelfID),
+		UserID:          userID,
+		ExternalUserID:  envelope.resolveUserID(userID),
+		GroupID:         groupID,
+		ExternalGroupID: envelope.resolveGroupID(groupID),
+		MessageID:       messageID,
+		MessageType:     requestType,
+		RawMessage:      oneBotRequestSummary(requestType, subType),
+		Segments:        []MessageSegment{{Type: "request", Data: data}},
 		oneBotRequest: &OneBotRequestEvent{
 			RequestType: requestType,
 			SubType:     subType,

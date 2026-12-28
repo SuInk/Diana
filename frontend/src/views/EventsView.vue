@@ -221,12 +221,12 @@
                     />
                     <span v-else class="event-avatar event-avatar-fallback" aria-hidden="true">{{ senderInitial(event) }}</span>
                     <span class="event-sender-name">{{ senderDisplayName(event) }}</span>
-                    <span v-if="event.sender_name && event.user_id" class="event-sender-id mono" :title="event.user_id">{{ compactID(event.user_id) }}</span>
+                    <span v-if="event.sender_name && (event.external_user_id || event.user_id)" class="event-sender-id mono" :title="senderIDTitle(event)">{{ compactID(event.external_user_id || event.user_id) }}</span>
                   </span>
                   <span v-if="senderLevelLabel(event)" class="badge" :title="senderLevelTitle(event)">{{ senderLevelLabel(event) }}</span>
                   <template v-if="event.group_id">
                     <span class="event-meta-sep" aria-hidden="true">·</span>
-                    <span class="muted event-meta-group" :title="[event.group_name, event.group_id].filter(Boolean).join(' · ')">{{ groupShortName(event) }}</span>
+                    <span class="muted event-meta-group" :title="groupMetaTitle(event)">{{ groupShortName(event) }}</span>
                   </template>
                 </div>
               </div>
@@ -1401,10 +1401,10 @@ const groupOptions = computed(() => {
   const options: AppSelectOption[] = [{ value: "", label: "全部会话" }];
   // 群聊和私聊分开列：两类会话的编号体系不一样，混在一条长列表里很难扫。
   for (const group of summaryResponse.value?.groups ?? []) {
-    options.push({ ...groupOption(group.group_id, group.events, group.group_name, group.avatar_url), group: "群聊" });
+    options.push({ ...groupOption(group.group_id, group.events, group.group_name, group.avatar_url, group.external_group_id), group: "群聊" });
   }
   for (const chat of summaryResponse.value?.private_chats ?? []) {
-    options.push({ ...privateChatOption(chat.user_id, chat.events, chat.user_name, chat.avatar_url), group: "私聊" });
+    options.push({ ...privateChatOption(chat.user_id, chat.events, chat.user_name, chat.avatar_url, chat.external_user_id), group: "私聊" });
   }
   // 选中的会话这一轮可能已经没有事件了（换了更短的时间范围），选项要留着，
   // 否则下拉框显示空白、也没法切回去。
@@ -1431,7 +1431,11 @@ function markAvatarFailed(event: AssistantEventDetail): void {
 }
 
 function senderDisplayName(event: AssistantEventDetail): string {
-  return (event.sender_name ?? "").trim() || (event.user_id ?? "").trim() || "未知发送者";
+  return (event.sender_name ?? "").trim() || (event.external_user_id ?? "").trim() || (event.user_id ?? "").trim() || "未知发送者";
+}
+
+function senderIDTitle(event: AssistantEventDetail): string {
+  return [event.external_user_id, event.user_id].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i).join(" · ");
 }
 
 function senderInitial(event: AssistantEventDetail): string {
@@ -1440,18 +1444,26 @@ function senderInitial(event: AssistantEventDetail): string {
 
 // 昵称那段整体挂一个悬浮：昵称可能被省略号截断，账号也未必都摆在外面。
 function senderTitle(event: AssistantEventDetail): string {
-  const identity = displayChatIdentity(event.sender_name, event.user_id);
+  const idLabel = senderIDTitle(event);
+  const identity = displayChatIdentity(event.sender_name, idLabel);
   return identity || senderDisplayName(event);
+}
+
+function groupMetaTitle(event: AssistantEventDetail): string {
+  return [event.group_name, event.external_group_id, event.group_id]
+    .filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+    .join(" · ");
 }
 
 // 群名单独显示，群号退到悬浮里：一行里群号和账号两串数字挨着，眼睛分不开它们，
 // 而群号本身很少是要扫的目标。
 function groupShortName(event: AssistantEventDetail): string {
   const id = (event.group_id ?? "").trim();
+  const displayID = (event.external_group_id ?? "").trim() || id;
   const full = displayEventGroup(id, event.group_name);
   const suffix = `（${compactID(id)}）`;
   const name = full.endsWith(suffix) ? full.slice(0, -suffix.length) : full;
-  return name.trim() || `群 ${compactID(id)}`;
+  return name.trim() || `群 ${compactID(displayID)}`;
 }
 
 // 同一天的日期没必要每行重复，只在换天的地方插一条分隔。
@@ -1474,22 +1486,24 @@ function displayEventGroup(groupID?: string, eventName?: string): string {
 
 // 群名当主标题、群号退到副行：一串纯数字认不出是哪个群，而名字可能重复或为空，
 // 所以号码不能省，只是不该占主位。
-function groupOption(groupID: string, events: number, name?: string, avatar?: string): AppSelectOption {
+function groupOption(groupID: string, events: number, name?: string, avatar?: string, externalGroupID?: string): AppSelectOption {
   const label = (name ?? "").trim();
+  const displayID = (externalGroupID ?? "").trim() || groupID;
   return {
     value: GROUP_PREFIX + groupID,
-    label: label || `群 ${compactID(groupID)}`,
-    hint: label ? `${compactID(groupID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
+    label: label || `群 ${compactID(displayID)}`,
+    hint: label ? `${compactID(displayID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
     avatar
   };
 }
 
-function privateChatOption(userID: string, events: number, name?: string, avatar?: string): AppSelectOption {
+function privateChatOption(userID: string, events: number, name?: string, avatar?: string, externalUserID?: string): AppSelectOption {
   const label = (name ?? "").trim();
+  const displayID = (externalUserID ?? "").trim() || userID;
   return {
     value: USER_PREFIX + userID,
-    label: label || `私聊 ${compactID(userID)}`,
-    hint: label ? `${compactID(userID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
+    label: label || `私聊 ${compactID(displayID)}`,
+    hint: label ? `${compactID(displayID)} · ${formatCompactNumber(events)} 条` : `${formatCompactNumber(events)} 条`,
     avatar
   };
 }

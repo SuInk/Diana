@@ -155,6 +155,9 @@ VALUES ('bot', 'u1', '老用户', 42, 7, '[]', '', '2026-08-24T00:00:00Z')`); er
 	if err := store.addUserProfileAIJudgmentColumn(); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.addUserProfileExternalUserIDColumn(); err != nil {
+		t.Fatal(err)
+	}
 
 	profile, ok, err := store.GetUserMemory(ctx, "bot", "u1")
 	if err != nil || !ok {

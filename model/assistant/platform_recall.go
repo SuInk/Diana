@@ -207,7 +207,7 @@ func summarizeRecallCandidate(event MessageEvent) string {
 // deletePlatformMessage 把撤回映射到各平台的原生动作。
 func (r *Runtime) deletePlatformMessage(ctx context.Context, event MessageEvent, messageID string) (map[string]any, error) {
 	switch NormalizePlatformID(r.currentPlatform(event)) {
-	case PlatformOneBotV11:
+	case PlatformOneBotV11, PlatformOneBotV11Ext:
 		return r.callOneBotAPIForEvent(ctx, event, "delete_msg", map[string]any{"message_id": oneBotIDParam(messageID)})
 	case PlatformTelegram:
 		chatID := firstNonEmpty(strings.TrimSpace(event.GroupID), strings.TrimSpace(event.UserID))

@@ -9,15 +9,17 @@ import (
 )
 
 const (
-	PlatformOneBotV11  = "onebot-v11"
-	PlatformTelegram   = "telegram"
-	PlatformQQOfficial = "qq-official"
-	PlatformWeixin     = "weixin"
-	PlatformIMessage   = "imessage"
+	PlatformOneBotV11    = "onebot-v11"
+	PlatformOneBotV11Ext = "onebot-v11-ext"
+	PlatformTelegram     = "telegram"
+	PlatformQQOfficial   = "qq-official"
+	PlatformWeixin       = "weixin"
+	PlatformIMessage     = "imessage"
 	// PlatformLocal 是内置机器人：不接任何聊天平台，只在控制台聊天页、电话和本地群里说话。
 	PlatformLocal = "local"
 
 	ProtocolOneBotV11    = "onebot-v11"
+	ProtocolOneBotV11Ext = "onebot-v11-ext"
 	ProtocolTelegramBot  = "telegram-bot-api"
 	ProtocolQQOfficialWS = "qq-official-gateway-ws"
 	ProtocolWeixinILink  = "weixin-ilink-longpoll"
@@ -25,12 +27,13 @@ const (
 	ProtocolLocal        = "diana-local"
 
 	// PlatformCategory* 用于在 WebUI 里按聊天平台分组。
-	PlatformCategoryOneBotV11  = "onebot_v11"
-	PlatformCategoryTelegram   = "telegram"
-	PlatformCategoryQQOfficial = "qq_official"
-	PlatformCategoryWeixin     = "weixin"
-	PlatformCategoryIMessage   = "imessage"
-	PlatformCategoryLocal      = "local"
+	PlatformCategoryOneBotV11    = "onebot_v11"
+	PlatformCategoryOneBotV11Ext = "onebot_v11_ext"
+	PlatformCategoryTelegram     = "telegram"
+	PlatformCategoryQQOfficial   = "qq_official"
+	PlatformCategoryWeixin       = "weixin"
+	PlatformCategoryIMessage     = "imessage"
+	PlatformCategoryLocal        = "local"
 )
 
 // PlatformInbound 说明消息是怎么进来的。这决定了部署形态：只有 InboundCallback
@@ -80,10 +83,17 @@ var supportedPlatforms = []PlatformDefinition{
 	{ID: PlatformWeixin, Name: "微信", Protocol: ProtocolWeixinILink, Category: PlatformCategoryWeixin, CategoryLabel: "微信", Description: "腾讯 iLink Bot 扫码登录，长轮询收发私聊，不需要公网地址", Inbound: InboundOutbound, Untested: true},
 	{ID: PlatformLocal, Name: "内置机器人", Protocol: ProtocolLocal, Category: PlatformCategoryLocal, CategoryLabel: "内置", Description: "只在 Diana 里：不接任何聊天平台，不用填连接，在控制台聊天页私聊、打电话，也能拉进本地群一起讨论", Inbound: InboundOutbound, RichText: true},
 	{ID: PlatformIMessage, Name: "iMessage", Protocol: ProtocolBlueBubbles, Category: PlatformCategoryIMessage, CategoryLabel: "iMessage", Description: "通过 Mac 上的 BlueBubbles Server 收发，webhook 回调需要 Mac 能访问到本机", Inbound: InboundCallback, CallbackPath: IMessageCallbackPath, Untested: true},
+	{ID: PlatformOneBotV11Ext, Name: "OneBot v11 扩展", Protocol: ProtocolOneBotV11Ext, Category: PlatformCategoryOneBotV11Ext, CategoryLabel: "OneBot v11 扩展", Description: "OneBot v11 外部桥接扩展，复用 WS/HTTP 传输，支持可选 external_user_id / external_group_id 展示", Inbound: InboundReverseWS},
 }
 
-// IsOneBotPlatform 判断平台是否走 OneBot v11 适配器。
+// IsOneBotPlatform 判断平台是否走 OneBot v11 适配器（含标准版和外部桥接扩展版）。
 func IsOneBotPlatform(id string) bool {
+	def, ok := PlatformByID(id)
+	return ok && (def.Protocol == ProtocolOneBotV11 || def.Protocol == ProtocolOneBotV11Ext)
+}
+
+// IsQQOneBotPlatform 判断平台是否为标准 QQ OneBot v11（排除不适用 QQ 头像等规则的外部扩展）。
+func IsQQOneBotPlatform(id string) bool {
 	def, ok := PlatformByID(id)
 	return ok && def.Protocol == ProtocolOneBotV11
 }
@@ -120,6 +130,8 @@ func NormalizePlatformID(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "onebot", "onebot-v11", "onebot v11":
 		return PlatformOneBotV11
+	case "onebot-v11-ext", "onebot_v11_ext", "onebot-ext", "onebot v11 ext", "onebot v11 扩展":
+		return PlatformOneBotV11Ext
 	case "telegram", "tg", "telegram bot":
 		return PlatformTelegram
 	case "qq-official", "qq_official", "qqbot", "qq bot", "qq official":
@@ -171,7 +183,7 @@ func PlatformNeedsCallback(id string) bool {
 // HTTP 工厂实例需由调用方同时挂载事件上报路由。
 func NewChannelForConfig(cfg BotConfig) Channel {
 	switch NormalizePlatformID(cfg.Platform) {
-	case PlatformOneBotV11:
+	case PlatformOneBotV11, PlatformOneBotV11Ext:
 		switch cfg.WithDefaults().OneBotTransport {
 		case OneBotTransportForwardWS:
 			return NewOneBotChannel(OneBotConfig{Endpoint: cfg.OneBotWSEndpoint, AccessToken: cfg.OneBotAccessToken})

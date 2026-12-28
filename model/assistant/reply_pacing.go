@@ -34,7 +34,7 @@ func chatSplitLimitsForEvent(cfg BotConfig, event MessageEvent) chatSplitLimits 
 
 func supportsOneBotGroupTool(cfg BotConfig, event MessageEvent) bool {
 	platform := NormalizePlatformID(firstNonEmpty(event.Platform, cfg.Platform))
-	return event.Kind == EventKindGroup && (platform == PlatformOneBotV11 || platform == PlatformTelegram || platform == PlatformQQOfficial)
+	return event.Kind == EventKindGroup && (IsOneBotPlatform(platform) || platform == PlatformTelegram || platform == PlatformQQOfficial)
 }
 
 // 先给显式分条和换行留出位置，再用剩余条数拆单行闲聊。多行内容沿用原来的排版，

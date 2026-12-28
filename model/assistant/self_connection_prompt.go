@@ -40,6 +40,8 @@ func selfConnectionFact(platform string) string {
 	switch NormalizePlatformID(platform) {
 	case PlatformOneBotV11:
 		return "你这台机器人是 QQ 个人号，经 OneBot v11 协议端（推荐 SnowLuma）和 Diana 连接，具体是正向 WebSocket、反向 WebSocket 还是 HTTP 看部署时的配置。"
+	case PlatformOneBotV11Ext:
+		return "你这台机器人经 OneBot v11 扩展协议和 Diana 连接，具体是正向 WebSocket、反向 WebSocket 还是 HTTP 看部署时的配置。"
 	case PlatformQQOfficial:
 		return "你这台机器人是 QQ 官方机器人：Diana 用开放平台的 AppID 和密钥，通过 QQ 开放平台的 WebSocket 网关收发消息（出站长连接，不需要公网地址），不经过 SnowLuma 或任何 OneBot 协议端，也没有登录 QQ 个人号。"
 	}
