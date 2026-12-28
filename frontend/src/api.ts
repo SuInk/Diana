@@ -864,6 +864,7 @@ export interface BotGroupConfig extends SendRetrySettings {
 }
 
 export interface BotGroupSummary extends BotGroupConfig {
+  external_group_id?: string;
   group_name?: string;
   avatar_url?: string;
   member_count?: number;
@@ -3543,6 +3544,8 @@ export interface AssistantEventPurposeUsage {
 
 export interface AssistantEventDetail extends BotEvent {
   id: string;
+  external_group_id?: string;
+  external_user_id?: string;
   sender_name?: string;
   sender_role?: string;
   /** 发言者当时的群等级；回复门槛按等级卡人，排查时要能直接看到。 */
@@ -3729,6 +3732,7 @@ export interface AssistantReplyRequestStats {
 
 export interface AssistantEventGroup {
   group_id: string;
+  external_group_id?: string;
   events: number;
   group_name?: string;
   avatar_url?: string;
@@ -3736,6 +3740,7 @@ export interface AssistantEventGroup {
 
 export interface AssistantEventPrivateChat {
   user_id: string;
+  external_user_id?: string;
   events: number;
   user_name?: string;
   bot_profile_id?: string;
@@ -4002,6 +4007,7 @@ export interface PortraitFieldSpec {
 export interface UserMemoryProfile {
 	bot_profile_id?: string;
   user_id: string;
+  external_user_id?: string;
   display_name?: string;
   message_count: number;
   /** 原始发言缓冲，不是长期记忆；见 UserMemoryItem。 */
@@ -4381,6 +4387,8 @@ export function deleteBotGroup(groupID: string, profile = ""): Promise<{ ok: boo
 export interface AssistantUserNamesResponse {
   /** 只包含查到昵称的号；查不到的号不会出现在这里。 */
   names: Record<string, string>;
+  /** 可选的外部平台用户标识（如桥接端提供的原始账号 ID）。 */
+  external_ids?: Record<string, string>;
 }
 
 /** 把用户 ID 换成昵称，供各处「填个 QQ 号」的输入框回显。 */

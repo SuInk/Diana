@@ -145,8 +145,8 @@
             <div class="group-identity">
               <img v-if="group.avatar_url" :src="group.avatar_url" :alt="group.group_name || `群 ${group.group_id}`" @error="hideBrokenAvatar" />
               <div class="group-identity-copy">
-                <h2>{{ group.group_name || `群 ${group.group_id}` }}</h2>
-                <span class="mono">{{ group.group_id }}</span>
+                <h2>{{ group.group_name || `群 ${group.external_group_id || group.group_id}` }}</h2>
+                <span class="mono" :title="group.external_group_id ? `${group.external_group_id} · ${group.group_id}` : group.group_id">{{ group.external_group_id || group.group_id }}</span>
               </div>
             </div>
             <label class="switch" :title="group.enabled ? '本群允许回复、主动发送和任务' : '本群已暂停回复、主动发送和任务'">

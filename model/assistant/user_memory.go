@@ -16,11 +16,12 @@ type UserMemoryUpdate struct {
 }
 
 type UserMemoryProfile struct {
-	BotProfileID string           `json:"bot_profile_id"`
-	UserID       string           `json:"user_id"`
-	DisplayName  string           `json:"display_name,omitempty"`
-	MessageCount int              `json:"message_count"`
-	Memories     []UserMemoryItem `json:"memories,omitempty"`
+	BotProfileID   string           `json:"bot_profile_id"`
+	UserID         string           `json:"user_id"`
+	ExternalUserID string           `json:"external_user_id,omitempty"`
+	DisplayName    string           `json:"display_name,omitempty"`
+	MessageCount   int              `json:"message_count"`
+	Memories       []UserMemoryItem `json:"memories,omitempty"`
 	// Portrait 是这个人的画像：住在哪、做什么、有什么生活习惯。它和 Memories
 	// 的分工是「这个人是谁」对「这个人说过什么」。
 	Portrait []UserPortraitTrait `json:"portrait,omitempty"`

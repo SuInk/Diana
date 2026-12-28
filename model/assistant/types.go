@@ -198,12 +198,17 @@ type MessageEvent struct {
 	// 出现的是它而不是数字 ID，路由判断得靠它才认得出「这是在叫我」。
 	SelfUsername string `json:"self_username,omitempty"`
 	UserID       string `json:"user_id,omitempty"`
+	// ExternalUserID 是桥接接入端附带的外部平台原始用户标识（可选扩展字段），
+	// 仅用于控制台展示，绝不参与账号标识、权限、主人判断、记忆归属或发消息参数。
+	ExternalUserID string `json:"external_user_id,omitempty"`
 	// TargetID 目前只有 poke 通知在用：被戳的是谁。
 	TargetID     string `json:"target_id,omitempty"`
 	OperatorID   string `json:"operator_id,omitempty"`
 	OperatorName string `json:"operator_name,omitempty"`
 	OperatorRole string `json:"operator_role,omitempty"`
 	GroupID      string `json:"group_id,omitempty"`
+	// ExternalGroupID 是桥接接入端附带的外部平台原始群标识（可选扩展字段），仅用于展示。
+	ExternalGroupID string `json:"external_group_id,omitempty"`
 	// GroupName 是收到这条消息时平台给出的群名称。OneBot 可以随时用
 	// get_group_list 问到群名，Telegram、QQ 官方机器人这些没有「列出我加入的群」的平台
 	// 只能靠消息自带的标题；控制台的群管理页要靠它显示名字而不是一串 ID。

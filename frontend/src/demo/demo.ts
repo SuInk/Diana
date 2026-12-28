@@ -1087,12 +1087,13 @@ let tasks: AssistantTask[] = [
 // 与后端 SupportedPlatforms 注册表保持一致：配置向导和机器人页的平台下拉都
 // 按它渲染，少一个平台，演示站就看不到那一套接入表单。
 const platforms: BotPlatform[] = [
-  { id: "onebot-v11", name: "QQ · OneBot v11", protocol: "onebot-v11", category: "qq", category_label: "QQ", description: "推荐通过 SnowLuma 接入 OneBot v11。", inbound: "reverse_ws" },
+  { id: "onebot-v11", name: "OneBot v11", protocol: "onebot-v11", category: "onebot_v11", category_label: "OneBot v11", description: "OneBot v11 正向 WebSocket、反向 WebSocket 和 HTTP 接入", inbound: "reverse_ws" },
   { id: "telegram", name: "Telegram Bot", protocol: "telegram-bot-api", category: "telegram", category_label: "Telegram", description: "通过 Telegram Bot API 长轮询接入。", inbound: "outbound", rich_text: true },
   { id: "qq-official", name: "QQ 官方机器人", protocol: "qq-official-gateway-ws", category: "qq_official", category_label: "QQ 官方机器人", description: "QQ 开放平台 WebSocket 网关，出站长连接，不需要公网地址", inbound: "outbound", rich_text: true },
   { id: "weixin", name: "微信", protocol: "weixin-ilink-longpoll", category: "weixin", category_label: "微信", description: "腾讯 iLink Bot 扫码登录，长轮询收发私聊，不需要公网地址", inbound: "outbound", untested: true },
   { id: "local", name: "内置机器人", protocol: "diana-local", category: "local", category_label: "内置", description: "只在 Diana 里：不接任何聊天平台，不用填连接，在控制台聊天页私聊、打电话，也能拉进本地群一起讨论", inbound: "outbound", rich_text: true },
-  { id: "imessage", name: "iMessage", protocol: "bluebubbles", category: "imessage", category_label: "iMessage", description: "通过 Mac 上的 BlueBubbles Server 收发，webhook 回调需要 Mac 能访问到本机", inbound: "callback", callback_path: "/api/channels/imessage/callback", untested: true }
+  { id: "imessage", name: "iMessage", protocol: "bluebubbles", category: "imessage", category_label: "iMessage", description: "通过 Mac 上的 BlueBubbles Server 收发，webhook 回调需要 Mac 能访问到本机", inbound: "callback", callback_path: "/api/channels/imessage/callback", untested: true },
+  { id: "onebot-v11-ext", name: "OneBot v11 扩展", protocol: "onebot-v11-ext", category: "onebot_v11_ext", category_label: "OneBot v11 扩展", description: "OneBot v11 外部桥接扩展，复用 WS/HTTP 传输，支持可选 external_user_id / external_group_id 展示", inbound: "reverse_ws" }
 ];
 
 type DemoIssueDraft = {
@@ -2583,7 +2584,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/assistant/simulation" && method === "POST") {
     const platform = String(body.platform);
     const telegram = platform === "telegram";
-    const onebot = platform === "onebot-v11";
+    const onebot = platform === "onebot-v11" || platform === "onebot-v11-ext";
     const group = body.kind === "group";
     const ids = body.message_ids as number[];
     const last = ids[ids.length - 1];

@@ -66,7 +66,7 @@ func TestPlatformCategories(t *testing.T) {
 			t.Fatalf("分类 %q 同时被 %q 和 %q 占用", platform.Category, owner, platform.ID)
 		}
 		seenCategories[platform.Category] = platform.ID
-		if IsOneBotPlatform(platform.ID) != (platform.ID == PlatformOneBotV11) {
+		if IsOneBotPlatform(platform.ID) != (platform.ID == PlatformOneBotV11 || platform.ID == PlatformOneBotV11Ext) {
 			t.Fatalf("%q 的 OneBot 适配器判断不正确", platform.ID)
 		}
 	}
@@ -288,7 +288,7 @@ func TestProfileSetIgnoresLegacyContextIsolationSetting(t *testing.T) {
 // 只有真实账号跑通过收发的平台才不带「未测试」标记。
 func TestPlatformUntestedMarks(t *testing.T) {
 	// 内置机器人没有平台适配器可测，不打「未测试」。
-	tested := map[string]bool{PlatformOneBotV11: true, PlatformQQOfficial: true, PlatformTelegram: true, PlatformLocal: true}
+	tested := map[string]bool{PlatformOneBotV11: true, PlatformOneBotV11Ext: true, PlatformQQOfficial: true, PlatformTelegram: true, PlatformLocal: true}
 	for _, def := range SupportedPlatforms() {
 		if def.Untested == tested[def.ID] {
 			t.Fatalf("%s 的未测试标记不对：untested=%v", def.ID, def.Untested)

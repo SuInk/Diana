@@ -18,6 +18,16 @@ const (
 	maxUserMemoryTextRunes = 180
 )
 
+// addUserProfileExternalUserIDColumn 给人员档案补上可选的外部平台用户标识列。
+func (s *SQLiteStore) addUserProfileExternalUserIDColumn() error {
+	has, err := s.hasColumn("user_profiles", "external_user_id")
+	if err != nil || has {
+		return err
+	}
+	_, err = s.db.Exec(`ALTER TABLE user_profiles ADD COLUMN external_user_id TEXT NOT NULL DEFAULT ''`)
+	return err
+}
+
 // UpdateUserMemory updates one user's long-term profile without calling the LLM.
 func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.MessageEvent, update assistant.UserMemoryUpdate) (assistant.UserMemoryProfile, error) {
 	defer s.observeStorage(ctx, "UpdateUserMemory", "write")()
@@ -48,6 +58,9 @@ func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.Mess
 	profile.BotProfileID = botProfileID
 	if name := strings.TrimSpace(event.SenderName); name != "" {
 		profile.DisplayName = name
+	}
+	if externalID := strings.TrimSpace(event.ExternalUserID); externalID != "" && externalID != userID {
+		profile.ExternalUserID = externalID
 	}
 	if len(update.PortraitRemovals) > 0 || len(update.PortraitValueRemovals) > 0 || len(update.PortraitTraits) > 0 {
 		for _, field := range update.PortraitRemovals {
@@ -87,16 +100,17 @@ func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.Mess
 	defer observeTransaction("UpdateUserMemory")()
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `
-INSERT INTO user_profiles (bot_profile_id, user_id, display_name, favorability, message_count, memories, portrait, last_seen_at, updated_at)
-VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
+INSERT INTO user_profiles (bot_profile_id, user_id, external_user_id, display_name, favorability, message_count, memories, portrait, last_seen_at, updated_at)
+VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
 ON CONFLICT(bot_profile_id, user_id) DO UPDATE SET
+  external_user_id=CASE WHEN excluded.external_user_id != '' THEN excluded.external_user_id ELSE user_profiles.external_user_id END,
   display_name=excluded.display_name,
   message_count=excluded.message_count,
   memories=excluded.memories,
   portrait=excluded.portrait,
   last_seen_at=excluded.last_seen_at,
   updated_at=excluded.updated_at
-`, botProfileID, profile.UserID, profile.DisplayName, profile.MessageCount, string(memories), portrait, lastSeen, profile.UpdatedAt.Format(time.RFC3339Nano))
+`, botProfileID, profile.UserID, profile.ExternalUserID, profile.DisplayName, profile.MessageCount, string(memories), portrait, lastSeen, profile.UpdatedAt.Format(time.RFC3339Nano))
 	if err != nil {
 		return assistant.UserMemoryProfile{}, err
 	}
@@ -163,16 +177,16 @@ func (s *SQLiteStore) ListUserMemoriesSorted(ctx context.Context, botProfileID, 
 		} else {
 			where += " AND ("
 		}
-		where += `user_id LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')`
+		where += `user_id LIKE ? ESCAPE '\' OR external_user_id LIKE ? ESCAPE '\' OR display_name LIKE ? ESCAPE '\')`
 		pattern := "%" + escapeUserMemoryLike(query) + "%"
-		args = append(args, pattern, pattern)
+		args = append(args, pattern, pattern, pattern)
 	}
 	var total int
 	if err := s.eventReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM user_profiles"+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.eventReader().QueryContext(ctx, `
-SELECT bot_profile_id, user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
+SELECT bot_profile_id, user_id, external_user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
 FROM user_profiles`+where+`
 ORDER BY `+userMemoryOrderBy(sort, order)+`
 LIMIT ? OFFSET ?
@@ -184,13 +198,14 @@ LIMIT ? OFFSET ?
 	profiles := make([]assistant.UserMemoryProfile, 0, limit)
 	for rows.Next() {
 		var profile assistant.UserMemoryProfile
-		var displayName sql.NullString
+		var externalUserID, displayName sql.NullString
 		var memoriesRaw string
 		var portraitRaw, aiRaw sql.NullString
 		var lastSeenRaw, updatedRaw sql.NullString
-		if err := rows.Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw); err != nil {
+		if err := rows.Scan(&profile.BotProfileID, &profile.UserID, &externalUserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw); err != nil {
 			return nil, 0, err
 		}
+		profile.ExternalUserID = strings.TrimSpace(externalUserID.String)
 		profile.DisplayName = displayName.String
 		if strings.TrimSpace(memoriesRaw) != "" {
 			if err := json.Unmarshal([]byte(memoriesRaw), &profile.Memories); err != nil {
@@ -247,7 +262,7 @@ func (s *SQLiteStore) getUserMemory(ctx context.Context, botProfileID, userID st
 	if userID == "" {
 		return profile, false, nil
 	}
-	var displayName sql.NullString
+	var externalUserID, displayName sql.NullString
 	var memoriesRaw string
 	var portraitRaw, aiRaw sql.NullString
 	var lastSeenRaw sql.NullString
@@ -257,18 +272,19 @@ func (s *SQLiteStore) getUserMemory(ctx context.Context, botProfileID, userID st
 		scopeCondition, scopeArgs = " AND bot_profile_id = ?", []any{botProfileID}
 	}
 	err := s.eventReader().QueryRowContext(ctx, `
-SELECT bot_profile_id, user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
+SELECT bot_profile_id, user_id, external_user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
 FROM user_profiles
 WHERE user_id = ?`+scopeCondition+`
 ORDER BY updated_at DESC
 LIMIT 1
-`, append([]any{userID}, scopeArgs...)...).Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw)
+`, append([]any{userID}, scopeArgs...)...).Scan(&profile.BotProfileID, &profile.UserID, &externalUserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw)
 	if err == sql.ErrNoRows {
 		return assistant.UserMemoryProfile{}, false, nil
 	}
 	if err != nil {
 		return assistant.UserMemoryProfile{}, false, err
 	}
+	profile.ExternalUserID = strings.TrimSpace(externalUserID.String)
 	profile.DisplayName = displayName.String
 	if strings.TrimSpace(memoriesRaw) != "" {
 		if err := json.Unmarshal([]byte(memoriesRaw), &profile.Memories); err != nil {

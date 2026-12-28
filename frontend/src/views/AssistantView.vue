@@ -224,6 +224,12 @@
               </div>
               <!-- 按平台和传输方式展示连接地址与鉴权凭据。 -->
               <template v-if="isOneBotPlatform">
+                <div v-if="form.platform === 'onebot-v11-ext'" class="field wide">
+                  <span class="hint">
+                    OneBot v11 扩展：复用标准 OneBot v11 的 WebSocket / HTTP 传输；接入端可在事件与查询响应中额外附带可选的
+                    <code>external_user_id</code> / <code>external_group_id</code> 供控制台展示（悬停仍可见原整数编号）。
+                  </span>
+                </div>
                 <div class="field">
                   <label>连接来源</label>
                   <AppSelect :model-value="form.connection_profile_id || ''" :options="connectionOptions" @update:model-value="(value) => { if (form) form.connection_profile_id = value; }" />
@@ -3259,7 +3265,7 @@ const copySourceOptions = computed<AppSelectOption[]>(() => [
   { value: "", label: "选择配置来源" },
   ...profiles.value.filter((profile) => profile.id).map((profile) => ({ value: profile.id!, label: profile.name || "未命名机器人", hint: platformName(profile.platform) }))
 ]);
-const copiedConnectionSource = computed(() => form.value?.platform === "onebot-v11" && copiedFrom.value?.platform === "onebot-v11" ? copiedFrom.value.connection_profile_id || copiedFrom.value.id : undefined);
+const copiedConnectionSource = computed(() => isOneBotPlatformID(form.value?.platform) && isOneBotPlatformID(copiedFrom.value?.platform) ? copiedFrom.value?.connection_profile_id || copiedFrom.value?.id : undefined);
 async function copySelectedProfile(): Promise<void> {
   const source = profiles.value.find((profile) => profile.id === copySourceID.value);
   if (source) await beginCopyProfile(source);
@@ -3287,7 +3293,10 @@ function reuseConflictingConnection(): void {
   if (!form.value || !source?.id || connectionUsers(form.value).length) return;
   form.value.connection_profile_id = source.id;
 }
-const reusableConnections = computed(() => profiles.value.filter((profile) => profile.id && profile.platform === "onebot-v11" && !profile.connection_profile_id));
+function isOneBotPlatformID(id?: string): boolean {
+  return !id || id === "onebot-v11" || id === "onebot-v11-ext";
+}
+const reusableConnections = computed(() => profiles.value.filter((profile) => profile.id && isOneBotPlatformID(profile.platform) && !profile.connection_profile_id));
 const connectionOptions = computed<AppSelectOption[]>(() => [
   { value: "", label: "独立配置连接" },
   ...reusableConnections.value.filter((profile) => profile.id !== form.value?.id).map((profile) => ({ value: profile.id!, label: `复用 · ${profile.name || "未命名机器人"}` }))
@@ -5369,7 +5378,7 @@ async function save(): Promise<void> {
   if (!current) {
     return;
   }
-  if (!current.connection_profile_id && (!current.platform || current.platform === "onebot-v11") && current.onebot_transport !== "http" && !validWebSocketURL(current.onebot_transport === "forward_ws" ? current.onebot_ws_endpoint || "" : current.onebot_reverse_ws_endpoint)) {
+  if (!current.connection_profile_id && (!current.platform || current.platform === "onebot-v11" || current.platform === "onebot-v11-ext") && current.onebot_transport !== "http" && !validWebSocketURL(current.onebot_transport === "forward_ws" ? current.onebot_ws_endpoint || "" : current.onebot_reverse_ws_endpoint)) {
     toastError("请填写有效的 ws:// 或 wss:// 连接地址");
     return;
   }
@@ -5381,7 +5390,7 @@ async function save(): Promise<void> {
   // 后端会拒绝「启用 + 反向 WS + 空 token」的保存；提前拦住，错误提示更贴上下文。
   if (
     !current.connection_profile_id &&
-    (!current.platform || current.platform === "onebot-v11") &&
+    (!current.platform || current.platform === "onebot-v11" || current.platform === "onebot-v11-ext") &&
     current.enabled &&
     (!current.onebot_transport || current.onebot_transport === "reverse_ws") &&
     !current.onebot_access_token_configured &&

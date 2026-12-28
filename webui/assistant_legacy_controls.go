@@ -65,10 +65,11 @@ type botAutoInfoResponse struct {
 }
 
 type botAutoGroupInfo struct {
-	GroupID        string `json:"group_id"`
-	GroupName      string `json:"group_name,omitempty"`
-	MemberCount    int    `json:"member_count,omitempty"`
-	MaxMemberCount int    `json:"max_member_count,omitempty"`
+	GroupID         string `json:"group_id"`
+	ExternalGroupID string `json:"external_group_id,omitempty"`
+	GroupName       string `json:"group_name,omitempty"`
+	MemberCount     int    `json:"member_count,omitempty"`
+	MaxMemberCount  int    `json:"max_member_count,omitempty"`
 	// QQAvatar 表示这个群适用 QQ 的群头像地址规则。只有 OneBot 平台成立；
 	// 其余平台按这个规则拼出来的既是死链，也会把群号送去腾讯的服务器。
 	QQAvatar bool `json:"-"`
@@ -421,11 +422,13 @@ func autoGroupFromAny(value any) botAutoGroupInfo {
 }
 
 func autoGroupFromMap(item map[string]any) botAutoGroupInfo {
+	groupID := firstNonEmptyWebUI(stringFromAnyWebUI(item["group_id"]), stringFromAnyWebUI(item["id"]))
 	return botAutoGroupInfo{
-		GroupID:        firstNonEmptyWebUI(stringFromAnyWebUI(item["group_id"]), stringFromAnyWebUI(item["id"])),
-		GroupName:      firstNonEmptyWebUI(stringFromAnyWebUI(item["group_name"]), stringFromAnyWebUI(item["name"])),
-		MemberCount:    intFromAnyWebUI(item["member_count"]),
-		MaxMemberCount: intFromAnyWebUI(item["max_member_count"]),
+		GroupID:         groupID,
+		ExternalGroupID: assistant.ExternalGroupIDFromData(item, groupID),
+		GroupName:       firstNonEmptyWebUI(stringFromAnyWebUI(item["group_name"]), stringFromAnyWebUI(item["name"])),
+		MemberCount:     intFromAnyWebUI(item["member_count"]),
+		MaxMemberCount:  intFromAnyWebUI(item["max_member_count"]),
 	}
 }
 

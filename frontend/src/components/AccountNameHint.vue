@@ -3,14 +3,14 @@
 
 <template>
   <!-- 查不到就整行不渲染：输入框里那串号码本身没问题，没必要为「查不到」占一行。 -->
-  <span v-if="name" class="account-name-hint" :title="`${userID} · ${name}`">
+  <span v-if="label" class="account-name-hint" :title="hintTitle">
     <UserRound :size="12" aria-hidden="true" />
-    <span class="account-name-text">{{ name }}</span>
+    <span class="account-name-text">{{ label }}</span>
   </span>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { UserRound } from "@lucide/vue";
 import { fetchAssistantUserNames } from "../api";
 
@@ -24,7 +24,13 @@ const props = defineProps<{
 }>();
 
 const name = ref("");
+const externalID = ref("");
 const userID = ref("");
+const label = computed(() => {
+  if (name.value && externalID.value) return `${name.value}（${externalID.value}）`;
+  return name.value || externalID.value;
+});
+const hintTitle = computed(() => [userID.value, externalID.value, name.value].filter(Boolean).join(" · "));
 // 边打字边查会把没写完的号码也发出去，等手停下来再查。
 const debounceMs = 400;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,10 +49,14 @@ async function resolve(id: string, token: number): Promise<void> {
     const response = await fetchAssistantUserNames([id], props.profile ?? "");
     if (token !== latest) return;
     name.value = response.names?.[id] ?? "";
+    externalID.value = response.external_ids?.[id] ?? "";
     userID.value = id;
   } catch {
     // 查不到名字不该在界面上报错——这只是个锦上添花的回显。
-    if (token === latest) name.value = "";
+    if (token === latest) {
+      name.value = "";
+      externalID.value = "";
+    }
   }
 }
 
@@ -59,9 +69,13 @@ watch(
     // QQ 官方机器人拿不到 QQ 号，主人账号填的是 32 位 openid。
     if (!/^(?:\d+|[0-9A-Fa-f]{32})$/.test(id)) {
       name.value = "";
+      externalID.value = "";
       return;
     }
-    if (id !== userID.value) name.value = "";
+    if (id !== userID.value) {
+      name.value = "";
+      externalID.value = "";
+    }
     const token = latest;
     timer = setTimeout(() => void resolve(id, token), debounceMs);
   },

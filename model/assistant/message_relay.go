@@ -185,6 +185,8 @@ func relayPlatformLabel(platform string) string {
 		return "Telegram"
 	case PlatformOneBotV11:
 		return "QQ"
+	case PlatformOneBotV11Ext:
+		return "OneBot v11 扩展"
 	case PlatformQQOfficial:
 		return "QQ 官方"
 	case PlatformWeixin:

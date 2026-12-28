@@ -1565,7 +1565,13 @@ func (r *Runtime) CallPlatformAPIForProfile(ctx context.Context, profileID, acti
 
 // CallOneBotAPIForProfile keeps scoped administration on its selected robot.
 func (r *Runtime) CallOneBotAPIForProfile(ctx context.Context, profileID, action string, params map[string]any) (map[string]any, error) {
-	return r.callOneBotAPIForEvent(ctx, MessageEvent{ProfileID: profileID, Platform: PlatformOneBotV11}, action, params)
+	platform := PlatformOneBotV11
+	if r != nil && strings.TrimSpace(profileID) != "" {
+		if cfg := r.profileConfig(profileID); IsOneBotPlatform(cfg.Platform) {
+			platform = NormalizePlatformID(cfg.Platform)
+		}
+	}
+	return r.callOneBotAPIForEvent(ctx, MessageEvent{ProfileID: profileID, Platform: platform}, action, params)
 }
 
 // callOneBotAPIForEvent routes a request back to the exact profile that
@@ -1586,6 +1592,7 @@ type oneBotAPICaller func(context.Context, string, map[string]any) (map[string]a
 type OneBotGroupInfo struct {
 	MemberCountKnown *bool    `json:"member_count_known,omitempty"`
 	GroupID          string   `json:"group_id"`
+	ExternalGroupID  string   `json:"external_group_id,omitempty"`
 	GroupName        string   `json:"group_name,omitempty"`
 	AvatarURL        string   `json:"avatar_url,omitempty"`
 	MemberCount      int      `json:"member_count,omitempty"`
@@ -1601,6 +1608,7 @@ type OneBotGroupMemberInfo struct {
 	MembershipVerified bool   `json:"membership_verified,omitempty"`
 	GroupID            string `json:"group_id,omitempty"`
 	UserID             string `json:"user_id"`
+	ExternalUserID     string `json:"external_user_id,omitempty"`
 	Nickname           string `json:"nickname,omitempty"`
 	Card               string `json:"card,omitempty"`
 	Role               string `json:"role,omitempty"`
@@ -1759,11 +1767,12 @@ func (r *Runtime) getGroupMemberList(ctx context.Context, groupID string, call o
 func oneBotGroupInfoFromData(groupID string, data map[string]any) OneBotGroupInfo {
 	id := firstNonEmpty(stringFromAny(data["group_id"]), groupID)
 	return OneBotGroupInfo{
-		GroupID:        id,
-		GroupName:      firstNonEmpty(stringFromAny(data["group_name"]), stringFromAny(data["name"])),
-		AvatarURL:      OneBotGroupAvatarURL(id),
-		MemberCount:    intFromAny(data["member_count"]),
-		MaxMemberCount: intFromAny(data["max_member_count"]),
+		GroupID:         id,
+		ExternalGroupID: ExternalGroupIDFromData(data, id),
+		GroupName:       firstNonEmpty(stringFromAny(data["group_name"]), stringFromAny(data["name"])),
+		AvatarURL:       OneBotGroupAvatarURL(id),
+		MemberCount:     intFromAny(data["member_count"]),
+		MaxMemberCount:  intFromAny(data["max_member_count"]),
 	}
 }
 
@@ -1774,6 +1783,7 @@ func oneBotGroupMemberInfoFromData(groupID string, data map[string]any) OneBotGr
 		UserID:  userID,
 		// 解析资料本身不证明当前群籍；成员列表的调用方确认来源后再置 true。
 		MembershipVerified: false,
+		ExternalUserID:     ExternalUserIDFromData(data, userID),
 		Nickname:           stringFromAny(data["nickname"]),
 		Card:               stringFromAny(data["card"]),
 		Role:               string(NormalizeGroupRole(stringFromAny(data["role"]))),

@@ -35,8 +35,9 @@ type platformCapabilities struct {
 
 // 每个平台的能力声明。改这张表之前先确认适配器真的做得到，别为了让测试变绿而改声明。
 var expectedPlatformCapabilities = map[string]platformCapabilities{
-	PlatformOneBotV11: {ResultChannel: true, RichText: false, InboundQuote: true},
-	PlatformTelegram:  {ResultChannel: true, RichText: true, InboundQuote: true},
+	PlatformOneBotV11:    {ResultChannel: true, RichText: false, InboundQuote: true},
+	PlatformOneBotV11Ext: {ResultChannel: true, RichText: false, InboundQuote: true},
+	PlatformTelegram:     {ResultChannel: true, RichText: true, InboundQuote: true},
 	PlatformQQOfficial: {
 		// 发送后返回 id 与 ext_info.ref_idx：id 进历史，ref_idx 登记进通道的引用
 		// 索引，入站 ref_msg_idx（REFIDX_ 键空间）靠它对上；两者不共空间。
@@ -121,7 +122,7 @@ func TestPlatformCapabilityMatrixResultChannel(t *testing.T) {
 func newCapabilityProbeChannel(t *testing.T, platform string) Channel {
 	t.Helper()
 	switch platform {
-	case PlatformOneBotV11:
+	case PlatformOneBotV11, PlatformOneBotV11Ext:
 		return NewOneBotChannel(OneBotConfig{})
 	case PlatformTelegram:
 		return NewChannelForConfig(BotConfig{Platform: platform, TelegramBotToken: "t"})

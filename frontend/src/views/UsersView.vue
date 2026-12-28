@@ -67,7 +67,7 @@
             <div class="log-main">
               <div class="cluster" style="gap: 6px; margin-bottom: 2px">
                 <strong>{{ user.display_name || "（未记录昵称）" }}</strong>
-                <span class="muted mono" style="font-size: 11.5px">{{ user.user_id }}</span>
+                <span class="muted mono" style="font-size: 11.5px" :title="user.external_user_id ? `${user.external_user_id} · ${user.user_id}` : user.user_id">{{ user.external_user_id || user.user_id }}</span>
                 <span v-if="!botScope" class="badge">{{ formatBotProfileLabel(user.bot_profile_id) }}</span>
                 <span v-if="user.ai?.likely" class="badge" title="不作为学说话的参照">机器人</span>
               </div>
@@ -562,7 +562,7 @@ const hasMore = computed(() => users.value.length < total.value);
 const detailTitle = computed(() => {
   if (!selected.value) return "";
   // 从别的页面按账号直接打开时，列表项里还没有名字，等详情回来再用档案里的。
-  const name = selected.value.display_name || detail.value?.profile.display_name || selected.value.user_id;
+  const name = selected.value.display_name || detail.value?.profile.display_name || selected.value.external_user_id || detail.value?.profile.external_user_id || selected.value.user_id;
   return `${name} 的画像与记忆`;
 });
 

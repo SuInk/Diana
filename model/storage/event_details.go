@@ -20,15 +20,17 @@ import (
 // InboundEventDetail is the durable message-processing audit row exposed to
 // the WebUI.
 type InboundEventDetail struct {
-	ID         string    `json:"id"`
-	At         time.Time `json:"at"`
-	Kind       string    `json:"kind"`
-	Platform   string    `json:"platform,omitempty"`
-	ProfileID  string    `json:"profile_id,omitempty"`
-	GroupID    string    `json:"group_id,omitempty"`
-	UserID     string    `json:"user_id,omitempty"`
-	SenderName string    `json:"sender_name,omitempty"`
-	SenderRole string    `json:"sender_role,omitempty"`
+	ID              string    `json:"id"`
+	At              time.Time `json:"at"`
+	Kind            string    `json:"kind"`
+	Platform        string    `json:"platform,omitempty"`
+	ProfileID       string    `json:"profile_id,omitempty"`
+	GroupID         string    `json:"group_id,omitempty"`
+	ExternalGroupID string    `json:"external_group_id,omitempty"`
+	UserID          string    `json:"user_id,omitempty"`
+	ExternalUserID  string    `json:"external_user_id,omitempty"`
+	SenderName      string    `json:"sender_name,omitempty"`
+	SenderRole      string    `json:"sender_role,omitempty"`
 	// SenderLevel 是发言者的群等级。回复门槛按等级卡人，排查「为什么这条没回」
 	// 时得能直接看到当时的等级，而不是回群里翻资料卡。
 	SenderLevel       int        `json:"sender_level,omitempty"`
@@ -460,6 +462,8 @@ LIMIT ? OFFSET ?
 			item.OperatorID = strings.TrimSpace(source.OperatorID)
 			item.OperatorName = strings.TrimSpace(source.OperatorName)
 			item.OperatorRole = strings.TrimSpace(source.OperatorRole)
+			item.ExternalUserID = strings.TrimSpace(source.ExternalUserID)
+			item.ExternalGroupID = strings.TrimSpace(source.ExternalGroupID)
 			// SQL 那边只找过 message_events.sender_name 和画像里的显示名，两处都空
 			// 时列表上就只剩一串账号。payload 里存着这条消息发出去那一刻的群名片，
 			// 而且已经解析出来了，白放着不用。
@@ -1375,7 +1379,8 @@ func metadataGroupID(meta map[string]any) string {
 
 // InboundEventGroup 是某个范围内出现过事件的一个群，用于给筛选器列选项。
 type InboundEventGroup struct {
-	GroupID string `json:"group_id"`
+	GroupID         string `json:"group_id"`
+	ExternalGroupID string `json:"external_group_id,omitempty"`
 	// GroupName 取自最近一条事件里平台给出的群名。没有「列出我加入的群」接口的
 	// 平台（Telegram 等）只能这样拿到名字，否则控制台只能显示一串 ID。
 	GroupName string `json:"group_name,omitempty"`
@@ -1385,25 +1390,32 @@ type InboundEventGroup struct {
 	Events       int64  `json:"events"`
 }
 
-// groupNameFromEventPayload 从事件 payload 里取群名。payload 是完整事件的 JSON，
-// 这里只关心一个字段，解析失败或没有该字段都按「没有名字」处理——群名只是显示
-// 用的，不该让一条格式异常的历史事件把整个群列表拖垮。
+// groupIdentityFromEventPayload 从事件 payload 里取群名和外部群标识。payload 是完整事件的
+// JSON，解析失败或没有该字段都按空处理——它们只用于显示，不该让一条格式异常的历史事件把
+// 整个群列表拖垮。
 func groupNameFromEventPayload(payload string) string {
+	name, _ := groupIdentityFromEventPayload(payload)
+	return name
+}
+
+func groupIdentityFromEventPayload(payload string) (string, string) {
 	if strings.TrimSpace(payload) == "" {
-		return ""
+		return "", ""
 	}
 	var envelope struct {
-		GroupName string `json:"group_name"`
+		GroupName       string `json:"group_name"`
+		ExternalGroupID string `json:"external_group_id"`
 	}
 	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
-		return ""
+		return "", ""
 	}
-	return strings.TrimSpace(envelope.GroupName)
+	return strings.TrimSpace(envelope.GroupName), strings.TrimSpace(envelope.ExternalGroupID)
 }
 
 // InboundEventPrivateChat 是一段私聊会话在筛选器里的样子。
 type InboundEventPrivateChat struct {
-	UserID string `json:"user_id"`
+	UserID         string `json:"user_id"`
+	ExternalUserID string `json:"external_user_id,omitempty"`
 	// UserName 取自最近一条事件里的发送者昵称，没有就只能显示账号。
 	UserName     string `json:"user_name,omitempty"`
 	BotProfileID string `json:"bot_profile_id,omitempty"`
@@ -1465,7 +1477,7 @@ ORDER BY COUNT(*) DESC, i.user_id ASC
 		if err := rows.Scan(&chat.UserID, &chat.Events, &payload); err != nil {
 			return nil, fmt.Errorf("scan inbound event private chat: %w", err)
 		}
-		chat.UserName, chat.BotProfileID = privateChatIdentityFromEventPayload(payload.String)
+		chat.UserName, chat.BotProfileID, chat.ExternalUserID = privateChatIdentityFromEventPayload(payload.String)
 		chats = append(chats, chat)
 	}
 	if err := rows.Err(); err != nil {
@@ -1474,20 +1486,21 @@ ORDER BY COUNT(*) DESC, i.user_id ASC
 	return chats, nil
 }
 
-// privateChatIdentityFromEventPayload 从事件 payload 里取发送者昵称和归属机器人。
-// 解析失败按「只有账号」处理：昵称只用于显示，不该让一条异常事件拖垮整个列表。
-func privateChatIdentityFromEventPayload(payload string) (string, string) {
+// privateChatIdentityFromEventPayload 从事件 payload 里取发送者昵称、归属机器人和外部用户标识。
+// 解析失败按「只有账号」处理：它们只用于显示，不该让一条异常事件拖垮整个列表。
+func privateChatIdentityFromEventPayload(payload string) (string, string, string) {
 	if strings.TrimSpace(payload) == "" {
-		return "", ""
+		return "", "", ""
 	}
 	var envelope struct {
-		SenderName string `json:"sender_name"`
-		ProfileID  string `json:"profile_id"`
+		SenderName     string `json:"sender_name"`
+		ProfileID      string `json:"profile_id"`
+		ExternalUserID string `json:"external_user_id"`
 	}
 	if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
-		return "", ""
+		return "", "", ""
 	}
-	return strings.TrimSpace(envelope.SenderName), strings.TrimSpace(envelope.ProfileID)
+	return strings.TrimSpace(envelope.SenderName), strings.TrimSpace(envelope.ProfileID), strings.TrimSpace(envelope.ExternalUserID)
 }
 
 // ListInboundEventGroups 列出这个时间范围里有事件的群，按事件数从多到少。
@@ -1548,7 +1561,7 @@ ORDER BY COUNT(*) DESC, i.group_id ASC
 		if err := rows.Scan(&group.GroupID, &group.Events, &payload, &profileID); err != nil {
 			return nil, fmt.Errorf("scan inbound event group: %w", err)
 		}
-		group.GroupName = groupNameFromEventPayload(payload.String)
+		group.GroupName, group.ExternalGroupID = groupIdentityFromEventPayload(payload.String)
 		group.BotProfileID = strings.TrimSpace(profileID.String)
 		groups = append(groups, group)
 	}

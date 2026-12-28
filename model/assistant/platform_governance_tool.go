@@ -37,6 +37,16 @@ var platformWriteOperationSupport = map[string]map[string]bool{
 		platformOpSetGroupName:   true, platformOpSetAdmin: true, platformOpUnsetAdmin: true,
 		platformOpLeaveGroup: true, platformOpFriendList: true,
 	},
+	PlatformOneBotV11Ext: {
+		platformOpRecall: true, platformOpMute: true, platformOpUnmute: true, platformOpKick: true,
+		platformOpAnnounce: true, platformOpAnnounceList: true, platformOpAnnounceDelete: true,
+		platformOpEssenceSet: true, platformOpEssenceUnset: true,
+		platformOpSetCard: true, platformOpSetTitle: true,
+		platformOpMuteAll: true, platformOpUnmuteAll: true,
+		platformOpRecallMessages: true,
+		platformOpSetGroupName:   true, platformOpSetAdmin: true, platformOpUnsetAdmin: true,
+		platformOpLeaveGroup: true, platformOpFriendList: true,
+	},
 	PlatformTelegram: {
 		platformOpRecall: true, platformOpMute: true, platformOpUnmute: true, platformOpKick: true,
 		platformOpAnnounceList: true,

@@ -227,7 +227,7 @@ func (r *Runtime) linkedIdentityAccounts(event MessageEvent) []IdentityAccount {
 // iMessage 接入端给的标识都只在那台机器人下有意义，不能跨机器人当成同一个人。
 func platformHasGlobalUserIDs(platform string) bool {
 	switch NormalizePlatformID(platform) {
-	case PlatformOneBotV11, PlatformTelegram:
+	case PlatformOneBotV11, PlatformOneBotV11Ext, PlatformTelegram:
 		return true
 	}
 	return false
@@ -491,6 +491,9 @@ func IdentityPlatformDisplayName(platform string) string {
 	// OneBot 是协议名，对人和模型说「QQ」才对得上号。
 	if normalized == PlatformOneBotV11 {
 		return "QQ"
+	}
+	if normalized == PlatformOneBotV11Ext {
+		return "OneBot v11 扩展"
 	}
 	if def, ok := PlatformByID(normalized); ok {
 		return def.Name
