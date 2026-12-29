@@ -142,7 +142,7 @@ func TestChatGatewayHeadAdvertisesInlineExpressions(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
 	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	for _, want := range []string{"<sticker>", `<react emoji="ID 或 emoji"/>`, "任意单个 emoji", "10068"} {
+	for _, want := range []string{"<sticker>", `<react emoji="ID"/>`, "QQ 表情 ID：10068"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("群聊 head 缺少 %q：%q", want, head)
 		}

@@ -57,8 +57,7 @@ var telegramReactionEmojiAliases = map[string]string{
 
 // OneBot v11 QQ 表情回应映射表：逐项核对自 QQ 官方表情表态列表
 // （https://bot.q.qq.com/wiki/develop/api-v2/openapi/emoji/model.html，含 type=1 系统表情与 type=2 Unicode 码点）。
-// 模型传数字 ID、中文名称或通用 emoji 都能直接发；表里没有的单个 emoji 换算成码点
-// （见 emojiReactionCodePoint），接口不按客户端面板的范围拦。
+// 数字 ID 直接使用，名称和 emoji 只走已知映射。直接发未知码点可能在 QQ 里只显示计数。
 var oneBotReactionEmojiIDs = map[string]string{
 	// 常用 QQ 群表态中文/简称别名
 	"问号":  "10068",  // ❔ 问号
@@ -157,7 +156,7 @@ func offersReactionFinalizeField(platform string, event MessageEvent) bool {
 func reactionFinalizeFields(platform string) []agent.FinalizeField {
 	desc := "贴 Telegram 支持的 reaction emoji（如 👍❤️🔥🤣🤔😱🎉👏）；可只贴不发文字，被 @/提问时不能代替回复。"
 	if IsOneBotPlatform(platform) {
-		desc = "贴 QQ 表情回应（数字 ID 或任意单个 emoji）；可只贴不发文字，被 @/提问时不能代替回复。"
+		desc = "贴 QQ 表情回应（数字 ID）；可只贴不发文字，被 @/提问时不能代替回复。"
 	}
 	return []agent.FinalizeField{
 		{
@@ -249,7 +248,7 @@ func (t *dianaReactionTool) Name() string { return dianaReactionToolName }
 
 func (t *dianaReactionTool) Description() string {
 	if t != nil && IsOneBotPlatform(t.platform) {
-		return "中途立刻给 QQ 消息贴表情回应（不结束本轮；被 @/点名/提问时不能代替文字）。传数字 ID 或任意单个 emoji，推荐：" + oneBotReactionPalette
+		return "中途立刻给 QQ 消息贴表情回应（不结束本轮；被 @/点名/提问时不能代替文字）。传数字 ID，推荐：" + oneBotReactionPalette
 	}
 	return "中途立刻给消息贴一个表情回应（不结束本轮）。开始查资料、拉仓库跑代码前可先贴 👀/🫡/🔥 让对方立刻看到反馈，也可中途给好笑、精彩或纯表情包的消息贴表情；被 @、点名或直接提问时不能只靠贴表情代替文字回复。"
 }
@@ -257,7 +256,7 @@ func (t *dianaReactionTool) Description() string {
 func (t *dianaReactionTool) InputSchema() map[string]any {
 	emojiDesc := "Telegram 支持的 reaction emoji（如 👍 ❤️ 🔥 🤣 🤔 🤯 😱 😢 🎉 👏 💯 🙏 👌 🫡 👀）"
 	if t != nil && IsOneBotPlatform(t.platform) {
-		emojiDesc = "QQ 表情数字 ID 或任意单个 emoji（见工具说明里的推荐表态，如 10068/265/424/76/123/128557/49/66/124/282）"
+		emojiDesc = "QQ 表情数字 ID（见工具说明里的推荐表态，如 10068/265/424/76/123/128557/49/66/124/282）"
 	}
 	return withOwnerTargetParams(toolObjectSchema([]string{"emoji"}, map[string]any{
 		"emoji":      toolStringParam(emojiDesc),
@@ -342,18 +341,11 @@ func normalizeOneBotReactionEmojiID(raw string) (string, bool) {
 	val := strings.TrimSpace(raw)
 	id := val
 	if !isNumericReactionID(val) {
-		plain := emojiModifierStripper.Replace(val)
-		id = firstNonEmpty(oneBotReactionEmojiIDs[val], oneBotReactionEmojiIDs[plain])
+		id = oneBotReactionEmojiIDs[val]
 		if id == "" {
-			alias := ""
 			if tg, ok := normalizeTelegramReactionEmoji(val); ok {
-				alias = oneBotReactionEmojiIDs[tg]
+				id = oneBotReactionEmojiIDs[tg]
 			}
-			// 归到捂脸的别名（😆）照旧跳过，其余优先贴它自己，贴不了才用相近的。
-			if alias != "264" {
-				id = emojiReactionCodePoint(plain)
-			}
-			id = firstNonEmpty(id, alias)
 		}
 	}
 	// 统一按最终 QQ 编号跳过捂脸。保留别名映射，避免 🤦 回退到 Telegram 的 🤯 后误贴 424。
@@ -361,19 +353,6 @@ func normalizeOneBotReactionEmojiID(raw string) (string, bool) {
 		return "", false
 	}
 	return id, true
-}
-
-// emojiModifierStripper 去掉变体选择符和肤色，剩下的才能当一个码点贴。
-var emojiModifierStripper = strings.NewReplacer("\ufe0f", "", "\U0001F3FB", "", "\U0001F3FC", "", "\U0001F3FD", "", "\U0001F3FE", "", "\U0001F3FF", "")
-
-// emojiReactionCodePoint 把单个 emoji 换算成 set_msg_emoji_like 要的十进制码点。国旗、家庭
-// 这类由几个码点拼成的一个数字表示不了，返回空。
-func emojiReactionCodePoint(emoji string) string {
-	runes := []rune(emoji)
-	if len(runes) != 1 || !isEmojiRune(runes[0]) {
-		return ""
-	}
-	return strconv.Itoa(int(runes[0]))
 }
 
 func isEmojiRune(r rune) bool {

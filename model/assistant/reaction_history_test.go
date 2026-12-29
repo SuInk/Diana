@@ -17,22 +17,27 @@ func reactionHistoryRuntime() (*Runtime, *recordingChannel, MessageEvent) {
 	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{ProfileID: "qq-bot", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "20002", SelfID: "10000",
 		UserID: "10005", SenderName: "小明", MessageID: "8801", Time: 1700000000,
-		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "㊗️"}}}}
+		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "🌹"}}}}
 	rt.remember(event)
 	return rt, channel, event
 }
 
-// 线上：贴上了 ㊗️，下一轮却说没贴成。贴成功的要出现在主回复的历史里。
+// 只有成功发送的回应才进入主回复历史。
 func TestSentReactionEntersPromptHistory(t *testing.T) {
 	rt, channel, event := reactionHistoryRuntime()
 	ctx := context.Background()
-	rt.sendFinalizeReaction(ctx, event, "㊗️", "")
+	result, err := newDianaReactionTool(rt, event).Run(ctx, map[string]any{"emoji": "🌻"})
+	if err != nil || !strings.Contains(result, `"action":"skipped"`) {
+		t.Fatalf("未映射的表情应跳过，得到 %s, err = %v", result, err)
+	}
+	rt.sendFinalizeReaction(ctx, event, "🌻", "")
+	rt.sendFinalizeReaction(ctx, event, "🌹", "")
 	calls := recordedCallsByAction(channel.callsSnapshot(), "set_msg_emoji_like")
-	if len(calls) != 1 || calls[0].params["emoji_id"] != "12951" {
+	if len(calls) != 1 || calls[0].params["emoji_id"] != "127801" {
 		t.Fatalf("calls = %#v", calls)
 	}
 	// 同一个表情贴第二次、贴不了的表情都没有发出去，不能记成贴过。
-	rt.sendFinalizeReaction(ctx, event, "㊗️", "")
+	rt.sendFinalizeReaction(ctx, event, "🌹", "")
 	rt.sendFinalizeReaction(ctx, event, "🇨🇳", "")
 
 	next := event
@@ -49,7 +54,7 @@ func TestSentReactionEntersPromptHistory(t *testing.T) {
 	}
 	messages := rt.renderPromptHistoryEvent(ctx, next, narrations[0], cfg, true)
 	if len(messages) != 1 || messages[0].Role != llm.RoleUser ||
-		!strings.HasSuffix(messages[0].Content, "] [贴表情] 你 给 小明（10005） 的 #8801 贴了 ㊗️") || strings.Contains(messages[0].Content, "local-reaction") {
+		!strings.HasSuffix(messages[0].Content, "] [贴表情] 你 给 小明（10005） 的 #8801 贴了 🌹") || strings.Contains(messages[0].Content, "local-reaction") {
 		t.Fatalf("rendered = %#v", messages)
 	}
 	if assistantHistoryEvent(narrations[0], "10000") || recallableOutboundMessageID(narrations[0]) != "" {
