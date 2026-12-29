@@ -225,11 +225,11 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 		platform = r.currentPlatform(event)
 	}
 	if offersReactionFinalizeField(platform, event) {
-		value, palette := "ID", "Telegram 回应表情（👍❤️🔥🤣🤔😱🎉👏）。"
+		palette := "Telegram 回应表情（👍❤️🔥🤣🤔😱🎉👏）。"
 		if IsOneBotPlatform(platform) {
-			value, palette = "ID 或 emoji", "QQ 表情 ID 或任意单个 emoji，常用："+oneBotReactionPalette
+			palette = "QQ 表情 ID：" + oneBotReactionPalette
 		}
-		rules = append(rules, "给消息贴表情回应：在回复里写 <react emoji=\""+value+"\"/>（回应更早的消息加 id=\"MSG_ID\"，默认是当前这条）。用"+palette+"没什么要补充时可以只贴表情不说话，但有人 @ 你或问你问题时不行。")
+		rules = append(rules, "给消息贴表情回应：在回复里写 <react emoji=\"ID\"/>（回应更早的消息加 id=\"MSG_ID\"，默认是当前这条）。用"+palette+"没什么要补充时可以只贴表情不说话，但有人 @ 你或问你问题时不行。")
 	}
 	return rules
 }

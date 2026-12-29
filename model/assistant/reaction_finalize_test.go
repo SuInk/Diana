@@ -84,6 +84,8 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 		"🫡":   "282",
 		"🙏":   "297",
 		"✨":   "10024",
+		"🌹":   "127801",
+		"💀":   "128557", // 沿用已有的大哭别名
 		"😡":   "326",
 		"265": "265",
 		"424": "424",
@@ -96,6 +98,8 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 		"大哭":  "128557",
 		"拥抱":  "49",
 		"爱心":  "66",
+
+		"127803": "127803", // 显式数字 ID 仍可直传
 	}
 	for raw, want := range obCases {
 		got, ok := normalizeOneBotReactionEmojiID(raw)
@@ -103,17 +107,8 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
 		}
 	}
-	// 表里没有的单个 emoji 按自己的码点贴，👀 不能变成 QQ 269（暗中观察）。
-	for raw, want := range map[string]string{
-		"㊗️": "12951", "㊗": "12951", "㊙️": "12953", "👀": "128064", "💀": "128128", "🧧": "129511",
-		"👍🏻": "76", "👋🏽": "128075",
-	} {
-		if got, ok := normalizeOneBotReactionEmojiID(raw); !ok || got != want {
-			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = (%q, %v), want (%q, true)", raw, got, ok, want)
-		}
-	}
-	// 几个码点拼成的、不是 emoji 的都不能贴。
-	for _, raw := range []string{"not-an-emoji", "🇨🇳", "👨‍👩‍👧", "🎉🎉", "1️⃣", "好", "🏻", ""} {
+	// 表外 emoji 不能自动转成码点发出。
+	for _, raw := range []string{"🌻", "💃", "㊗️", "👀", "🧧", "👋🏽", "not-an-emoji", "🇨🇳", "👨‍👩‍👧", "🎉🎉", "1️⃣", "好", "🏻", ""} {
 		if got, ok := normalizeOneBotReactionEmojiID(raw); ok {
 			t.Fatalf("normalizeOneBotReactionEmojiID(%q) = %q, want rejected", raw, got)
 		}
@@ -132,7 +127,10 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 	}
 	props := reactTool.InputSchema()["properties"].(map[string]any)
 	emojiDesc := props["emoji"].(map[string]any)["description"].(string)
-	for _, desc := range []string{reactDesc, emojiDesc} {
+	for _, desc := range []string{reactDesc, emojiDesc, qqFields[0].Description} {
+		if !strings.Contains(desc, "数字 ID") || strings.Contains(desc, "任意单个 emoji") {
+			t.Errorf("QQ 表情说明应引导模型使用数字 ID：%s", desc)
+		}
 		if strings.Contains(desc, "264") || strings.Contains(desc, "捂脸") {
 			t.Errorf("QQ 表情推荐里仍有捂脸：%s", desc)
 		}
