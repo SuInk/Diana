@@ -1249,22 +1249,23 @@ func applyRepositoryStarNotifyThreshold(item Reminder, change repositoryWatchCha
 	}
 	threshold, lastNotified := item.StarNotifyThreshold, item.LastNotifiedStarCount
 	if threshold <= 0 {
-		threshold, lastNotified = 1, item.LastStarCount
+		threshold = 1
+		if lastNotified == 0 {
+			lastNotified = item.LastStarCount
+		}
 	}
-	lastNotified += change.blockedStarCount
-	change.Snapshot.StarNotifiedCount, change.Snapshot.HasStarNotifiedCount = lastNotified, true
-	if change.Stars != nil && change.Stars.Current > change.Snapshot.StarCount {
-		change.Snapshot.StarCount = change.Stars.Current
-	}
+	change.Snapshot.HasStarNotifiedCount = true
 	mode, _ := normalizeStarNotifyMode(item.StarNotifyMode)
 	if mode == starNotifyModeMilestone {
-		change.Snapshot.StarNotifiedCount = change.Snapshot.StarCount
+		// 取消后再次到达同一里程碑不重复通知。
+		previous := max(item.LastStarCount, lastNotified)
+		change.Snapshot.StarNotifiedCount = max(previous, change.Snapshot.StarCount)
 		if change.Stars == nil {
 			return change
 		}
 		milestones, _ := normalizeStarNotifyMilestones(item.StarNotifyMilestones)
 		for _, milestone := range milestones {
-			if milestone > item.LastStarCount && milestone <= change.Stars.Current {
+			if milestone > previous && milestone <= change.Stars.Current {
 				change.Stars.Milestones = append(change.Stars.Milestones, milestone)
 			}
 		}
@@ -1273,17 +1274,13 @@ func applyRepositoryStarNotifyThreshold(item Reminder, change repositoryWatchCha
 		}
 		return change
 	}
+	// 只从实际净增中扣掉屏蔽用户，重复点星不能抬高下一次通知的门槛。
+	lastNotified += min(change.blockedStarCount, max(0, change.Snapshot.StarCount-lastNotified))
+	change.Snapshot.StarNotifiedCount = lastNotified
 	if change.Stars == nil {
 		return change
 	}
-	// 逐个通知时以这一轮的 star 事件为准，不和上次通知的数字相减：取消 star 不播报，
-	// lastNotified 会停在高位，之后有人新点 star 就会算出「+0（56 → 56）」并丢掉名单。
-	if threshold == 1 {
-		change.Stars.Previous = change.Stars.Current - change.Stars.Delta
-		change.Snapshot.StarNotifiedCount = change.Stars.Current
-		return change
-	}
-	// 按累计增长通知时，净增长没到阈值（包括取消 star 抵消成零或负数）就继续攒着。
+	// 默认阈值 1 也按净增长判断。取消只更新实测总数，点回上次通知的数字不重报。
 	delta := change.Stars.Current - lastNotified
 	if delta < threshold {
 		change.Stars = nil
