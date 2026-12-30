@@ -329,7 +329,7 @@ type repositoryWatchStarChange struct {
 }
 
 type repositoryWatchStargazer struct {
-	// ID 是 WatchEvent 的事件 ID：不可变、一次性，用它去重就不会重复播报。
+	// ID 是 WatchEvent 的事件 ID，取消后重新点 Star 会有新的事件 ID。
 	ID        string    `json:"id,omitempty"`
 	Login     string    `json:"login"`
 	URL       string    `json:"url,omitempty"`
@@ -355,7 +355,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:            repositoryWatchPluginID,
 		Name:          "仓库订阅",
-		Version:       "0.2.14",
+		Version:       "0.2.15",
 		Description:   "在 WebUI 监控公开或私有 GitHub 仓库的 Commit、PR、Issue、Release 与 Star；检测到动态后生成事实摘要并通知指定群聊或私聊对象。私有仓库的推送默认打码：不写仓库路径、账号名和链接，可为每个订阅设置显示名。",
 		Official:      true,
 		BuiltIn:       true,
@@ -634,7 +634,6 @@ func (p *RepositoryWatchPlugin) checkSelected(ctx context.Context, repository, b
 			}
 			kept = append(kept, user)
 		}
-		change.Snapshot.StarCount = max(change.Snapshot.StarCount, change.Stars.Current)
 		change.Stars.AddedUsers = kept
 		change.Stars.Delta = len(kept)
 		if len(kept) == 0 {
@@ -1561,17 +1560,8 @@ func commitsWithoutPullRequestMerges(commits []repositoryWatchCommit, pullReques
 // 必须和空串（从没查过）分开：混在一起的话，仓库第一次被 star 会被当成初始化而静默吞掉。
 const repositoryWatchNoStarEvent = "__none__"
 
-// fetchStars 用 WatchEvent 判断有没有人 star，stargazers_count 只用来显示数字。
-//
-// 反过来做——拿 stargazers_count 当触发器、再去 /stargazers 列表里倒着数出是谁——
-// 每一环都是脆的：数字来自缓存会抖（垃圾号点完被封、点完立刻取消、副本不一致），
-// 列表是另一份缓存会滞后，两边对不上就只能猜，于是「Star +1，可谁也没点」。
-// WatchEvent 自带不可变 ID、actor 和 GitHub 侧时间戳，按 ID 去重，既不会重复播报，
-// 也不用猜是谁。
-//
-// 代价是 Events API 只保留最近 300 条 / 90 天，有几分钟缓存延迟，而且取消 star 不产生
-// 事件。这三条这里都不痛：数字仍取自 stargazers_count 所以显示是准的，晚几分钟无所谓，
-// 「有人取消了 star」本来就不该推送。
+// fetchStars 用 WatchEvent 判断本轮是否有人点星，仓库总数取 stargazers_count。
+// 同一人取消再点会产生新事件，事件数不能当成净增长。通知阈值在屏蔽用户过滤后判断。
 func (p *RepositoryWatchPlugin) fetchStars(ctx context.Context, repository string, cursor repositoryWatchSnapshot, settings SettingValues) (*repositoryWatchStarChange, repositoryWatchStarState, error) {
 	var repo struct {
 		StargazersCount int    `json:"stargazers_count"`
@@ -1609,12 +1599,9 @@ func (p *RepositoryWatchPlugin) fetchStars(ctx context.Context, repository strin
 		// 数字照常跟进，但不播报——播出去也只能说「有人 star 了，不知道是谁」。
 		return nil, state, nil
 	}
-	// 以事件数为准算增量。stargazers_count 可能还是缓存里的旧值，直接相减会算出
-	// 「+0」这种和名单自相矛盾的数字。
-	current := max(repo.StargazersCount, cursor.StarCount+len(added))
 	return &repositoryWatchStarChange{
 		Previous:   cursor.StarCount,
-		Current:    current,
+		Current:    state.Count,
 		Delta:      len(added),
 		URL:        strings.TrimSpace(repo.HTMLURL),
 		DetectedAt: time.Now(),

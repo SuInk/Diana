@@ -1596,17 +1596,18 @@ func TestRepositoryWatchStarNotifyThresholdAccumulatesAcrossPolls(t *testing.T) 
 	}
 }
 
-// 有人取消 star 后数字悄悄回落，上次通知的数字还停在高位。这时新来的 star 要照常报
-// 「+1」和名单，不能拿高位去减，报成「+0（56 → 56）」。
-func TestRepositoryWatchStarAfterUnstarIsNotZeroDelta(t *testing.T) {
+// 无论增长阈值是多少，取消后点回原数不通知，超过上次通知的总数才重新计算增量。
+func TestRepositoryWatchStarAfterUnstarRequiresNetGrowth(t *testing.T) {
 	for _, test := range []struct {
 		name                       string
 		threshold, last, current   int
 		wantPrevious, wantNotified int
 		wantAnnounced              bool
 	}{
-		{name: "回到上次通知的数字", threshold: 1, last: 55, current: 56, wantPrevious: 55, wantNotified: 56, wantAnnounced: true},
-		{name: "仍低于上次通知的数字", threshold: 1, last: 52, current: 53, wantPrevious: 52, wantNotified: 53, wantAnnounced: true},
+		{name: "回到上次通知的数字", threshold: 1, last: 55, current: 56, wantNotified: 56},
+		{name: "仍低于上次通知的数字", threshold: 1, last: 52, current: 53, wantNotified: 56},
+		{name: "旧订阅回到上次通知的数字", last: 55, current: 56, wantNotified: 56},
+		{name: "超过上次通知的数字", threshold: 1, last: 56, current: 57, wantPrevious: 56, wantNotified: 57, wantAnnounced: true},
 		{name: "累计阈值下净增为零", threshold: 3, last: 55, current: 56, wantNotified: 56},
 		{name: "累计阈值下净增为负", threshold: 3, last: 52, current: 53, wantNotified: 56},
 	} {
@@ -1668,51 +1669,108 @@ func TestRepositoryWatchCustomStarMilestones(t *testing.T) {
 	}
 }
 
-// 有 WatchEvent 就必须报出是谁，并且按事件数算增量——stargazers_count 可能还是缓存
-// 里的旧值，直接相减会算出和名单自相矛盾的「+0」。
-func TestRepositoryWatchNamesStargazersFromEvents(t *testing.T) {
-	tests := []struct {
-		name         string
-		starCount    int
-		wantCurrent  int
-		wantPrevious int
-	}{
-		{name: "数字已经更新", starCount: 12, wantCurrent: 12, wantPrevious: 10},
-		{name: "数字还是缓存里的旧值", starCount: 10, wantCurrent: 12, wantPrevious: 10},
+func TestRepositoryWatchStarMilestoneDoesNotRepeatAfterDrop(t *testing.T) {
+	item := Reminder{WatchStars: true, StarNotifyMode: starNotifyModeMilestone, StarNotifyMilestones: []int{10, 11}, LastStarCount: 10, LastNotifiedStarCount: 10}
+	drop := applyRepositoryStarNotifyThreshold(item, repositoryWatchChange{
+		Snapshot: repositoryWatchSnapshot{StarCount: 9, HasStarCount: true},
+	})
+	item.LastStarCount, item.LastNotifiedStarCount = drop.Snapshot.StarCount, drop.Snapshot.StarNotifiedCount
+	for _, count := range []int{10, 11} {
+		got := applyRepositoryStarNotifyThreshold(item, repositoryWatchChange{
+			Stars:    &repositoryWatchStarChange{Previous: 9, Current: count, Delta: count - 9},
+			Snapshot: repositoryWatchSnapshot{StarCount: count, HasStarCount: true},
+		})
+		if count == 10 && got.Stars != nil {
+			t.Fatalf("repeated milestone: %#v", got.Stars)
+		}
+		if count == 11 && (got.Stars == nil || !slices.Equal(got.Stars.Milestones, []int{11})) {
+			t.Fatalf("new milestone: %#v", got.Stars)
+		}
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			github := &repositoryWatchTestGitHub{
-				starCount: test.starCount,
-				events:    repositoryWatchStarEvents("u01", "u02", "u03", "u04"),
-			}
+}
+
+func TestRepositoryWatchBlockedRestarDoesNotRaiseThreshold(t *testing.T) {
+	got := applyRepositoryStarNotifyThreshold(Reminder{WatchStars: true, StarNotifyThreshold: 1, LastStarCount: 10, LastNotifiedStarCount: 10}, repositoryWatchChange{
+		blockedStarCount: 1, Snapshot: repositoryWatchSnapshot{StarCount: 10, HasStarCount: true},
+	})
+	if got.Stars != nil || got.Snapshot.StarNotifiedCount != 10 {
+		t.Fatalf("blocked re-star changed threshold: %#v", got)
+	}
+}
+
+// 旧事件可能已从本轮响应消失。每次点星都有新 ID，不能按事件数推算总数。
+func TestRepositoryWatchStarNetGrowthAcrossPolls(t *testing.T) {
+	base := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	github := &repositoryWatchTestGitHub{}
+	server := httptest.NewServer(http.HandlerFunc(github.handler))
+	defer server.Close()
+	plugin := newTestRepositoryWatchPlugin(server.Client(), server.URL)
+	selection := repositoryWatchSelection{Stars: true}
+	item := Reminder{WatchStars: true, StarNotifyThreshold: 1, LastStarCount: 10, LastNotifiedStarCount: 10}
+	cursor := repositoryWatchSnapshot{HasStarCount: true, StarCount: 10, StarEventID: "1", StarEventAt: base}
+	for i, step := range []struct {
+		count int
+		login string
+		want  string
+	}{
+		{11, "first", "Star +1（10 → 11）\n@first"},
+		{11, "first", ""},
+		{10, "", ""},
+		{11, "first", ""},
+		{11, "other", ""},
+		{12, "next", "Star +1（11 → 12）\n@next"},
+	} {
+		id := cursor.StarEventID
+		github.mu.Lock()
+		github.starCount, github.events = step.count, nil
+		if step.login != "" {
+			id = fmt.Sprint(i + 2)
+			github.events = []map[string]any{repositoryWatchStarEventPayload(id, step.login, base.Add(time.Duration(i+1)*time.Minute))}
+		}
+		github.mu.Unlock()
+		change, err := plugin.checkSelected(context.Background(), "acme/demo", "", cursor, selection, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change = applyRepositoryStarNotifyThreshold(item, change)
+		cursor = change.Snapshot
+		if cursor.StarCount != step.count || cursor.StarEventID != id || cursor.StarNotifiedCount != max(item.LastNotifiedStarCount, step.count) {
+			t.Fatalf("poll %d snapshot=%#v", i, cursor)
+		}
+		if (change.Stars == nil) != (step.want == "") || !strings.Contains(renderRepositoryWatchChanges(change), step.want) {
+			t.Fatalf("poll %d stars=%#v want %q", i, change.Stars, step.want)
+		}
+		item.LastStarCount, item.LastNotifiedStarCount = cursor.StarCount, cursor.StarNotifiedCount
+	}
+}
+
+// 同轮有多条点星事件时，只报实际净增。人数对不上就不猜是谁贡献了净增长。
+func TestRepositoryWatchNamesStargazersFromEvents(t *testing.T) {
+	for _, test := range []struct {
+		starCount int
+		want      string
+	}{
+		{12, "Star +2（10 → 12）\n@u03、@u04"},
+		{11, "Star +1（10 → 11）"},
+		{10, ""},
+	} {
+		t.Run(fmt.Sprint(test.starCount), func(t *testing.T) {
+			github := &repositoryWatchTestGitHub{starCount: test.starCount, events: repositoryWatchStarEvents("u01", "u02", "u03", "u04")}
 			server := httptest.NewServer(http.HandlerFunc(github.handler))
 			defer server.Close()
 			plugin := newTestRepositoryWatchPlugin(server.Client(), server.URL)
 			cursor := repositoryWatchSnapshot{StarCount: 10, HasStarCount: true, StarEventID: "eu02"}
-
 			change, err := plugin.checkSelected(context.Background(), "acme/demo", "", cursor, repositoryWatchSelection{Stars: true}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if change.Stars == nil {
-				t.Fatal("star events were not announced")
-			}
-			// 名单按时间正序，读起来是「谁先点的」。
-			if got := stargazerLogins(change.Stars.AddedUsers); !slices.Equal(got, []string{"u03", "u04"}) {
-				t.Fatalf("added stargazers=%#v", got)
-			}
-			if change.Stars.Delta != 2 || change.Stars.Previous != test.wantPrevious || change.Stars.Current != test.wantCurrent {
-				t.Fatalf("stars=%#v", change.Stars)
-			}
-			if change.Snapshot.StarEventID != "eu04" {
+			if change.Snapshot.StarEventID != "eu04" || change.Snapshot.StarCount != test.starCount {
 				t.Fatalf("snapshot=%#v", change.Snapshot)
 			}
-			rendered := renderRepositoryWatchChanges(change)
-			for _, want := range []string{"Star +2", "@u03、@u04"} {
-				if !strings.Contains(rendered, want) {
-					t.Fatalf("rendered=%q missing %q", rendered, want)
-				}
+			got := applyRepositoryStarNotifyThreshold(Reminder{WatchStars: true, StarNotifyThreshold: 1, LastStarCount: 10, LastNotifiedStarCount: 10}, change)
+			rendered := renderRepositoryWatchChanges(got)
+			if (got.Stars == nil) != (test.want == "") || !strings.Contains(rendered, test.want) || (test.starCount < 12 && strings.Contains(rendered, "@")) {
+				t.Fatalf("rendered=%q want %q", rendered, test.want)
 			}
 		})
 	}
