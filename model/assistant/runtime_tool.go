@@ -1114,7 +1114,7 @@ func (r *Runtime) runOneTimeReminderQuery(ctx context.Context, item Reminder) (s
 		return pending, nil
 	}
 	reply, err := r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
-		return r.runTaskQuery(ctx, item, promptReminderQuerySystemSpec, promptReminderQueryRequestSpec, "")
+		return r.runTaskQuery(withLLMRoutingPurpose(ctx, ""), item, promptReminderQuerySystemSpec, promptReminderQueryRequestSpec, "")
 	})
 	if err != nil {
 		return "", err
@@ -2155,6 +2155,7 @@ func (r *Runtime) generateScheduledQueryMessage(ctx context.Context, item Remind
 // scheduledQueryRunContextKey survives nested tools changing the usage purpose.
 type scheduledQueryRunContextKey struct{}
 
+// 一次性提醒和后台 Agent 沿用原有的定时查询记账标签，但按默认对话分配模型。
 // runTaskQuery 让 Agent 按任务内容实际执行一次（可以调工具），返回模型的最终回复。
 // 定时订阅和一次性提醒共用，只是提示词不同。appendix 原样接在本次请求后面，不经过
 // 提示词模板：改过模板的机器人也照样拿得到。

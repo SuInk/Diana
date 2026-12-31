@@ -363,9 +363,12 @@ func TestGroupChatCompleteRoutePreservesEffortAndIsolation(t *testing.T) {
 	}
 }
 
-type planRoutingSource struct{}
+type planRoutingSource struct{ client *capturingLLMProvider }
 
-func (planRoutingSource) BotClient(binding, model string) (llm.LLMClient, error) {
+func (s planRoutingSource) BotClient(binding, model string) (llm.LLMClient, error) {
+	if s.client != nil {
+		return s.client, nil
+	}
 	return &capturingLLMProvider{reply: binding + "|" + model}, nil
 }
 
@@ -408,5 +411,71 @@ func TestChatGPTBotRouting(t *testing.T) {
 				t.Fatalf("implicit billing fallback for %s", first)
 			}
 		}
+	}
+}
+
+// Use the same model name for both providers so only the selected route can
+// distinguish a subscription call from an API-key call.
+func TestChatGPTMixedPurposeRouting(t *testing.T) {
+	for _, tc := range []struct{ name, chat, scheduled, wantChat, wantScheduled string }{
+		{"scheduled_only", "one", "two", "APIKEY", "PLAN"},
+		{"chat_only", "two", "one", "PLAN", "APIKEY"},
+		{"inherit_chat", "one", "", "APIKEY", "APIKEY"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, store, event := modelSwitchTestRuntime(t)
+			plan := &capturingLLMProvider{reply: "PLAN"}
+			store.set.Profiles[1].Config = llm.ProviderConfig{
+				Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1",
+				ChatGPTBinding: "test", ChatGPTSource: planRoutingSource{client: plan},
+				Model: "shared", Models: []llm.ModelInfo{{ID: "shared"}},
+			}
+			registry, _, err := llm.NewProviderRegistryFromProfiles(store.set)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api := &retryRegistryAdapter{succeedAt: 1, response: "APIKEY"}
+			if err := registry.RegisterProvider(llm.ProviderDefinition{ID: "one", Protocol: llm.ProtocolOpenAIResponses, Enabled: true}, api); err != nil {
+				t.Fatal(err)
+			}
+			roles := map[string]ModelRole{"chat": {ProfileID: tc.chat, Model: "shared"}}
+			if tc.scheduled != "" {
+				roles[PurposeScheduledQuery] = ModelRole{ProfileID: tc.scheduled, Model: "shared"}
+			}
+			cfg := BotConfig{ID: event.ProfileID, ModelRoles: roles}.WithDefaults()
+			reminders := &stubReminderStore{}
+			r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), store, reminders, nil, nil)
+			r.SetLLMProviderRegistry(registry)
+			for _, group := range []string{"", "g"} {
+				event.GroupID = group
+				event.Kind = EventKindPrivate
+				if group != "" {
+					event.Kind = EventKindGroup
+				}
+				item := Reminder{ID: "check", RunQuery: true, ProfileID: event.ProfileID, UserID: event.UserID, GroupID: group, Message: "check"}
+				if err := reminders.SaveReminders([]Reminder{item}); err != nil {
+					t.Fatal(err)
+				}
+				ctx := t.Context()
+				check := func(name, want string, run func() (string, error)) {
+					t.Helper()
+					beforeAPI, beforePlan := api.calls, plan.callCount()
+					got, err := run()
+					apiCalls, planCalls := api.calls-beforeAPI, plan.callCount()-beforePlan
+					if err != nil || got != want || (apiCalls > 0) != (want == "APIKEY") || (planCalls > 0) != (want == "PLAN") {
+						t.Errorf("%s group=%q got=%q err=%v want=%q API calls=%d plan calls=%d", name, group, got, err, want, apiCalls, planCalls)
+					}
+				}
+				check("reply", tc.wantChat, func() (string, error) {
+					return r.generateReply(ctx, cfg, event, RelationshipPolicy{}, []llm.Message{{Role: llm.RoleUser, Content: "check"}}, nil)
+				})
+				check("subtask", tc.wantChat, func() (string, error) { return r.runSubtaskAgent(ctx, event, false, "check") })
+				check("scheduled", tc.wantScheduled, func() (string, error) { return r.generateScheduledQueryMessage(ctx, item, "") })
+				check("reminder", tc.wantChat, func() (string, error) { return r.runOneTimeReminderQuery(ctx, item) })
+				check("background", tc.wantChat, func() (string, error) {
+					return r.runBackgroundAgentRound(ctx, backgroundAgentState{Event: event, Goal: "check"})
+				})
+			}
+		})
 	}
 }

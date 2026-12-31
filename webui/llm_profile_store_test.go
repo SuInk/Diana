@@ -260,7 +260,8 @@ func TestChatGPTProviderRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "diana.db")
 	seed := testLLMSeed("other")
 	bot := assistant.BotConfig{ID: "bot"}
-	store := restartWithSeeds(t, path, seed, bot).llm
+	first := restartWithSeeds(t, path, seed, bot)
+	store := first.llm
 	original := onlyLLMProfile(t, store)
 	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", Model: "example", Models: []llm.ModelInfo{{ID: "example"}}}
 	if err := savePlanProvider(store, cfg, false); err != nil {
@@ -271,10 +272,27 @@ func TestChatGPTProviderRestart(t *testing.T) {
 		t.Fatal("changed default on opt-in")
 	}
 	id := profiles[1].ID
+	saved := onlyProfile(t, first.bot)
+	saved.ModelRoles = map[string]assistant.ModelRole{
+		"chat":                          {ProfileID: original.ID, Model: "other"},
+		assistant.PurposeScheduledQuery: {ProfileID: id, Model: "example"},
+	}
+	if err := first.bot.SaveProfileConfig(saved); err != nil {
+		t.Fatal(err)
+	}
 	if err := savePlanProvider(store, cfg, true); err != nil {
 		t.Fatal(err)
 	}
-	next := restartWithSeeds(t, path, seed, bot).llm
+	reopened := restartWithSeeds(t, path, seed, bot)
+	next := reopened.llm
+	roles := onlyProfile(t, reopened.bot).ModelRoles
+	if roles["chat"].ProfileID != original.ID || roles[assistant.PurposeScheduledQuery].ProfileID != id {
+		t.Fatal("lost mixed assignments after restart")
+	}
+	bindings := botRoleBindingsFor(reopened.bot.Profiles(), id, llm.GroupChat)
+	if len(bindings) != 1 || bindings[0].Role != assistant.PurposeScheduledQuery || bindings[0].RoleLabel != "定时查询" {
+		t.Fatalf("unexpected plan bindings: %+v", bindings)
+	}
 	profiles = next.Profiles().Profiles
 	if len(profiles) != 2 || profiles[0].ID != id || profiles[1].ID != original.ID {
 		t.Fatal("lost profile order or identity")

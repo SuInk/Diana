@@ -97,7 +97,7 @@ const ast = ts.createSourceFile("view.ts", parse(source).descriptor.scriptSetup.
 function editorContext(roles) {
   const context = vm.createContext({
     isMediaRole: role => ["tts", "stt", "video"].includes(role),
-    isPurposeRole: role => ["reply_tone", "background"].includes(role),
+    isPurposeRole: role => ["reply_tone", "scheduled_query", "background"].includes(role),
     channelOptionsFor: () => [{ value: "__follow_chat__" }, { value: "p1" }, { value: "p2" }],
     UNSPECIFIED: "__unspecified__", DISABLED: "__disabled__", AUTO_EMBEDDING: "__auto_embedding__",
     defaultFollowChatRoles: ["vision", "intent", "image"],
@@ -193,6 +193,20 @@ test("an unset purpose that defaults to chat keeps the follow row when its first
   context.setModelRouteEditorModel("p1::m1");
   context.applyModelRouteEditor();
   assert.deepEqual(Array.from(context.modelRoleRoutes("reply_tone"), ({ route }) => route.follow_chat ? "follow" : route.model), ["m1", "follow"]);
+});
+
+test("a scheduled query uses only its selected model unless a fallback is added explicitly", () => {
+  const roles = { chat: { profile_id: "p2", model: "m2" } };
+  const context = editorContext(roles);
+  context.openModelRouteEditor("scheduled_query");
+  context.setModelRouteEditorModel("p1::m1");
+  context.applyModelRouteEditor();
+  assert.deepEqual(Array.from(context.modelRoleRoutes("scheduled_query"), ({ route }) => route.profile_id), ["p1"]);
+  assert.equal(roles.chat.profile_id, "p2");
+  context.openModelRouteEditor("scheduled_query");
+  context.setModelRouteEditorChannel("__follow_chat__");
+  context.applyModelRouteEditor();
+  assert.equal(roles.scheduled_query.fallbacks[0].follow_chat, true);
 });
 
 test("follow chat is offered once per list, never for chat or media slots, and can be reordered", () => {
