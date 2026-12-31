@@ -362,3 +362,51 @@ func TestGroupChatCompleteRoutePreservesEffortAndIsolation(t *testing.T) {
 		t.Fatal("group route changed other group")
 	}
 }
+
+type planRoutingSource struct{}
+
+func (planRoutingSource) BotClient(binding, model string) (llm.LLMClient, error) {
+	return &capturingLLMProvider{reply: binding + "|" + model}, nil
+}
+
+func TestChatGPTBotRouting(t *testing.T) {
+	r, _, store, event := modelSwitchTestRuntime(t)
+	store.set.Profiles[0].Config = llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", ChatGPTSource: planRoutingSource{}, Model: "shared", Models: []llm.ModelInfo{{ID: "shared"}}}
+	registry, _, err := llm.NewProviderRegistryFromProfiles(store.set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetLLMProviderRegistry(registry)
+	for _, purpose := range []string{PurposeReply, PurposeSubtask, PurposeScheduledQuery} {
+		for _, group := range []string{"", "g"} {
+			event.GroupID = group
+			event.Kind = EventKindPrivate
+			if group != "" {
+				event.Kind = EventKindGroup
+			}
+			ctx := withLLMUsagePurpose(withModelConfigEvent(t.Context(), event), purpose)
+			got, err := r.runRawLLMProviderForGroup(ctx, llm.GroupChat, func(p LLMProvider) (string, error) {
+				result, err := p.Generate(ctx, llm.GenerateRequest{})
+				if err != nil {
+					return "", err
+				}
+				return result.Text, nil
+			})
+			if err != nil || got != "test|shared" {
+				t.Fatalf("group=%q purpose=%q got=%q err=%v", group, purpose, got, err)
+			}
+		}
+	}
+	for _, first := range []string{"one", "two"} {
+		set := store.set.Reorder([]string{first})
+		candidates, err := profilesForModelRole(set, ModelRole{Group: llm.GroupChat, Model: "shared"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, profiles := range [][]llm.Profile{candidates, llmProfilesInGroup(set, llm.GroupChat)} {
+			if len(profiles) != 1 || profiles[0].ID != first {
+				t.Fatalf("implicit billing fallback for %s", first)
+			}
+		}
+	}
+}

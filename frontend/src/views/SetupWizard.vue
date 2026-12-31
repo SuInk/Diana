@@ -63,7 +63,7 @@
             <label for="wizard-openai-auth">登录方式</label>
             <AppSelect id="wizard-openai-auth" v-model="openAIAuth" :options="openAIAuthOptions" />
           </div>
-          <ChatGPTPlanPanel v-if="usePlan" v-model="planModel" class="field wide" wizard @start="startPlanChat" />
+          <ChatGPTPlanPanel v-if="usePlan" v-model="planModel" class="field wide" wizard @start="startPlanChat" @configured="llmConfigured = true; step = 1" />
           <template v-else>
           <div class="field wide">
             <label for="wizard-baseurl">API 地址</label>
@@ -571,7 +571,7 @@ async function loadModels(selectFirst: boolean): Promise<boolean> {
   modelsLoading.value = true;
   try {
     const result = await listLLMModels({
-      id: savedLLM.value?.id,
+      id: savedLLM.value?.chatgpt_plan ? undefined : savedLLM.value?.id,
       provider: llmForm.value.provider,
       api_style: apiStyleForProvider(llmForm.value.provider),
       base_url: llmForm.value.base_url.trim() || undefined,
@@ -808,7 +808,7 @@ async function saveAndTestLLM(): Promise<void> {
   llmTestResult.value = "";
   try {
     const payload: LLMConfig = {
-      id: savedLLM.value?.id,
+      id: savedLLM.value?.chatgpt_plan ? undefined : savedLLM.value?.id,
       provider: llmForm.value.provider,
       api_style: apiStyleForProvider(llmForm.value.provider),
       // 兜底模型跟着列表走，和提供商页一致：这一格不再单独让人填，
@@ -977,9 +977,10 @@ onMounted(async () => {
     const [llm, bot] = await Promise.all([getConfig(), getBotProfileConfig()]);
     savedLLM.value = llm;
     savedBot.value = bot;
-    llmConfigured.value = Boolean(llm.api_key_configured);
+    llmConfigured.value = Boolean(llm.api_key_configured || llm.chatgpt_plan);
     tokenConfigured.value = Boolean(bot.onebot_access_token_configured);
     loadProviderForm(llm);
+    if (llm.chatgpt_plan) { openAIAuth.value = "oauth"; planModel.value = llm.model; }
     // 老配置可能压根没存 platform，按 OneBot 处理，和后端的归一化一致。
     botForm.value.platform = bot.platform || PlatformOneBotV11;
     const savedPlatform = botForm.value.platform;
@@ -1034,7 +1035,7 @@ useConfigurationRefresh(["bot"], async () => {
 });
 useConfigurationRefresh(["llm"], async () => {
   savedLLM.value = await getConfig();
-  llmConfigured.value = Boolean(savedLLM.value.api_key_configured);
+  llmConfigured.value = Boolean(savedLLM.value.api_key_configured || savedLLM.value.chatgpt_plan);
 });
 
 </script>

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -327,7 +328,14 @@ type ImageGenerateResponse struct {
 	Usage Usage `json:"usage,omitempty"`
 }
 
+type ChatGPTSource interface {
+	BotClient(binding, model string) (LLMClient, error)
+}
+
 type ProviderConfig struct {
+	// Only a local binding ID is persisted. OAuth credentials stay outside the registry.
+	ChatGPTBinding string        `json:"chatgpt_binding,omitempty" yaml:"-"`
+	ChatGPTSource  ChatGPTSource `json:"-" yaml:"-"`
 	// SpeechParams 按 tts/stt/video 保存提供商自己的语音、视频服务参数（接口格式、音色、
 	// 自定义模板等）；存在的空对象表示使用服务默认值。JSON 键名沿用旧名。
 	SpeechParams map[string]map[string]string `json:"speech_params,omitempty"`
@@ -403,6 +411,15 @@ func NewClient(cfg ProviderConfig, opts ...ClientOption) (LLMClient, error) {
 		return nil, err
 	}
 
+	if cfg.ChatGPTBinding != "" {
+		if cfg.ChatGPTSource == nil {
+			return nil, errors.New("ChatGPT 本机授权不可用")
+		}
+		if !slices.ContainsFunc(cfg.Models, func(m ModelInfo) bool { return m.ID == cfg.Model }) {
+			return nil, errors.New("请刷新 ChatGPT 模型列表并选择可用模型")
+		}
+		return cfg.ChatGPTSource.BotClient(cfg.ChatGPTBinding, cfg.Model)
+	}
 	options := clientOptions{
 		httpClient: http.DefaultClient,
 	}
@@ -514,7 +531,11 @@ func (cfg ProviderConfig) Validate() error {
 			return fmt.Errorf("llm: api_format is only supported for provider %q", ProviderOpenAICompatible)
 		}
 	}
-	if strings.TrimSpace(cfg.APIKey) == "" {
+	if cfg.ChatGPTBinding != "" {
+		if cfg.Provider != ProviderOpenAIResponses || cfg.APIKey != "" || cfg.BaseURL != "https://api.openai.com/v1" || len(cfg.Headers) > 0 {
+			return errors.New("ChatGPT 方案仅支持官方 Responses 接口")
+		}
+	} else if strings.TrimSpace(cfg.APIKey) == "" {
 		return ErrMissingAPIKey
 	}
 	if strings.TrimSpace(cfg.Model) == "" {

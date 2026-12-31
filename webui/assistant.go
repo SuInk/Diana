@@ -126,7 +126,7 @@ type rssWatchSourceResolver interface {
 }
 
 type BotHandler struct {
-	planOnce                  sync.Once
+	planStore                 LLMProfileStore
 	plan                      *chatgpt.Session
 	adminChatMu               sync.Mutex
 	adminChatRuns             map[string]context.CancelFunc
@@ -336,6 +336,7 @@ func (h *BotHandler) SetGroupConfigStore(store BotGroupConfigStore) {
 // SetSQLiteStore 注入 SQLite，用于插件状态持久化和操作日志。
 func (h *BotHandler) SetSQLiteStore(store *storage.SQLiteStore) {
 	h.sqlite = store
+	h.plan = newPlanSession(store.Path())
 	h.logs = store
 }
 

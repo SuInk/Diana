@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 
 	"github.com/SuInk/diana/internal/chatgpt"
+	"github.com/SuInk/diana/model/llm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -42,14 +43,6 @@ func (h *BotHandler) localPlan(c *gin.Context) (*chatgpt.Session, string, bool) 
 		writeError(c, 403, errors.New("请在运行 Diana 的电脑上通过本机地址登录控制台"))
 		return nil, "", false
 	}
-	h.planOnce.Do(func() {
-		// Keep credentials outside the database, exports and program directory.
-		dir, err := os.UserConfigDir()
-		if err == nil && h.sqlite.Path() != "" {
-			key := sha256.Sum256([]byte(h.sqlite.Path()))
-			h.plan = chatgpt.New(filepath.Join(dir, "Diana", fmt.Sprintf("chatgpt-%x.json", key[:16])))
-		}
-	})
 	if h.plan == nil {
 		writeError(c, 503, errors.New("本机凭据目录不可用"))
 		return nil, "", false
@@ -67,6 +60,19 @@ func (h *BotHandler) planAction(c *gin.Context) {
 	var err error
 	var result any = gin.H{}
 	switch c.Param("action") {
+	case "enable", "disable":
+		var body struct {
+			Model   string `json:"model"`
+			Default bool   `json:"default"`
+		}
+		if h.planStore == nil || c.ShouldBindJSON(&body) != nil {
+			writeError(c, 400, errors.New("无法读取机器人模型设置"))
+			return
+		}
+		enable := c.Param("action") == "enable"
+		_, err = s.ConfigureBots(ctx, owner, body.Model, enable, func(cfg llm.ProviderConfig) error {
+			return savePlanProvider(h.planStore, cfg, body.Default)
+		})
 	case "login":
 		var link string
 		link, err = s.Start(owner)
@@ -86,4 +92,50 @@ func (h *BotHandler) planAction(c *gin.Context) {
 		return
 	}
 	c.JSON(200, result)
+}
+
+func newPlanSession(path string) *chatgpt.Session {
+	dir, err := os.UserConfigDir()
+	if err != nil || path == "" {
+		return nil
+	}
+	key := sha256.Sum256([]byte(path))
+	return chatgpt.New(filepath.Join(dir, "Diana", fmt.Sprintf("chatgpt-%x.json", key[:16])))
+}
+
+// SetPlanStore shares the same refresh lock between the console and bots.
+func (h *BotHandler) SetPlanStore(store *PersistentLLMProfileStore) {
+	h.planStore = store
+	h.plan = store.plan
+}
+
+func savePlanProvider(store LLMProfileStore, cfg llm.ProviderConfig, primary bool) error {
+	set := store.Profiles()
+	var id string
+	for _, p := range set.Profiles {
+		if p.Config.ChatGPTBinding != "" {
+			id = p.ID
+			break
+		}
+	}
+	// Retain the ID referenced by a fresh installation's empty seed profile.
+	if persistent, ok := store.(*PersistentLLMProfileStore); ok && primary && id == "" && len(set.Profiles) == 1 {
+		p := set.Profiles[0]
+		emptySeed := p.ID == persistent.SeedProfileID() && p.Config.Provider == llm.ProviderOpenAICompatible &&
+			p.Config.BaseURL == "" && p.Config.APIKey == "" && len(p.Config.Models) == 0 &&
+			p.Config.Model == llm.DefaultModel(p.Config.Provider) && llm.NormalizeProfileGroup(p.Group) == llm.GroupChat
+		if emptySeed {
+			id = p.ID
+		}
+	}
+	set = upsertProfileSet(set, llmConfigPayload{ID: id, Name: "ChatGPT OAuth", Group: llm.GroupChat}, cfg)
+	if primary {
+		for _, p := range set.Profiles {
+			if p.Config.ChatGPTBinding != "" {
+				set = set.Reorder([]string{p.ID})
+				break
+			}
+		}
+	}
+	return store.SaveProfiles(set)
 }

@@ -753,6 +753,7 @@ func main() {
 	// 聊天里 bot_config 改设置走和 WebUI 设置页同一套校验与重连。
 	botRuntime.SetConfigFieldsSaver(botHandler)
 	botHandler.SetSQLiteStore(sqliteStore)
+	botHandler.SetPlanStore(store)
 	voiceEngineManager := voiceengine.NewManager(voiceengine.Options{
 		RootDir: filepath.Join(dataDir, "voice-engines"),
 		GitHubMirror: func(ctx context.Context, rawURL string) string {

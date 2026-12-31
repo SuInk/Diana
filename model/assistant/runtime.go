@@ -5548,7 +5548,7 @@ func profilesForModelRole(set llm.ProfileSet, role ModelRole) ([]llm.Profile, er
 		return nil, fmt.Errorf("该用途选择了跟随对话，但未配置有效的对话模型")
 	}
 	if role.Group != "" {
-		profiles := set.GroupProfiles(role.Group)
+		profiles := implicitBillingProfiles(set.GroupProfiles(role.Group))
 		if len(profiles) == 0 {
 			return nil, fmt.Errorf("diana: model role group %q has no configured provider", role.Group)
 		}

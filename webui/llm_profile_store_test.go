@@ -255,3 +255,48 @@ func TestSavedLLMProfilesLeaveDanglingRefsAlone(t *testing.T) {
 		t.Fatalf("保存过的库里的悬空绑定被改了：%s", got)
 	}
 }
+
+func TestChatGPTProviderRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "diana.db")
+	seed := testLLMSeed("other")
+	bot := assistant.BotConfig{ID: "bot"}
+	store := restartWithSeeds(t, path, seed, bot).llm
+	original := onlyLLMProfile(t, store)
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", Model: "example", Models: []llm.ModelInfo{{ID: "example"}}}
+	if err := savePlanProvider(store, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	profiles := store.Profiles().Profiles
+	if len(profiles) != 2 || profiles[0].ID != original.ID {
+		t.Fatal("changed default on opt-in")
+	}
+	id := profiles[1].ID
+	if err := savePlanProvider(store, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	next := restartWithSeeds(t, path, seed, bot).llm
+	profiles = next.Profiles().Profiles
+	if len(profiles) != 2 || profiles[0].ID != id || profiles[1].ID != original.ID {
+		t.Fatal("lost profile order or identity")
+	}
+	c := profiles[0].Config
+	if next.plan == nil || c.ChatGPTSource != next.plan || c.ChatGPTBinding != "test" || c.APIKey != "" {
+		t.Fatal("local authorization was not rebound")
+	}
+	if _, err := next.ProviderRegistry(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatGPTDefaultReusesEmptySeed(t *testing.T) {
+	seed := llm.ProviderConfig{Provider: llm.ProviderOpenAICompatible}.WithDefaults()
+	store := restartWithSeeds(t, filepath.Join(t.TempDir(), "diana.db"), seed, assistant.BotConfig{ID: "bot"}).llm
+	id := onlyLLMProfile(t, store).ID
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", Model: "example", Models: []llm.ModelInfo{{ID: "example"}}}
+	if err := savePlanProvider(store, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := onlyLLMProfile(t, store); got.ID != id || got.Config.ChatGPTBinding == "" {
+		t.Fatal("empty seed was not upgraded in place")
+	}
+}

@@ -52,9 +52,13 @@ curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh 
 
 **② 登录控制台。** 浏览器打开 `http://127.0.0.1:18080`（从别的设备访问就换成这台机器的 IP）。管理员账号密码在安装结束时显示在终端里，**只显示一次，请当场保存**；Docker 可用 `docker logs diana` 查看。忘了密码运行 `diana passwd` 重置。
 
-只想在本机用管理助手？在配置向导中选择「OpenAI Responses → OpenAI 官方 → ChatGPT 登录」，点击「Continue with ChatGPT」，在同一台电脑的浏览器里授权，选好模型后点「使用此模型进入管理助手」。也可以从「聊天 → 管理助手 → ChatGPT」登录。符合条件的账户可直接使用[方案额度或可用点数](https://developers.openai.com/siwc/quickstart)，无需为管理对话配置 API Key。选择后，对话历史和工具结果会发给 OpenAI。可在同一面板查看用量、退出，或选「跟随机器人」切回原有配置。
+使用 ChatGPT 方案时，在配置向导中选择「OpenAI Responses → OpenAI 官方 → ChatGPT 登录」，或打开「提供商 → ChatGPT OAuth」。点击「Continue with ChatGPT」，在运行 Diana 的电脑上授权并选择模型。符合条件的账户可使用[方案额度或可用点数](https://developers.openai.com/siwc/quickstart)，无需 API Key。
 
-此入口仅支持直接访问本机地址、浏览器与 Diana 共享回环网络的单用户实例。凭据保存在操作系统用户配置目录的 Diana 子目录中。控制台会话变化后需重新授权。群聊、定时任务和其他机器人通道仍用原有配置。
+- 只用管理助手时，选择「仅进入管理助手」。登录本身不会改变机器人配置。
+- 要让机器人使用额度，明确授权后在「机器人 → 模型分配」选择 ChatGPT OAuth，也可在授权时设为全局默认。已单独指定的机器人和群仍沿用各自配置。
+- 分配到此提供商的群聊、私聊、Agent 和定时任务会把相关对话与工具结果发给 OpenAI。群成员和后台任务可能在你离线时消耗额度。在「提供商 → ChatGPT OAuth」停用授权或退出后，请为相关任务改选模型。
+
+此入口仅支持直接访问本机地址、浏览器与 Diana 共享回环网络的单用户实例。凭据保存在操作系统用户配置目录的 Diana 子目录中。控制台会话变化后需重新授权管理入口。
 
 **③ 配置。** 控制台里依次完成三件事：
 

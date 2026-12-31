@@ -117,6 +117,7 @@ export async function sendAdminChat(id: string, message: string, [providerID, mo
 }
 
 export interface ChatGPTPlanStatus {
+  bot_enabled?: boolean;
   pending: boolean;
   connected: boolean;
   models?: {slug: string; display_name: string}[];

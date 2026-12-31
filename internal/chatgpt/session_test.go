@@ -155,6 +155,33 @@ data: {"type":"response.completed","response":{"status":"completed","model":"exa
 	if err != nil || result.Text != "hello" || len(result.ToolCalls) != 1 {
 		t.Fatalf("response %+v %v", result, err)
 	}
+	if _, err := s.ConfigureBots(t.Context(), "other", "example", true, func(llm.ProviderConfig) error { return nil }); err == nil {
+		t.Fatal("foreign session enabled bots")
+	}
+	if _, err := s.ConfigureBots(t.Context(), "first", "example", true, func(llm.ProviderConfig) error { return errors.New("save failed") }); err == nil {
+		t.Fatal("ignored save failure")
+	}
+	if enabled, err := s.BotsEnabled(); err != nil || enabled {
+		t.Fatal("failed save left a grant")
+	}
+	cfg, err := s.ConfigureBots(t.Context(), "first", "example", true, func(llm.ProviderConfig) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, selection, err := llm.NewProviderRegistryFromProfiles(llm.NewProfileSet(cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot := llm.RegistryClient{Registry: registry, Selection: selection}
+	if result, err := bot.Generate(t.Context(), req); err != nil || result.Text != "hello" || len(result.ToolCalls) != 1 {
+		t.Fatalf("bot registry: %v %v", result, err)
+	}
+	if _, err = s.ConfigureBots(t.Context(), "first", "", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = bot.Generate(t.Context(), req); !errors.Is(err, errBotDisabled) {
+		t.Fatalf("cached provider after disabling: %v", err)
+	}
 	s.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 		return reply(429, "application/json", `{"error":{"message":"limit"}}`)
 	})

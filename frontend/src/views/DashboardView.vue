@@ -1213,7 +1213,7 @@ async function refresh(): Promise<void> {
     const [statusResult, statsResult, llmConfig] = await Promise.all([getBotStatus(), getStats(), getConfig()]);
     pushStatusSnapshot(statusResult);
     pushStatsSnapshot(statsResult);
-    setupNeeded.value = !llmConfig.model || !llmConfig.api_key_configured;
+    setupNeeded.value = !llmConfig.model || !(llmConfig.api_key_configured || llmConfig.chatgpt_plan);
   } catch (error) {
     toastError(error instanceof Error ? error.message : "刷新失败");
   } finally {
@@ -1233,7 +1233,7 @@ onMounted(() => {
     pending.value = false;
     void getConfig()
       .then((llmConfig) => {
-        setupNeeded.value = !llmConfig.model || !llmConfig.api_key_configured;
+        setupNeeded.value = !llmConfig.model || !(llmConfig.api_key_configured || llmConfig.chatgpt_plan);
       })
       .catch(() => undefined);
     return;

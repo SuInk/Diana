@@ -5,6 +5,7 @@ package chatgpt
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -21,10 +22,11 @@ type Model struct {
 	Visibility string `json:"visibility"`
 }
 type Status struct {
-	Pending   bool    `json:"pending"`
-	Connected bool    `json:"connected"`
-	Models    []Model `json:"models,omitempty"`
-	Error     string  `json:"error,omitempty"`
+	BotEnabled bool    `json:"bot_enabled"`
+	Pending    bool    `json:"pending"`
+	Connected  bool    `json:"connected"`
+	Models     []Model `json:"models,omitempty"`
+	Error      string  `json:"error,omitempty"`
 }
 
 func (s *Session) Status(ctx context.Context, owner string, reload bool) (Status, error) {
@@ -45,6 +47,7 @@ func (s *Session) Status(ctx context.Context, owner string, reload bool) (Status
 	if s.lastError != nil {
 		st.Error = s.lastError.Error()
 	}
+	st.BotEnabled = p.BotBinding != ""
 	if !st.Connected {
 		return st, nil
 	}
@@ -94,6 +97,7 @@ func (s *Session) list(ctx context.Context, token string) ([]Model, error) {
 }
 
 type provider struct {
+	binding    string
 	session    *Session
 	generation uint64
 	model      string
@@ -105,19 +109,22 @@ func (s *Session) Provider(owner, model string) (llm.LLMClient, error) {
 	if owner == "" || owner != s.owner || !slices.ContainsFunc(s.models, func(m Model) bool { return m.Slug == model }) {
 		return nil, errors.New("请重新加载 ChatGPT 模型列表")
 	}
-	return &provider{s, s.generation, model}, nil
+	return &provider{session: s, generation: s.generation, model: model}, nil
 }
 
 func (p *provider) access(ctx context.Context) (string, error) {
 	s := p.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if p.generation != s.generation {
+	if p.binding == "" && p.generation != s.generation {
 		return "", errLogin
 	}
 	profile, err := s.read()
 	if err != nil {
 		return "", err
+	}
+	if p.binding != "" && profile.BotBinding != p.binding {
+		return "", errBotDisabled
 	}
 	return s.token(ctx, profile)
 }
@@ -147,4 +154,65 @@ func (p *provider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.
 		}
 	}
 	return nil, errors.New("ChatGPT 请求未完成，请检查模型和方案权限")
+}
+
+var errBotDisabled = errors.New("请在提供商页面授权机器人使用 ChatGPT 方案")
+
+// ConfigureBots requires the local administrator who completed the OAuth flow.
+// Background calls use a revocable installation binding, never a WebUI cookie.
+func (s *Session) ConfigureBots(ctx context.Context, owner, model string, enable bool, persist func(llm.ProviderConfig) error) (llm.ProviderConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.read()
+	if err != nil {
+		return llm.ProviderConfig{}, err
+	}
+	if owner == "" || p.Owner != owner {
+		return llm.ProviderConfig{}, errLogin
+	}
+	if !enable {
+		p.BotBinding = ""
+		return llm.ProviderConfig{}, s.save(p)
+	}
+	if _, err = s.token(ctx, p); err != nil {
+		return llm.ProviderConfig{}, err
+	}
+	// Renewal may have rotated credentials on disk.
+	p, err = s.read()
+	if err != nil {
+		return llm.ProviderConfig{}, err
+	}
+	if s.owner != owner || !slices.ContainsFunc(s.models, func(m Model) bool { return m.Slug == model }) {
+		return llm.ProviderConfig{}, errors.New("请选择当前账户可用的模型")
+	}
+	fresh := p.BotBinding == ""
+	if fresh {
+		p.BotBinding = rand.Text()
+	}
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: resource, ChatGPTBinding: p.BotBinding, ChatGPTSource: s, Model: model}
+	for _, m := range s.models {
+		cfg.Models = append(cfg.Models, llm.ModelInfo{ID: m.Slug, Name: m.Name, OutputModalities: []string{"text"}})
+	}
+	// Persist the route before granting background access.
+	if err := persist(cfg); err != nil {
+		return llm.ProviderConfig{}, err
+	}
+	if fresh {
+		err = s.save(p)
+	}
+	return cfg, err
+}
+
+func (s *Session) BotsEnabled() (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.read()
+	return p.BotBinding != "", err
+}
+
+func (s *Session) BotClient(binding, model string) (llm.LLMClient, error) {
+	if binding == "" || model == "" {
+		return nil, errBotDisabled
+	}
+	return &provider{session: s, binding: binding, model: model}, nil
 }

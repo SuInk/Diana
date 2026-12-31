@@ -64,6 +64,7 @@ export function configurationKindForMutation(path: string): ConfigurationKind | 
   if (path === "/api/assistant/search-providers/test") return undefined;
   if (path === "/api/assistant/search-assignment" || path === "/api/assistant/search-providers" || path.startsWith("/api/assistant/search-providers/")) return "search";
   if (path === "/api/assistant/agent-browser" || path === "/api/assistant/config" || path.startsWith("/api/assistant/config/") || path === "/api/llm/voice-engines/apply-slot") return "bot";
+  if (path === "/api/assistant/admin-chat/chatgpt/enable" || path === "/api/assistant/admin-chat/chatgpt/disable") return "llm";
   if (path === "/api/llm/config" || path.startsWith("/api/llm/config/")) return "llm";
   return undefined;
 }

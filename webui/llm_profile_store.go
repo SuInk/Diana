@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/SuInk/diana/internal/chatgpt"
 	"github.com/SuInk/diana/model/llm"
 	"github.com/SuInk/diana/model/storage"
 
@@ -57,6 +58,7 @@ func (s *MemoryLLMProfileStore) SaveProfiles(set llm.ProfileSet) error {
 }
 
 type PersistentLLMProfileStore struct {
+	plan     *chatgpt.Session
 	mu       sync.RWMutex
 	data     llm.ProfileSet
 	registry llm.ProviderRegistryDocument
@@ -106,7 +108,10 @@ func NewPersistentLLMProfileStore(ctx context.Context, store *storage.SQLiteStor
 			return nil, err
 		}
 	}
+	plan := newPlanSession(store.Path())
+	bindPlan(&data, plan)
 	return &PersistentLLMProfileStore{
+		plan:     plan,
 		data:     data,
 		registry: registry,
 		store:    store,
@@ -150,7 +155,15 @@ func (s *PersistentLLMProfileStore) SeedProfileID() string {
 func (s *PersistentLLMProfileStore) ProviderRegistry() (*llm.ProviderRegistry, error) {
 	s.mu.RLock()
 	document := s.registry
+	data := s.data
 	s.mu.RUnlock()
+	// The portable registry document cannot contain a live OAuth session.
+	for _, p := range data.Profiles {
+		if p.Config.ChatGPTBinding != "" {
+			registry, _, err := llm.NewProviderRegistryFromProfiles(data)
+			return registry, err
+		}
+	}
 	return llm.RegistryFromDocument(document)
 }
 
@@ -175,6 +188,7 @@ func (s *PersistentLLMProfileStore) Profiles() llm.ProfileSet {
 // 落库失败必须往上抛，否则接口回 200、前端提示保存成功，重启后配置又是旧的。
 func (s *PersistentLLMProfileStore) SaveProfiles(set llm.ProfileSet) error {
 	set = set.WithDefaults()
+	bindPlan(&set, s.plan)
 	s.mu.Lock()
 	s.data = set
 	s.mu.Unlock()
@@ -197,4 +211,13 @@ func (s *PersistentLLMProfileStore) SaveProfiles(set llm.ProfileSet) error {
 		s.mu.Unlock()
 	}
 	return nil
+}
+
+func bindPlan(set *llm.ProfileSet, plan *chatgpt.Session) {
+	for i := range set.Profiles {
+		cfg := &set.Profiles[i].Config
+		if cfg.ChatGPTBinding != "" && plan != nil {
+			cfg.ChatGPTSource = plan
+		}
+	}
 }

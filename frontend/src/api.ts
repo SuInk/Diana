@@ -20,6 +20,7 @@ export interface LLMRoleBinding {
 }
 
 export interface LLMConfig {
+  chatgpt_plan?: boolean;
   speech_params?: Partial<Record<"tts" | "stt" | "video", Record<string, string>>>;
   id?: string;
   name?: string;
@@ -1597,6 +1598,12 @@ export function pollOwnerLoginPairing(pollToken: string): Promise<OwnerLoginPair
   return requestJSON<OwnerLoginPairingStatus>("/api/auth/owner/pair/status", {
     method: "POST",
     body: JSON.stringify({ poll_token: pollToken })
+  });
+}
+
+export function configureChatGPTBots(enable: boolean, model: string, primary: boolean): Promise<void> {
+  return requestJSON<void>("/api/assistant/admin-chat/chatgpt/" + (enable ? "enable" : "disable"), {
+    method: "POST", body: JSON.stringify({ model, default: primary })
   });
 }
 

@@ -610,7 +610,24 @@ func llmProfilesInGroup(set llm.ProfileSet, group string) []llm.Profile {
 		}
 		profiles = append(profiles, profile)
 	}
-	return profiles
+	return implicitBillingProfiles(profiles)
+}
+
+// Only explicit role fallbacks may cross the API key / subscription boundary.
+func implicitBillingProfiles(profiles []llm.Profile) []llm.Profile {
+	if len(profiles) == 0 {
+		return nil
+	}
+	if profiles[0].Config.ChatGPTBinding != "" {
+		return profiles[:1]
+	}
+	out := profiles[:0]
+	for _, p := range profiles {
+		if p.Config.ChatGPTBinding == "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (r *Runtime) runLLMProviderProfileAttempts(ctx context.Context, profiles []llm.Profile, factory LLMProviderConfigFactory, retryTransient bool, run llmProviderRunFunc) (string, error) {

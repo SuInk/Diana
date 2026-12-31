@@ -1,7 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-// Package chatgpt implements Sign in with ChatGPT for local admin chat.
+// Package chatgpt implements Sign in with ChatGPT for local admin chat and explicitly authorized bots.
 package chatgpt
 
 import (
@@ -43,6 +43,7 @@ type credentials struct {
 	Lifetime int    `json:"expires_in"`
 }
 type profile struct {
+	BotBinding                   string
 	Host, Client, Subject, Owner string
 	Tokens                       credentials
 	Expires                      time.Time
@@ -174,6 +175,7 @@ func (s *Session) Logout(ctx context.Context) error {
 		return err
 	}
 	refresh := p.Tokens.Refresh
+	p.BotBinding = ""
 	p.Owner = ""
 	p.Tokens = credentials{}
 	p.Expires = time.Time{}

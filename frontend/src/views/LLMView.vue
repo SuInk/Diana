@@ -8,6 +8,7 @@
         <p>各类提供商的接入与凭据，机器人页按用途选用</p>
       </div>
       <div class="view-actions">
+        <button v-if="providerTab === 'model'" class="btn" type="button" @click="openPlanProvider">ChatGPT OAuth</button>
         <button class="btn" type="button" :disabled="!profileSet" title="导出模型、语音、视频与搜索提供商（含密钥）" @click="exportProfiles">
           <Download :size="15" aria-hidden="true" />
           导出
@@ -59,6 +60,7 @@
               <div class="row-main">
                 <div class="row-title">
                   {{ profile.name || profile.model }}
+                  <span v-if="profile.chatgpt_plan" class="badge accent">订阅 · {{ profile.model }}</span>
                   <span v-if="profile.speech_params?.tts" class="badge accent">语音合成</span>
                   <span v-if="profile.speech_params?.stt" class="badge accent">语音识别</span>
                 </div>
@@ -81,6 +83,7 @@
                 <button
                   class="btn small ghost"
                   type="button"
+                  v-if="!profile.chatgpt_plan"
                   :disabled="busy || refreshingModelsID === profile.id"
                   title="从上游刷新模型列表：新模型加进来，已有的不删"
                   :aria-label="`刷新提供商 ${profile.name || profile.model} 的模型列表`"
@@ -91,10 +94,10 @@
                 <button class="btn small ghost" type="button" title="测试这套配置" :aria-label="`测试提供商 ${profile.name || profile.model}`" @click="openTest(profile)">
                   <FlaskConical :size="13" aria-hidden="true" />
                 </button>
-                <button class="btn small ghost" type="button" :aria-label="`编辑提供商 ${profile.name || profile.model}`" @click="startEdit(profile)">
+                <button class="btn small ghost" type="button" :aria-label="`编辑提供商 ${profile.name || profile.model}`" @click="profile.chatgpt_plan ? openPlanProvider() : startEdit(profile)">
                   <Pencil :size="13" aria-hidden="true" />
                 </button>
-                <button class="btn small ghost" type="button" :disabled="busy" title="克隆" :aria-label="`克隆提供商 ${profile.name || profile.model}`" @click="clone(profile)">
+                <button class="btn small ghost" type="button" v-if="!profile.chatgpt_plan" :disabled="busy" title="克隆" :aria-label="`克隆提供商 ${profile.name || profile.model}`" @click="clone(profile)">
                   <Copy :size="13" aria-hidden="true" />
                 </button>
                 <button
@@ -205,6 +208,9 @@
     </div>
 
     <!-- 一键刷新模型列表：先列出上游新出的模型，确认才加进列表，取消什么都不改 -->
+    <Modal v-if="planOpen" title="ChatGPT OAuth" @close="planOpen = false">
+      <ChatGPTPlanPanel v-model="planModel" provider />
+    </Modal>
     <Modal v-if="refreshResult" :title="`刷新模型列表 · ${refreshResult.name}`" @close="refreshResult = null">
       <div class="stack" style="gap: 10px">
         <template v-if="refreshResult.added.length > 0">
@@ -591,6 +597,7 @@ import {
 } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
+import ChatGPTPlanPanel from "../components/ChatGPTPlanPanel.vue";
 import Modal from "../components/Modal.vue";
 import { resolveSpeechAPI, speechAPILabel, speechParamWarning, speechServiceFields, speechServices, updateSpeechParam, videoAPIOptions, videoServiceBaseURLs } from "../lib/speech-params";
 import AppSwitch from "../components/AppSwitch.vue";
@@ -680,6 +687,12 @@ const profileSet = ref<LLMConfig | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 const busy = ref(false);
+const planOpen = ref(false);
+const planModel = ref("");
+function openPlanProvider(): void {
+  planModel.value = profiles.value.find(p => p.chatgpt_plan)?.model ?? "";
+  planOpen.value = true;
+}
 const editorOpen = ref(false);
 const editingID = ref<string | undefined>(undefined);
 const editingConfigured = ref(false);
