@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SuInk/diana/internal/chatgpt"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/assistant"
 	"github.com/SuInk/diana/model/storage"
@@ -125,6 +126,8 @@ type rssWatchSourceResolver interface {
 }
 
 type BotHandler struct {
+	planOnce                  sync.Once
+	plan                      *chatgpt.Session
 	adminChatMu               sync.Mutex
 	adminChatRuns             map[string]context.CancelFunc
 	eventSummaryMu            sync.Mutex

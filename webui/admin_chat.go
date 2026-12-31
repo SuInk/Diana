@@ -52,6 +52,7 @@ func (h *BotHandler) registerAdminChatRoutes(router gin.IRouter) {
 		}
 		c.Next()
 	})
+	group.POST("/chatgpt/:action", h.planAction)
 	group.GET("", h.getAdminChat)
 	group.GET("/sessions", h.listAdminChatSessions)
 	group.POST("/sessions", h.createAdminChatSession)
@@ -181,7 +182,22 @@ func (h *BotHandler) runAdminChat(c *gin.Context) {
 		return
 	}
 	// 不设总时长：长任务跑到完，管理员随时可以停。连接断开（关页面、桌面端退出）时随请求一起取消。
-	ctx, cancel := context.WithCancel(assistant.WithAdminChatSession(assistant.WithAdminChatModel(c.Request.Context(), payload.ProviderID, payload.Model), s.ID))
+	base := c.Request.Context()
+	if payload.ProviderID == planProvider {
+		plan, owner, ok := h.localPlan(c)
+		if !ok {
+			return
+		}
+		provider, err := plan.Provider(owner, payload.Model)
+		if err != nil {
+			writeError(c, 400, err)
+			return
+		}
+		base = assistant.WithAdminChatPlan(base, provider)
+	} else {
+		base = assistant.WithAdminChatModel(base, payload.ProviderID, payload.Model)
+	}
+	ctx, cancel := context.WithCancel(assistant.WithAdminChatSession(base, s.ID))
 	defer cancel()
 	h.adminChatMu.Lock()
 	if h.adminChatRuns[s.ID] != nil {

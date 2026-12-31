@@ -23,6 +23,10 @@ import (
 )
 
 func (c *openAICompatibleClient) streamResponses(ctx context.Context, req GenerateRequest) (<-chan ChatEvent, error) {
+	return c.responseEvents(ctx, req, false)
+}
+
+func (c *openAICompatibleClient) responseEvents(ctx context.Context, req GenerateRequest, noStore bool) (<-chan ChatEvent, error) {
 	req = req.withDefaults(c.cfg)
 	// 流式无法透明重试，因此沿用非流式已经学到的降级结论。
 	req = c.withRememberedDowngrades(req)
@@ -38,6 +42,9 @@ func (c *openAICompatibleClient) streamResponses(ctx context.Context, req Genera
 		params := responses.ResponseNewParams{
 			Model: shared.ResponsesModel(req.Model),
 			Input: responses.ResponseNewParamsInputUnion{OfInputItemList: input},
+		}
+		if noStore {
+			params.Store = param.NewOpt(false)
 		}
 		if req.PromptCacheKey != "" {
 			params.PromptCacheKey = param.NewOpt(req.PromptCacheKey)
@@ -844,4 +851,38 @@ func openAIJSONPatchOptions(patch map[string]any) []option.RequestOption {
 		}
 	}
 	return opts
+}
+
+// GenerateChatGPTPlan uses the public Responses endpoint with a short-lived
+// access token. Never put this client into a persistent provider registry.
+func GenerateChatGPTPlan(ctx context.Context, client *http.Client, token, model string, req GenerateRequest) (*GenerateResponse, error) {
+	cfg := ProviderConfig{Provider: ProviderOpenAIResponses, Model: model, BaseURL: "https://api.openai.com/v1", APIKey: token}
+	req.Model = model
+	events, err := newOpenAIResponsesClient(cfg, client).responseEvents(ctx, req, true)
+	if err != nil {
+		return nil, err
+	}
+	var text strings.Builder
+	var calls []ToolCall
+	for event := range events {
+		switch event.Type {
+		case ChatEventError:
+			if event.ErrorCause != nil {
+				return nil, event.ErrorCause
+			}
+			return nil, errors.New("ChatGPT 响应失败")
+		case ChatEventTextDelta:
+			text.WriteString(event.Text)
+		case ChatEventToolCall:
+			calls = append(calls, *event.ToolCall)
+		case ChatEventDone:
+			event.Response.Text = text.String()
+			event.Response.ToolCalls = calls
+			return event.Response, nil
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, errors.New("ChatGPT 响应中断")
 }

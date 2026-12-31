@@ -115,3 +115,16 @@ export async function sendAdminChat(id: string, message: string, [providerID, mo
   if (!response.body) throw new Error('浏览器不支持流式对话');
   await readAdminChatFrames(response.body, receive);
 }
+
+export interface ChatGPTPlanStatus {
+  pending: boolean;
+  connected: boolean;
+  models?: {slug: string; display_name: string}[];
+  error?: string;
+}
+
+export async function chatGPTPlan(action: 'login'): Promise<{url: string}>;
+export async function chatGPTPlan(action: 'status' | 'reload' | 'logout' | 'cancel'): Promise<ChatGPTPlanStatus>;
+export async function chatGPTPlan(action: string) {
+  return (await chatRequest('/chatgpt/' + action, {method: 'POST'})).json();
+}

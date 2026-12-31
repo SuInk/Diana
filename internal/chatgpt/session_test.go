@@ -1,0 +1,220 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package chatgpt
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/SuInk/diana/model/llm"
+	"golang.org/x/oauth2"
+)
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func reply(status int, kind, body string) (*http.Response, error) {
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {kind}}, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+func TestRegistrationAndDeniedCallback(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "session"))
+	raw, err := s.Start("first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Cancel("first")
+	u, _ := url.Parse(raw)
+	q := u.Query()
+	if u.Host != "auth.openai.com" || q.Get("client_id") != dynamic || q.Get("nonce") == "" || q.Get("state") == "" || q.Get("code_challenge") != oauth2.S256ChallengeFromVerifier(s.pending.verifier) {
+		t.Fatal("missing login binding")
+	}
+	s.Cancel("other")
+	callback := func(state string) int {
+		resp, err := http.Get(q.Get("redirect_uri") + "?error=access_denied&state=" + state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if callback("wrong") != 400 || callback(q.Get("state")) != 400 {
+		t.Fatal("invalid callback accepted")
+	}
+	st, err := s.Status(t.Context(), "first", false)
+	if err != nil || st.Pending || st.Connected || st.Error == "" {
+		t.Fatalf("status %+v %v", st, err)
+	}
+	p, _ := s.read()
+	if p.Host != q.Get("ext_agent_host_id") || p.Client != "" {
+		t.Fatal("unexpected registration")
+	}
+	if err = s.finish(t.Context(), profile{Client: "issued"}, &attempt{}, url.Values{"client_id": {"changed"}, "code": {"bad"}}); !errors.Is(err, errLogin) {
+		t.Fatal("client mismatch accepted")
+	}
+}
+func TestPlanRefreshAndInference(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "session"))
+	p := profile{Host: "host", Owner: "first", Client: "issued", Subject: "subject", Tokens: credentials{Access: "expired", Refresh: "old", Scope: "openid"}}
+	if err := s.save(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.token(t.Context(), p); !errors.Is(err, errScope) {
+		t.Fatal("identity alone allowed inference")
+	}
+	p.Tokens.Scope += " resource.invoke chatgpt.tokens.use.direct"
+	if err := s.save(p); err != nil {
+		t.Fatal(err)
+	}
+	var refreshes atomic.Int32
+	s.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() == tokenURL {
+			refreshes.Add(1)
+			if r.FormValue("refresh_token") != "old" || r.FormValue("resource") != resource || r.FormValue("client_id") != "issued" {
+				t.Error("wrong refresh grant")
+			}
+			return reply(200, "application/json", `{"access_token":"fresh","refresh_token":"rotated","expires_in":3600}`)
+		}
+		if r.Header.Get("Authorization") != "Bearer fresh" {
+			t.Error("wrong authorization")
+		}
+		switch r.URL.String() {
+		case resource + "/models":
+			return reply(200, "application/json", `{"models":[{"slug":"hidden"},{"slug":"example","visibility":"list"}]}`)
+		case resource + "/responses":
+			var body map[string]any
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body["model"] != "example" || body["store"] != false || body["stream"] != true {
+				t.Error("invalid plan request")
+			}
+			return reply(200, "text/event-stream", `event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"hello"}
+
+event: response.completed
+data: {"type":"response.completed","response":{"status":"completed","model":"example","output":[{"type":"function_call","id":"fc_example","call_id":"call_example","name":"example","arguments":"{}"}]}}
+
+`)
+		default:
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+			return reply(400, "application/json", "{}")
+		}
+	})
+	done := make(chan error, 2)
+	for range 2 {
+		go func() {
+			st, err := s.Status(t.Context(), "first", false)
+			if err == nil && len(st.Models) != 1 {
+				err = errors.New("catalog missing")
+			}
+			done <- err
+		}()
+	}
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, _ := s.read()
+	if refreshes.Load() != 1 || saved.Tokens.Refresh != "rotated" || time.Until(saved.Expires) < time.Minute {
+		t.Fatal("refresh not serialized")
+	}
+	if info, err := os.Stat(s.path); err != nil || info.Mode().Perm()&0077 != 0 && os.PathSeparator == '/' {
+		t.Fatal("credential permissions")
+	}
+	if _, err := s.Provider("first", "hidden"); err == nil {
+		t.Fatal("hidden model")
+	}
+	if other, err := s.Status(t.Context(), "other", false); err != nil || len(other.Models) > 0 || other.Connected {
+		t.Fatal("another admin session inherited access")
+	}
+	if _, err := s.Provider("other", "example"); err == nil {
+		t.Fatal("wrong session")
+	}
+	client, err := s.Provider("first", "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}}
+	result, err := client.Generate(t.Context(), req)
+	if err != nil || result.Text != "hello" || len(result.ToolCalls) != 1 {
+		t.Fatalf("response %+v %v", result, err)
+	}
+	s.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		return reply(429, "application/json", `{"error":{"message":"limit"}}`)
+	})
+	if _, err := client.Generate(t.Context(), req); !errors.Is(err, errLimit) {
+		t.Fatalf("limit: %v", err)
+	}
+	if err = s.Logout(context.Background()); err == nil {
+		t.Fatal("expected revocation failure")
+	}
+	saved, _ = s.read()
+	if saved.Client != "issued" || saved.Tokens.Access != "" {
+		t.Fatal("logout")
+	}
+	if _, err = client.Generate(t.Context(), req); !errors.Is(err, errLogin) {
+		t.Fatal("stale provider")
+	}
+}
+
+// Exercise the real OIDC verifier against a local signing key and fake discovery.
+func TestIssuedClientAndVerifiedIdentity(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "profile"))
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b64 := base64.RawURLEncoding.EncodeToString
+	a := &attempt{owner: "admin", nonce: "nonce", verifier: "pkce", redirect: "http://127.0.0.1:1234/auth/callback"}
+	s.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.String() {
+		case issuer + "/.well-known/openid-configuration":
+			return reply(200, "application/json", `{"issuer":"https://auth.openai.com","jwks_uri":"https://auth.openai.com/keys"}`)
+		case issuer + "/keys":
+			return reply(200, "application/json", fmt.Sprintf(`{"keys":[{"kty":"RSA","kid":"test","alg":"RS256","n":"%s","e":"AQAB"}]}`, b64(key.N.Bytes())))
+		case tokenURL:
+			p, err := s.read()
+			if err != nil || p.Client != "issued" || r.FormValue("client_id") != p.Client || r.FormValue("code_verifier") != a.verifier || r.FormValue("redirect_uri") != a.redirect {
+				t.Error("registration or grant mismatch")
+			}
+			claims := fmt.Sprintf(`{"iss":"https://auth.openai.com","aud":"issued","sub":"account","exp":%d,"nonce":"nonce"}`, time.Now().Add(time.Hour).Unix())
+			input := b64([]byte(`{"kid":"test","alg":"RS256"}`)) + "." + b64([]byte(claims))
+			digest := sha256.Sum256([]byte(input))
+			sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])
+			if err != nil {
+				return nil, err
+			}
+			return reply(200, "application/json", fmt.Sprintf(`{"access_token":"access","expires_in":3600,"scope":"openid","id_token":"%s"}`, input+"."+b64(sig)))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			return reply(404, "application/json", "{}")
+		}
+	})
+	q := url.Values{"client_id": {"issued"}, "code": {"code"}}
+	if err := s.finish(t.Context(), profile{Host: "host"}, a, q); !errors.Is(err, errScope) {
+		t.Fatalf("identity-only sign-in: %v", err)
+	}
+	p, err := s.read()
+	if err != nil || p.Subject != "account" || p.Owner != "admin" {
+		t.Fatal("missing verified identity")
+	}
+	a.nonce = "another"
+	if err := s.finish(t.Context(), p, a, q); !errors.Is(err, errLogin) {
+		t.Fatal("mismatched nonce accepted")
+	}
+}

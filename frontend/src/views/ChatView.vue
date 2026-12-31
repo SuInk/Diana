@@ -80,6 +80,7 @@
             <h2>管理助手</h2>
             <p :class="{ typing: adminBusy }">{{ adminBusy ? adminProgressText : "装扩展、查问题、改配置" }}</p>
           </div>
+          <ChatGPTPlan v-model="adminPlanModel" :busy="adminBusy" />
           <button v-if="adminBusy" class="qq-icon" type="button" aria-label="停止" title="停止" @click="stopAdmin"><CircleStop :size="19" aria-hidden="true" /></button>
           <button class="qq-icon" type="button" aria-label="新会话" title="新会话" :disabled="adminBusy || adminLoading" @click="newAdminSession"><SquarePen :size="18" aria-hidden="true" /></button>
         </header>
@@ -292,6 +293,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronDown, ChevronLeft, CircleAlert, CircleStop, MessagesSquare, Phone, Search, Settings2, SquarePen, UsersRound, Wrench } from "@lucide/vue";
+import ChatGPTPlan from "../components/ChatGPTPlan.vue";
 import BotAvatar from "../components/BotAvatar.vue";
 import MarkdownText from "../components/MarkdownText.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
@@ -853,6 +855,13 @@ const adminMessages = ref<AdminBubble[]>([]);
 const adminLoading = ref(false);
 const adminError = ref("");
 const adminBusy = ref(false);
+// Preserve the selected billing route across reloads, even if authorization expires.
+const planKey = "diana:admin-chat-plan-model";
+const adminPlanModel = ref("");
+try { adminPlanModel.value = sessionStorage.getItem(planKey) || ""; } catch { /* optional */ }
+watch(adminPlanModel, (model) => {
+  try { sessionStorage.setItem(planKey, model); } catch { /* optional */ }
+});
 const adminProgressText = ref("正在处理…");
 const adminDividers = computed(() => timeDividers(adminMessages.value));
 let adminController: AbortController | null = null;
@@ -929,7 +938,8 @@ async function sendAdmin(): Promise<void> {
   const controller = new AbortController();
   sendControllers.add(controller);
   try {
-    await sendAdminChat(adminSessionID.value, text, ["", ""], controller.signal, (frame) => {
+    const target: [string, string] = adminPlanModel.value ? ["@chatgpt-plan", adminPlanModel.value] : ["", ""];
+    await sendAdminChat(adminSessionID.value, text, target, controller.signal, (frame) => {
       if (!adminSelected.value) return;
       if (frame.type === "user") {
         adminMessages.value = adminMessages.value.map((message) => (message.id === local.id ? { ...adminBubble(frame.message), pending: false } : message));

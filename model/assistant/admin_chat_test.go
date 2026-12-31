@@ -191,3 +191,20 @@ func TestAdminChatUsesOwnerToolSurfaceWithoutSessionTools(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminChatPlanOnlyOverridesOneRun(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	plan := &agentSequenceLLMProvider{responses: []string{`{"action":"final","content":"plan"}`}}
+	regular := &agentSequenceLLMProvider{responses: []string{`{"action":"final","content":"regular"}`}}
+	r := NewRuntime(BotConfig{ID: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return regular, nil })
+	defer r.closeAgentRegistryCache()
+	req := agent.Request{Messages: AdminChatMessages([]llm.Message{{Role: llm.RoleUser, Content: "hello"}})}
+	res, err := r.RunAdminChat(WithAdminChatPlan(t.Context(), plan), "bot", req)
+	if err != nil || res.Text != "plan" || len(regular.requests) != 0 {
+		t.Fatalf("plan routing: %v %v", res, err)
+	}
+	res, err = r.RunAdminChat(t.Context(), "bot", req)
+	if err != nil || res.Text != "regular" || len(plan.requests) != 1 {
+		t.Fatalf("regular routing: %v %v", res, err)
+	}
+}
