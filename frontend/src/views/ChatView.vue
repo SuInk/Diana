@@ -301,7 +301,7 @@ import VoiceCallScreen from "../components/VoiceCallScreen.vue";
 import LocalRoomDialog from "../components/LocalRoomDialog.vue";
 import { getBotProfileConfig, type BotProfileConfig } from "../api";
 import { botScope } from "../lib/bot-scope";
-import { CHAT_ADMIN, chatOpenTarget, chatSelection } from "../lib/chat-target";
+import { adminPlanModel, CHAT_ADMIN, chatOpenTarget, chatSelection } from "../lib/chat-target";
 import { createAdminChatSession, getAdminChat, listAdminChatSessions, sendAdminChat, stopAdminChat, type AdminChatMessage } from "../lib/admin-chat";
 import { subscriptionPlatformLabel } from "../lib/rss-display";
 import { openCallAudio, type CallAudio } from "../lib/voice-call";
@@ -855,13 +855,6 @@ const adminMessages = ref<AdminBubble[]>([]);
 const adminLoading = ref(false);
 const adminError = ref("");
 const adminBusy = ref(false);
-// Preserve the selected billing route across reloads, even if authorization expires.
-const planKey = "diana:admin-chat-plan-model";
-const adminPlanModel = ref("");
-try { adminPlanModel.value = sessionStorage.getItem(planKey) || ""; } catch { /* optional */ }
-watch(adminPlanModel, (model) => {
-  try { sessionStorage.setItem(planKey, model); } catch { /* optional */ }
-});
 const adminProgressText = ref("正在处理…");
 const adminDividers = computed(() => timeDividers(adminMessages.value));
 let adminController: AbortController | null = null;

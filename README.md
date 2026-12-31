@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh 
 
 **② 登录控制台。** 浏览器打开 `http://127.0.0.1:18080`（从别的设备访问就换成这台机器的 IP）。管理员账号密码在安装结束时显示在终端里，**只显示一次，请当场保存**；Docker 可用 `docker logs diana` 查看。忘了密码运行 `diana passwd` 重置。
 
-只想在本机用管理助手？打开「聊天 → 管理助手 → ChatGPT」，点击「Continue with ChatGPT」，在同一台电脑的浏览器里授权，再选一个 ChatGPT 模型。符合条件的账户可直接使用[方案额度或可用点数](https://developers.openai.com/siwc/quickstart)，无需为管理对话配置 API Key。选择后，对话历史和工具结果会发给 OpenAI。可在同一面板查看用量、退出，或选「跟随机器人」切回原有配置。
+只想在本机用管理助手？在配置向导中选择「OpenAI Responses → OpenAI 官方 → ChatGPT 登录」，点击「Continue with ChatGPT」，在同一台电脑的浏览器里授权，选好模型后点「使用此模型进入管理助手」。也可以从「聊天 → 管理助手 → ChatGPT」登录。符合条件的账户可直接使用[方案额度或可用点数](https://developers.openai.com/siwc/quickstart)，无需为管理对话配置 API Key。选择后，对话历史和工具结果会发给 OpenAI。可在同一面板查看用量、退出，或选「跟随机器人」切回原有配置。
 
 此入口仅支持直接访问本机地址、浏览器与 Diana 共享回环网络的单用户实例。凭据保存在操作系统用户配置目录的 Diana 子目录中。控制台会话变化后需重新授权。群聊、定时任务和其他机器人通道仍用原有配置。
 
