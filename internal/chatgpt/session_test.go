@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -216,5 +217,37 @@ func TestIssuedClientAndVerifiedIdentity(t *testing.T) {
 	a.nonce = "another"
 	if err := s.finish(t.Context(), p, a, q); !errors.Is(err, errLogin) {
 		t.Fatal("mismatched nonce accepted")
+	}
+}
+
+func TestHostIDRegistrationAndRestart(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "profile")
+		if legacy {
+			if err := New(path).save(profile{Host: rand.Text()}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		authorize := func() url.Values {
+			s := New(path)
+			raw, err := s.Start("admin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Cancel("admin")
+			u, err := url.Parse(raw)
+			if err != nil {
+				t.Fatal("invalid authorization URL")
+			}
+			return u.Query()
+		}
+		first, second := authorize(), authorize()
+		host := first.Get("ext_agent_host_id")
+		if !regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(host) {
+			t.Fatal("expected a UUIDv4 URN")
+		}
+		if host != second.Get("ext_agent_host_id") || first.Get("state") == second.Get("state") {
+			t.Fatal("only the host ID should survive a fresh attempt")
+		}
 	}
 }

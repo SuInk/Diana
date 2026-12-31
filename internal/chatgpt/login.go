@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 )
 
@@ -45,8 +47,10 @@ func (s *Session) Start(owner string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if p.Host == "" {
-		p.Host = rand.Text()
+	// The initial implementation persisted a bare rand.Text value before
+	// registration. Replace only unregistered legacy IDs, keeping valid URNs.
+	if p.Host == "" || (p.Client == "" && !strings.HasPrefix(p.Host, "urn:")) {
+		p.Host = uuid.New().URN()
 		if err = s.save(p); err != nil {
 			return "", err
 		}
