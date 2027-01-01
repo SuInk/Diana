@@ -36,7 +36,7 @@
     <section v-else-if="step === 0" class="card">
       <div class="card-header">
         <h2>配置提供商</h2>
-        <span v-if="llmConfigured" class="badge ok">已配置</span>
+        <span v-if="llmConfigured && !usePlan" class="badge ok">已配置</span>
       </div>
       <div class="card-body stack">
         <div class="form-grid">
@@ -59,6 +59,12 @@
               @update:model-value="applyServicePreset"
             />
           </div>
+          <div v-if="officialResponses" class="field wide">
+            <label for="wizard-openai-auth">登录方式</label>
+            <AppSelect id="wizard-openai-auth" v-model="openAIAuth" :options="openAIAuthOptions" />
+          </div>
+          <ChatGPTPlanPanel v-if="usePlan" v-model="planModel" class="field wide" wizard @start="startPlanChat" @configured="llmConfigured = true; step = 1" />
+          <template v-else>
           <div class="field wide">
             <label for="wizard-baseurl">API 地址</label>
             <input
@@ -139,8 +145,9 @@
             />
             <span class="hint">保存后会立即发送这条消息；测试成功后才能完成此步骤。</span>
           </div>
+          </template>
         </div>
-        <div class="cluster">
+        <div v-if="!usePlan" class="cluster">
           <button class="btn primary" type="button" :disabled="busy || !llmTestMessage.trim()" @click="saveAndTestLLM">
             <Zap :size="15" aria-hidden="true" />
             保存并测试连通
@@ -398,6 +405,8 @@ import {
   type BotProfileConfig
 } from "../api";
 import { stream } from "../lib/stream";
+import ChatGPTPlanPanel from "../components/ChatGPTPlanPanel.vue";
+import { adminPlanModel } from "../lib/chat-target";
 import { navigate } from "../router";
 import { toastError, toastSuccess } from "../lib/toast";
 import { SECRET_INPUT_ATTRS, telegramBotTokenError } from "../lib/secret-input";
@@ -455,6 +464,19 @@ const llmForm = ref<{ provider: Provider; api_style: "responses" | "chat_complet
   api_key: ""
 });
 
+const officialResponses = computed(() => llmForm.value.provider === "openai_responses" && selectedService.value === "openai");
+const openAIAuthOptions = [
+  { value: "oauth", label: "ChatGPT 登录（OpenAI 官方 OAuth）" },
+  { value: "key", label: "API Key" }
+];
+const openAIAuth = ref("key");
+const planModel = ref(adminPlanModel.value);
+const usePlan = computed(() => officialResponses.value && openAIAuth.value === "oauth");
+function startPlanChat(model: string): void {
+  adminPlanModel.value = model;
+  navigate("admin-chat");
+}
+
 const providerKindOptions = llmProviderKinds.map((kind) => ({
   value: kind.id,
   label: kind.label,
@@ -492,6 +514,7 @@ function applyServicePreset(id: string): void {
   const preset = llmServicePresets.find((item) => item.id === id);
   if (!preset) return;
   selectedService.value = id;
+  openAIAuth.value = id === "openai" && !llmConfigured.value && !llmForm.value.api_key ? "oauth" : "key";
   llmForm.value.provider = preset.provider;
   llmForm.value.api_style = preset.apiStyle;
   llmForm.value.base_url = preset.baseURL;
@@ -548,7 +571,7 @@ async function loadModels(selectFirst: boolean): Promise<boolean> {
   modelsLoading.value = true;
   try {
     const result = await listLLMModels({
-      id: savedLLM.value?.id,
+      id: savedLLM.value?.chatgpt_plan ? undefined : savedLLM.value?.id,
       provider: llmForm.value.provider,
       api_style: apiStyleForProvider(llmForm.value.provider),
       base_url: llmForm.value.base_url.trim() || undefined,
@@ -785,7 +808,7 @@ async function saveAndTestLLM(): Promise<void> {
   llmTestResult.value = "";
   try {
     const payload: LLMConfig = {
-      id: savedLLM.value?.id,
+      id: savedLLM.value?.chatgpt_plan ? undefined : savedLLM.value?.id,
       provider: llmForm.value.provider,
       api_style: apiStyleForProvider(llmForm.value.provider),
       // 兜底模型跟着列表走，和提供商页一致：这一格不再单独让人填，
@@ -954,9 +977,10 @@ onMounted(async () => {
     const [llm, bot] = await Promise.all([getConfig(), getBotProfileConfig()]);
     savedLLM.value = llm;
     savedBot.value = bot;
-    llmConfigured.value = Boolean(llm.api_key_configured);
+    llmConfigured.value = Boolean(llm.api_key_configured || llm.chatgpt_plan);
     tokenConfigured.value = Boolean(bot.onebot_access_token_configured);
     loadProviderForm(llm);
+    if (llm.chatgpt_plan) { openAIAuth.value = "oauth"; planModel.value = llm.model; }
     // 老配置可能压根没存 platform，按 OneBot 处理，和后端的归一化一致。
     botForm.value.platform = bot.platform || PlatformOneBotV11;
     const savedPlatform = botForm.value.platform;
@@ -1011,7 +1035,7 @@ useConfigurationRefresh(["bot"], async () => {
 });
 useConfigurationRefresh(["llm"], async () => {
   savedLLM.value = await getConfig();
-  llmConfigured.value = Boolean(savedLLM.value.api_key_configured);
+  llmConfigured.value = Boolean(savedLLM.value.api_key_configured || savedLLM.value.chatgpt_plan);
 });
 
 </script>

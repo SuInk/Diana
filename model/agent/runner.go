@@ -934,17 +934,18 @@ run:
 			if operationDisabled == nil && explicitRequestKind != "" && !r.extensionMutationConfirmedNow(ctx, req, explicitRequestKind, action.Tool, action.Input) {
 				protocolRepairs++
 				code := extensionMutationConfirmationCode(explicitRequestKind, action.Tool, action.Input)
-				if identity, ok := extensionConfirmationIdentity(ctx); usableForExtensionConfirmation(identity, ok) {
+				if identity, ok := extensionConfirmationIdentity(ctx); req.ExtensionConfirmationText == nil && usableForExtensionConfirmation(identity, ok) {
 					rememberExtensionPendingConfirmation(identity, code, time.Now())
 				}
 				guardErr := "操作被拒绝：当前用户消息里没有确认码 " + code
 				steps = append(steps, Step{Index: len(steps) + 1, Tool: action.Tool, Input: action.Input, Error: guardErr, Skipped: true})
 				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, guardErr)
+				prompt := req.extensionMutationConfirmationPrompt(explicitRequestKind, action.Tool, code, action.Input)
 				if callPos > 0 {
-					stopReason = extensionMutationConfirmationPrompt(explicitRequestKind, action.Tool, code, action.Input)
+					stopReason = prompt
 					break calls
 				}
-				messages = appendToolRepair(messages, resp, lastText, extensionMutationConfirmationPrompt(explicitRequestKind, action.Tool, code, action.Input))
+				messages = appendToolRepair(messages, resp, lastText, prompt)
 				if protocolRepairs >= r.cfg.ProtocolRepairLimit {
 					finishReason = "protocol_repair_exhausted"
 					break run
@@ -1913,11 +1914,10 @@ func ExtensionMutationAuthorized(text, kind, tool string, input map[string]any) 
 	return extensionMutationConfirmed(text, extensionMutationConfirmationCode(kind, tool, input))
 }
 
-// extensionMutationConfirmedNow：用户这条消息里带了确认码（旧做法），或者同一个人在
-// 之前某条消息里被问过这项变更、这是后面的消息。
+// 指定本人原文时只认其中的确认码。其余调用保留同一人后续确认的流程。
 func (r *Runner) extensionMutationConfirmedNow(ctx context.Context, req Request, kind, tool string, input map[string]any) bool {
-	if ExtensionMutationAuthorized(currentUserRequestText(req), kind, tool, input) {
-		return true
+	if confirmed := req.extensionCodeConfirmed(ctx, kind, tool, input); confirmed || req.ExtensionConfirmationText != nil {
+		return confirmed
 	}
 	identity, ok := extensionConfirmationIdentity(ctx)
 	if !usableForExtensionConfirmation(identity, ok) {
@@ -2221,25 +2221,27 @@ func requestText(req Request) string {
 
 func currentUserRequestText(req Request) string {
 	for index := len(req.Messages) - 1; index >= 0; index-- {
-		message := req.Messages[index]
-		if message.Role != llm.RoleUser {
-			continue
+		if message := req.Messages[index]; message.Role == llm.RoleUser {
+			return unquotedRequestText(message.Content)
 		}
-		text := strings.TrimSpace(message.Content)
-		for _, marker := range []string{"<quoted_message>", "<resolved_reference>", "【合并转发 "} {
-			if markerIndex := strings.Index(text, marker); markerIndex >= 0 {
-				text = text[:markerIndex]
-			}
-		}
-		text = strings.TrimSpace(strings.TrimPrefix(text, "【当前需要回复的消息】"))
-		if strings.HasPrefix(text, "<message_time value=") {
-			if end := strings.Index(text, "/>"); end >= 0 {
-				text = strings.TrimSpace(text[end+len("/>"):])
-			}
-		}
-		return text
 	}
 	return ""
+}
+
+func unquotedRequestText(text string) string {
+	text = strings.TrimSpace(text)
+	for _, marker := range []string{"<quoted_message>", "<resolved_reference>", "【合并转发 "} {
+		if markerIndex := strings.Index(text, marker); markerIndex >= 0 {
+			text = text[:markerIndex]
+		}
+	}
+	text = strings.TrimSpace(strings.TrimPrefix(text, "【当前需要回复的消息】"))
+	if strings.HasPrefix(text, "<message_time value=") {
+		if end := strings.Index(text, "/>"); end >= 0 {
+			text = strings.TrimSpace(text[end+len("/>"):])
+		}
+	}
+	return text
 }
 
 // extractJSON 从模型输出中提取 JSON 片段。

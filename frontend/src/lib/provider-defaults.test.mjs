@@ -29,7 +29,7 @@ function editor(view, names, extra = {}) {
 const common = ["selectedService", "selectedPreset", "modelOptions", "invalidField", "applyServicePreset", "restoreBaseURL"];
 
 test("setup keeps the initial preset on a fresh installation and reopens saved providers", () => {
-  const wizard = editor("SetupWizard", [...common, "manualModelDraft", "llmForm", "loadProviderForm", "savedLLM", "providerUserAgent"]);
+  const wizard = editor("SetupWizard", [...common, "openAIAuth", "llmConfigured", "manualModelDraft", "llmForm", "loadProviderForm", "savedLLM", "providerUserAgent"]);
   wizard.loadProviderForm({ provider: "", model: "" });
   assert.equal(wizard.llmForm.value.provider, "openai_responses");
   assert.equal(wizard.llmForm.value.base_url, "https://api.deepseek.com");
@@ -78,4 +78,25 @@ test("media endpoints follow the service without overwriting custom URLs or late
   view.startCreate("model");
   view.applyServicePreset("typesafe-systemone");
   assert.equal(view.modelOptions.value[0].id, "jev-latest");
+});
+
+test("setup offers ChatGPT OAuth only for official Responses and carries the selected model into chat", () => {
+  const adminPlanModel = ref("");
+  let page;
+  const wizard = editor("SetupWizard", [...common, "openAIAuth", "llmConfigured", "manualModelDraft",
+    "llmForm", "officialResponses", "usePlan", "startPlanChat"], {adminPlanModel, navigate: value => { page = value; }});
+  assert.equal(wizard.usePlan.value, false);
+  wizard.applyServicePreset("openai");
+  assert.equal(wizard.usePlan.value, true);
+  wizard.startPlanChat("example");
+  assert.equal(page, "admin-chat");
+  assert.equal(adminPlanModel.value, "example");
+  wizard.openAIAuth.value = "key";
+  assert.equal(wizard.usePlan.value, false);
+  wizard.applyServicePreset("openai-responses-custom");
+  assert.equal(wizard.officialResponses.value, false);
+  wizard.llmForm.value.api_key = "draft";
+  wizard.applyServicePreset("openai");
+  assert.equal(wizard.usePlan.value, false);
+  assert.equal(wizard.llmForm.value.api_key, "draft");
 });

@@ -385,13 +385,15 @@ type promptCacheProbeLLMProvider struct {
 
 func (p *promptCacheProbeLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	purpose := llmCallPurpose(ctx)
+	scope := promptCacheScopeFromContext(ctx)
 	if isSharedPrefixPromptCachePurpose(purpose) {
 		if req.PromptCacheKey == "" {
 			req.PromptCacheKey = sharedPrefixPromptCacheRoutingKey(p.event, purpose, req)
 		}
+		// 静态前缀可以跨群共享，订阅的会话标识仍按群和用途隔离。
+		ctx = llm.WithSessionRoutingKey(ctx, promptCacheRoutingKeyWithScope(p.event, purpose, scope))
 		return p.provider.Generate(ctx, req)
 	}
-	scope := promptCacheScopeFromContext(ctx)
 	if req.PromptCacheKey == "" {
 		req.PromptCacheKey = promptCacheRoutingKeyWithScope(p.event, purpose, scope)
 	}

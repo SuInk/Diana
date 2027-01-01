@@ -4738,8 +4738,16 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 		transcriptKey = replySessionKey(event)
 	}
 	var transcript transcriptBuild
+	var layout *chatGPTGroupLayout
 	if transcriptKey != "" {
-		transcript = r.transcriptContext(transcriptKey, event, cfg, messages)
+		if agentClient.chatGPTGroupReply(event, messages) {
+			messages = r.withoutChatGPTRecalls(ctx, event, messages)
+			layout = &chatGPTGroupLayout{
+				session: r.groupPromptSessionSlot(event), profileID: event.ProfileID, style: cfg.personaChatStyle(),
+				identity: relationshipPermissionContextForEvent(event, relationship, cfg),
+			}
+		}
+		transcript = r.replyTranscript(transcriptKey, event, cfg, messages, layout)
 		messages = transcript.messages
 	}
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
@@ -4790,9 +4798,9 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	_, canSearchWeb := registry.Get(agent.WebSearchToolName)
 	hooks := newReplyRunHooks(botHasExpertModel(cfg), transcriptKey != "" && canSearchWeb)
 	prepare := hooks.PrepareRequest
-	// 极简聊天的人设开头去掉了「## 闲聊口吻」，这里每次请求都把它接在最末尾，见 persona_template.go。
+	// 极简聊天的人设开头去掉了「## 闲聊口吻」，普通请求把它接在最末尾，OAuth 群聊已把它放在对话之前。
 	chatStyle := ""
-	if chatGatewayActive(ctx) {
+	if chatGatewayActive(ctx) && !transcript.appended {
 		chatStyle = cfg.personaChatStyle()
 	}
 	hooks.PrepareRequest = func(callCtx context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
@@ -4831,7 +4839,13 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if checkpoint != nil {
 		onExecuted = checkpoint.saveExecuted
 	}
+	var confirmationText *string
+	if transcript.appended {
+		confirmationText = chatGPTGroupConfirmationText(event)
+	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
+		ExtensionConfirmationText: confirmationText,
+
 		Hooks:            hooks,
 		LookupImageNotes: r.lookupImageNotes(ctx, event),
 		Messages:         messages,
@@ -4867,7 +4881,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if replyKey != "" && err == nil {
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
-	if transcriptKey != "" && err == nil && !detached {
+	if transcriptKey != "" && layout == nil && err == nil && !detached {
 		// 转过后台的一轮不记：中间可能已经有新的一轮记过了，拿组装时的旧底子写回去会盖掉它。
 		// 静默的一轮只记读过的聊天记录，不记回复。不记的话下一轮要从更早的位置重排。
 		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
@@ -5548,7 +5562,7 @@ func profilesForModelRole(set llm.ProfileSet, role ModelRole) ([]llm.Profile, er
 		return nil, fmt.Errorf("该用途选择了跟随对话，但未配置有效的对话模型")
 	}
 	if role.Group != "" {
-		profiles := set.GroupProfiles(role.Group)
+		profiles := implicitBillingProfiles(set.GroupProfiles(role.Group))
 		if len(profiles) == 0 {
 			return nil, fmt.Errorf("diana: model role group %q has no configured provider", role.Group)
 		}
@@ -8355,6 +8369,9 @@ func (r *Runtime) persistMessageEvent(event MessageEvent) {
 		err = store.AppendMessageEvent(ctx, storeSession, event)
 	}
 	if err != nil {
+		if event.SubType == "group_recall" && event.GroupID != "" {
+			r.groupPromptSessionSlot(event).rememberUnarchivedRecall(event)
+		}
 		log.Printf("diana message history persist failed: %v", err)
 		return
 	}

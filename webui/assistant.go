@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/SuInk/diana/internal/chatgpt"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/assistant"
 	"github.com/SuInk/diana/model/storage"
@@ -125,6 +126,8 @@ type rssWatchSourceResolver interface {
 }
 
 type BotHandler struct {
+	planStore                 LLMProfileStore
+	plan                      *chatgpt.Session
 	adminChatMu               sync.Mutex
 	adminChatRuns             map[string]context.CancelFunc
 	eventSummaryMu            sync.Mutex
@@ -333,6 +336,7 @@ func (h *BotHandler) SetGroupConfigStore(store BotGroupConfigStore) {
 // SetSQLiteStore 注入 SQLite，用于插件状态持久化和操作日志。
 func (h *BotHandler) SetSQLiteStore(store *storage.SQLiteStore) {
 	h.sqlite = store
+	h.plan = newPlanSession(store.Path())
 	h.logs = store
 }
 

@@ -206,6 +206,16 @@ func summarizeRecallCandidate(event MessageEvent) string {
 
 // deletePlatformMessage 把撤回映射到各平台的原生动作。
 func (r *Runtime) deletePlatformMessage(ctx context.Context, event MessageEvent, messageID string) (map[string]any, error) {
+	result, err := r.requestPlatformDelete(ctx, event, messageID)
+	// 部分平台删除成功后不会再回推撤回通知。单条和批量撤回都走这里。
+	if err == nil && event.Kind == EventKindGroup {
+		event.SubType, event.MessageID = "group_recall", messageID
+		r.noteChatGPTRecall(event)
+	}
+	return result, err
+}
+
+func (r *Runtime) requestPlatformDelete(ctx context.Context, event MessageEvent, messageID string) (map[string]any, error) {
 	switch NormalizePlatformID(r.currentPlatform(event)) {
 	case PlatformOneBotV11, PlatformOneBotV11Ext:
 		return r.callOneBotAPIForEvent(ctx, event, "delete_msg", map[string]any{"message_id": oneBotIDParam(messageID)})

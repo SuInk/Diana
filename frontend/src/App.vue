@@ -652,7 +652,7 @@ function bootApp(): void {
   // 记的是机器人 ID：同一个浏览器换到一台新装的 Diana（新数据库、新 ID）还会再弹。
   void Promise.all([getConfig(), profiles]).then(([config, bot]) => {
     if (!bot || !sessionActive(generation) || initialNavigation !== navigationGeneration) return;
-    if (config.api_key_configured && bot.enabled) return;
+    if ((config.api_key_configured || config.chatgpt_plan) && bot.enabled) return;
     const instance = bot.id || "default";
     let seen = "";
     try { seen = window.localStorage.getItem(SETUP_DISMISS_KEY) ?? ""; } catch { /* 隐私模式读不到就当没看过 */ }

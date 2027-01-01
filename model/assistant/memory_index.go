@@ -37,6 +37,7 @@ const (
 
 type memoryEntityIndexCacheEntry struct {
 	text      string
+	sourceIDs []string
 	expiresAt time.Time
 }
 
@@ -48,16 +49,21 @@ type memoryEntityIndexCache struct {
 }
 
 func (c *memoryEntityIndexCache) get(key string, now time.Time) (string, bool, uint64) {
+	entry, ok, revision := c.lookup(key, now)
+	return entry.text, ok, revision
+}
+
+func (c *memoryEntityIndexCache) lookup(key string, now time.Time) (memoryEntityIndexCacheEntry, bool, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
 	if !ok || now.After(entry.expiresAt) {
-		return "", false, c.revision
+		return memoryEntityIndexCacheEntry{}, false, c.revision
 	}
-	return entry.text, true, c.revision
+	return entry, true, c.revision
 }
 
-func (c *memoryEntityIndexCache) set(key, text string, now time.Time, revision uint64) {
+func (c *memoryEntityIndexCache) set(key, text string, now time.Time, revision uint64, sourceIDs ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if revision != c.revision {
@@ -75,6 +81,7 @@ func (c *memoryEntityIndexCache) set(key, text string, now time.Time, revision u
 	}
 	c.entries[key] = memoryEntityIndexCacheEntry{
 		text:      text,
+		sourceIDs: sourceIDs,
 		expiresAt: now.Add(memoryEntityIndexTTL),
 	}
 }
@@ -96,7 +103,22 @@ func (c *memoryEntityIndexCache) invalidateChanged(items []StructuredMemoryItem)
 	}
 }
 
+// 只用来源会话内的结构化消息号。跨群、跨平台的记忆可能有相同的消息号。
+func memoryGroupSourceID(event MessageEvent, item StructuredMemoryItem) string {
+	if event.Kind != EventKindGroup || event.GroupID == "" || item.SourceSession != sessionKey(event) ||
+		(item.SourceGroupID != "" && item.SourceGroupID != event.GroupID) {
+		return ""
+	}
+	id := strings.TrimSpace(item.SourceMessageID)
+	if item.Kind == MemoryKindThread {
+		// 会话便签用 thread: 加更新它的消息号，见 memory_runtime.go。
+		id = strings.TrimPrefix(id, "thread:")
+	}
+	return id
+}
+
 type memoryIndexEntry struct {
+	sourceID  string
 	label     string
 	aliases   []string
 	summary   string
@@ -107,12 +129,17 @@ type memoryIndexEntry struct {
 // memoryEntityIndexContext 构造第 1 层轻量常驻实体索引（类似 Claude Code 的 MEMORY.md）：
 // 聚合当前可见范围内的笔记本术语/人物与高重要度实体记忆，缓存 10 分钟稳定不变以保护前缀缓存。
 func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEvent) string {
+	text, _ := r.memoryEntityIndexWithSources(ctx, event)
+	return text
+}
+
+func (r *Runtime) memoryEntityIndexWithSources(ctx context.Context, event MessageEvent) (string, []string) {
 	r.mu.RLock()
 	memStore := r.structuredMemory
 	r.mu.RUnlock()
 	notebook := r.notebookStore()
 	if memStore == nil && notebook == nil {
-		return ""
+		return "", nil
 	}
 	cfg := r.effectiveConfigForEvent(event)
 	now := time.Now()
@@ -131,9 +158,9 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	if event.Kind == EventKindPrivate {
 		cacheKey += "\x00u=" + strings.TrimSpace(event.UserID)
 	}
-	cached, ok, revision := r.memoryEntityIndex.get(cacheKey, now)
+	cached, ok, revision := r.memoryEntityIndex.lookup(cacheKey, now)
 	if ok {
-		return cached
+		return cached.text, cached.sourceIDs
 	}
 
 	loadCtx, cancel := context.WithTimeout(ctx, memoryEntityIndexFetchTimeout)
@@ -232,6 +259,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 				entries = append(entries, memoryIndexEntry{
 					label:     label,
 					summary:   content,
+					sourceID:  memoryGroupSourceID(event, item),
 					score:     item.Importance + item.Confidence*0.2,
 					updatedAt: item.UpdatedAt,
 				})
@@ -241,7 +269,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 
 	if len(entries) == 0 {
 		r.memoryEntityIndex.set(cacheKey, "", now, revision)
-		return ""
+		return "", nil
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		if entries[i].score != entries[j].score {
@@ -250,6 +278,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 		return entries[i].updatedAt.After(entries[j].updatedAt)
 	})
 
+	var sourceIDs []string
 	var builder strings.Builder
 	builder.WriteString(memoryEntityIndexPromptPrefix)
 	usedRunes := len([]rune(memoryEntityIndexPromptPrefix))
@@ -269,6 +298,9 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 			break
 		}
 		builder.WriteString(line)
+		if entry.sourceID != "" {
+			sourceIDs = append(sourceIDs, entry.sourceID)
+		}
 		usedRunes += lineRunes
 		written++
 	}
@@ -276,8 +308,8 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	if written > 0 {
 		result = strings.TrimSpace(builder.String()) + "\n</entity_index>"
 	}
-	r.memoryEntityIndex.set(cacheKey, result, now, revision)
-	return result
+	r.memoryEntityIndex.set(cacheKey, result, now, revision, sourceIDs...)
+	return result, sourceIDs
 }
 
 // entityIndexSummary 取一条资料放得下的完整句子，不从半句中间切断：2026-12-24 查生产，
@@ -304,20 +336,25 @@ func entityIndexSummary(raw string) string {
 // 用当前消息关键词扫本地 structuredMemory（含跨群 fact / summary / thread），只输出真正强命中的
 // 1~4 行极短线索；日常无命中闲聊返回空串，零 token 开销。
 func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, queryText string) string {
+	text, _ := r.memoryCueContextWithSources(ctx, event, queryText)
+	return text
+}
+
+func (r *Runtime) memoryCueContextWithSources(ctx context.Context, event MessageEvent, queryText string) (string, []string) {
 	r.mu.RLock()
 	store := r.structuredMemory
 	r.mu.RUnlock()
 	if store == nil {
-		return ""
+		return "", nil
 	}
 	queryText = strings.TrimSpace(memoryRetrievalText(event, queryText))
 	if queryText == "" {
-		return ""
+		return "", nil
 	}
 	cfg := r.effectiveConfigForEvent(event)
 	terms := memoryCueDistinctTerms(queryText, cfg.Name, cfg.GroupTriggers...)
 	if len(terms) == 0 {
-		return ""
+		return "", nil
 	}
 	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
 	loadCtx, cancel := context.WithTimeout(ctx, memoryCueFetchTimeout)
@@ -332,7 +369,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 
 	items, err := store.ListStructuredMemories(loadCtx, query)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	if query.CrossGroup || len(query.CrossPlatformProfiles) > 0 {
 		sharedQuery := query
@@ -343,7 +380,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		}
 	}
 	if len(items) == 0 {
-		return ""
+		return "", nil
 	}
 
 	analysis := analyzeStructuredMemoryQuery(queryText)
@@ -395,7 +432,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		})
 	}
 	if len(matched) == 0 {
-		return ""
+		return "", nil
 	}
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].score != matched[j].score {
@@ -423,6 +460,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		})
 		matched = mixGroupResults(local, other, 0, memoryCueMaxEntries)
 	}
+	var sourceIDs []string
 	var builder strings.Builder
 	builder.WriteString(memoryCuePromptPrefix)
 	usedRunes := len([]rune(memoryCuePromptPrefix))
@@ -473,13 +511,16 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 			break
 		}
 		builder.WriteString(line)
+		if id := memoryGroupSourceID(event, m.item); id != "" {
+			sourceIDs = append(sourceIDs, id)
+		}
 		usedRunes += lineRunes
 		written++
 	}
 	if written == 0 {
-		return ""
+		return "", nil
 	}
-	return strings.TrimSpace(builder.String()) + "\n</memory_cues>"
+	return strings.TrimSpace(builder.String()) + "\n</memory_cues>", sourceIDs
 }
 
 // memoryCueDistinctTerms 从当前消息里提取适合触发本地记忆线索的实词（过滤单字、短 ASCII 碎片、

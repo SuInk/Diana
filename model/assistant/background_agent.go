@@ -623,7 +623,7 @@ func (r *Runtime) runBackgroundHandoff(ctx context.Context, state backgroundAgen
 			defer registry.Close()
 			stripBackgroundSpawnTools(registry)
 		}
-		return r.generateReply(withLLMUsagePurpose(ctx, PurposeScheduledQuery), cfg, event, relationship, messages, registry)
+		return r.generateReply(withLLMRoutingPurpose(withLLMUsagePurpose(ctx, PurposeScheduledQuery), ""), cfg, event, relationship, messages, registry)
 	})
 }
 
@@ -848,7 +848,7 @@ func (r *Runtime) runBackgroundAgentRound(ctx context.Context, state backgroundA
 			}
 			registry.Register(newBackgroundReportTool(sink))
 		}
-		return r.generateReply(withLLMUsagePurpose(roundCtx, PurposeScheduledQuery), cfg, event, relationship, messages, registry)
+		return r.generateReply(withLLMRoutingPurpose(withLLMUsagePurpose(roundCtx, PurposeScheduledQuery), ""), cfg, event, relationship, messages, registry)
 	})
 }
 

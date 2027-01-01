@@ -53,6 +53,11 @@ func (r *Runtime) RunAdminChat(ctx context.Context, profileID string, req agent.
 	configTool.admin = true
 	registry.Register(configTool)
 	client := newRuntimeAgentLLMProvider(r, ctx)
+	// Pin both routes for this run only. Audio must never fall back to a paid provider.
+	if plan, ok := ctx.Value(adminChatPlanKey{}).(LLMProvider); ok {
+		client.providers[llm.GroupChat] = plan
+		client.providers[llm.GroupVision] = plan
+	}
 	registry.Register(newDianaRuntimeModelTool(client))
 	if plugin, settings, enabled := r.pluginWithSettingsForEvent(webSearchPluginID, event); enabled {
 		if search, ok := plugin.(*WebSearchPlugin); ok {
@@ -230,4 +235,11 @@ type adminChatSessionKey struct{}
 
 func WithAdminChatSession(ctx context.Context, sessionID string) context.Context {
 	return context.WithValue(ctx, adminChatSessionKey{}, sessionID)
+}
+
+type adminChatPlanKey struct{}
+
+// WithAdminChatPlan supplies a request-scoped provider outside the shared catalog.
+func WithAdminChatPlan(ctx context.Context, provider LLMProvider) context.Context {
+	return context.WithValue(ctx, adminChatPlanKey{}, provider)
 }

@@ -3432,7 +3432,7 @@ function onMessageRelaysSaved(config: BotProfileConfig): void {
 // —— 模型分配 ——
 // 细分用途：要写文字的旁路调用，从「意图识别」里拆出来——那一档能绑只做判断的模型，
 // 这些绑上去只会每次先失败一次再降级。回复口吻单独一档，其余都归后台生成。
-const purposeRoleKeys = ["reply_tone", "background"] as const;
+const purposeRoleKeys = ["reply_tone", "scheduled_query", "background"] as const;
 
 // 音视频插槽：不配就没有这项能力，不跟随对话——对话模型接不了这些接口。
 const mediaRoleKeys = ["tts", "stt", "video"] as const;
@@ -3483,6 +3483,12 @@ const purposeRoleRows: ModelRoleRow[] = [
     label: "回复口吻",
     sublabel: "最终表达",
     description: "把想好的回复改写成最终的聊天口吻。不指定时跟随对话，单独指定时选个快且便宜的模型就行。"
+  },
+  {
+    key: "scheduled_query",
+    label: "定时查询",
+    sublabel: "周期任务",
+    description: "周期查询到点执行时使用的模型。留空时跟随对话。一次性提醒和后台 Agent 不使用此设置。"
   },
   {
     key: "background",
@@ -3596,7 +3602,7 @@ function clearRole(role: RoleKey): void {
   delete roleForm.value[role];
 }
 
-// 细分用途只有这两档，直接和其他用途一起铺开，不再折叠。音视频插槽排在最后。
+// 细分用途直接和其他用途一起铺开，不再折叠。音视频插槽排在最后。
 const visibleModelRoleRows = [...modelRoleRows, ...purposeRoleRows, expertRoleRow, embeddingRoleRow, imageRoleRow, ...mediaRoleRows];
 
 function isPurposeRole(role: RoleKey): boolean {
@@ -4219,7 +4225,11 @@ function applyModelRouteEditor(): void {
   const route: RoleRoute = draft.follow_chat ? { model: "", follow_chat: true, weight, disabled: draft.disabled, standby: draft.standby } : { ...draft, weight };
   const current = roleForm.value[editor.role];
   const onlyFollowChat = current ? isPureFollowChat(current) : roleDefaultsToFollowChat(editor.role);
-  if (editor.adding && onlyFollowChat && !route.follow_chat) {
+  if (editor.role === "scheduled_query" && editor.adding && onlyFollowChat && !route.follow_chat) {
+    // 定时查询可以单独使用订阅。首次指定模型时，不能自动把对话的计费方式加为后备。
+    route.standby = undefined;
+    roleForm.value[editor.role] = route;
+  } else if (editor.adding && onlyFollowChat && !route.follow_chat) {
     // 表里只有「跟随对话」一行时，新加的模型排到它前面，跟随留作下一条；不想要再删掉那一行。
     route.standby = undefined;
     roleForm.value[editor.role] = { ...route, params: current?.params, routing_strategy: current?.routing_strategy, fallbacks: [{ model: "", follow_chat: true, weight: current?.weight, disabled: current?.disabled }] };
@@ -4242,7 +4252,7 @@ function modelPurposeLabel(role: RoleKey): string {
 }
 
 function modelPurposeIcon(role: RoleKey) {
-  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, expert: Waypoints, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
+  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, scheduled_query: Layers, expert: Waypoints, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
 }
 
 function modelPurposeSummary(role: RoleKey): string {
@@ -4650,7 +4660,7 @@ function channelOptionsFor(role: RoleKey): AppSelectOption[] {
   if (isPurposeRole(role)) {
     base.push({ value: UNSPECIFIED, label: "不指定，跟随对话", hint: "不单独绑定，换模型时跟着一起换" });
   }
-  if (role !== "chat" && role !== "reply_tone" && role !== "embedding" && role !== "expert" && !isMediaRole(role)) {
+  if (role !== "chat" && role !== "reply_tone" && role !== "scheduled_query" && role !== "embedding" && role !== "expert" && !isMediaRole(role)) {
     base.push({
       value: FOLLOW_CHAT,
       label: "跟随对话",

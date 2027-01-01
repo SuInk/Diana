@@ -20,9 +20,10 @@ const (
 	PurposeReply      = "reply"
 	// PurposeReplyTone 只负责把已经完整的草稿整理成最终口吻，因此可以单独绑定
 	// 一个更快、更便宜的文字模型。
-	PurposeReplyTone = "reply_tone"
-	PurposeSubagent  = "subagent"
-	PurposeSubtask   = "subtask"
+	PurposeReplyTone      = "reply_tone"
+	PurposeSubagent       = "subagent"
+	PurposeSubtask        = "subtask"
+	PurposeScheduledQuery = "scheduled_query"
 	// PurposeExpert 是按需强推理专家槽位：主对话锁在快模型守前缀缓存，遇到复杂代码、
 	// 深度逻辑或工具连错时，通过 subtask(mode=expert) 打包精炼上下文向这里的强模型求助。
 	PurposeExpert                = "expert"
@@ -80,12 +81,13 @@ const (
 // 它调用的是 runLLMProvider 还是 runLLMRouterProvider，从配置界面上完全看不出来。
 // 摊开写成表，用途才谈得上「可覆盖」：没单独绑就落到所属分组的绑定。
 var llmPurposeGroup = map[string]string{
-	PurposeMediaParse: llm.GroupVision,
-	PurposeReply:      llm.GroupChat,
-	PurposeReplyTone:  llm.GroupChat,
-	PurposeSubagent:   llm.GroupChat,
-	PurposeSubtask:    llm.GroupChat,
-	PurposeExpert:     llm.GroupChat,
+	PurposeMediaParse:     llm.GroupVision,
+	PurposeReply:          llm.GroupChat,
+	PurposeReplyTone:      llm.GroupChat,
+	PurposeSubagent:       llm.GroupChat,
+	PurposeSubtask:        llm.GroupChat,
+	PurposeScheduledQuery: llm.GroupChat,
+	PurposeExpert:         llm.GroupChat,
 	// 入群欢迎和普通回复一样带人设和群聊上下文，用对话模型说话才像同一个人。
 	PurposeWelcomeGenerator: llm.GroupChat,
 	// 主动开口也是她在说话，和普通回复用同一个模型。

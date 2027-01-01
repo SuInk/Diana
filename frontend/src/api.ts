@@ -14,12 +14,13 @@ export type Provider = "openai_responses" | "openai_chat" | "openai_compatible" 
 export interface LLMRoleBinding {
   bot_id?: string;
   bot_name?: string;
-  role: "chat" | "vision" | "media_parse" | "intent" | "image" | "reply_tone" | "background" | "expert" | "tts" | "stt" | "video";
+  role: "chat" | "vision" | "media_parse" | "intent" | "image" | "reply_tone" | "scheduled_query" | "background" | "expert" | "tts" | "stt" | "video";
   role_label: string;
   model: string;
 }
 
 export interface LLMConfig {
+  chatgpt_plan?: boolean;
   speech_params?: Partial<Record<"tts" | "stt" | "video", Record<string, string>>>;
   id?: string;
   name?: string;
@@ -1597,6 +1598,12 @@ export function pollOwnerLoginPairing(pollToken: string): Promise<OwnerLoginPair
   return requestJSON<OwnerLoginPairingStatus>("/api/auth/owner/pair/status", {
     method: "POST",
     body: JSON.stringify({ poll_token: pollToken })
+  });
+}
+
+export function configureChatGPTBots(enable: boolean, model: string, primary: boolean): Promise<void> {
+  return requestJSON<void>("/api/assistant/admin-chat/chatgpt/" + (enable ? "enable" : "disable"), {
+    method: "POST", body: JSON.stringify({ model, default: primary })
   });
 }
 

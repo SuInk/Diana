@@ -171,3 +171,10 @@ test("bot save preserves legacy search fields without enforcing obsolete routing
   assert.match(source, /<SearchRoutingPanel :model-value="form\.web_search_override"/);
   assert.match(source, /\.\.\.current,/);
 });
+
+test("bot consent updates model assignments without refreshing on login status", () => {
+  const path = "/api/assistant/admin-chat/chatgpt/";
+  assert.equal(configurationKindForMutation(path + "enable"), "llm");
+  assert.equal(configurationKindForMutation(path + "disable"), "llm");
+  assert.equal(configurationKindForMutation(path + "status"), undefined);
+});

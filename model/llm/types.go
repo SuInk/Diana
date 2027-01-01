@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -123,11 +124,20 @@ type Message struct {
 	// SourceKey 是这条历史消息来自哪条聊天消息（调用方的去重键）。只在本地编排时用，
 	// 不发给供应商。
 	SourceKey string `json:"-"`
+	// HistorySourceIDs 记录历史正文涉及的原消息、引用和合并气泡，仅供本地过滤撤回。
+	HistorySourceIDs []string `json:"-"`
+	// ContentWithoutHistory 是当前提问去掉历史引用后的文本。引用被撤回时仅保留这段。
+	ContentWithoutHistory string `json:"-"`
 	// HistoryPrefix 是历史回复对应的时间和消息号，供本地还原聊天记录。
 	HistoryPrefix string `json:"-"`
 	// HistoryReplyTo 是历史回复在回哪条消息，写成「昵称（账号）#消息号」。
 	HistoryReplyTo string `json:"-"`
 	HistoryTime    int64  `json:"-"`
+	// 群聊编排器分别标记本轮检索资料、运行时身份和真实提问。
+	// 记忆仍按 user 资料裁剪，不从正文或模型输出识别标记。
+	ChatGPTGroupNote     bool `json:"-"`
+	ChatGPTGroupIdentity bool `json:"-"`
+	ChatGPTGroupQuestion bool `json:"-"`
 	// Transient marks context to send for the current turn without carrying it into later turns.
 	Transient bool `json:"-"`
 	// CacheBreakpoint marks the last message of a stable prompt prefix.
@@ -327,7 +337,14 @@ type ImageGenerateResponse struct {
 	Usage Usage `json:"usage,omitempty"`
 }
 
+type ChatGPTSource interface {
+	BotClient(binding, model string) (LLMClient, error)
+}
+
 type ProviderConfig struct {
+	// Only a local binding ID is persisted. OAuth credentials stay outside the registry.
+	ChatGPTBinding string        `json:"chatgpt_binding,omitempty" yaml:"-"`
+	ChatGPTSource  ChatGPTSource `json:"-" yaml:"-"`
 	// SpeechParams 按 tts/stt/video 保存提供商自己的语音、视频服务参数（接口格式、音色、
 	// 自定义模板等）；存在的空对象表示使用服务默认值。JSON 键名沿用旧名。
 	SpeechParams map[string]map[string]string `json:"speech_params,omitempty"`
@@ -403,6 +420,15 @@ func NewClient(cfg ProviderConfig, opts ...ClientOption) (LLMClient, error) {
 		return nil, err
 	}
 
+	if cfg.ChatGPTBinding != "" {
+		if cfg.ChatGPTSource == nil {
+			return nil, errors.New("ChatGPT 本机授权不可用")
+		}
+		if !slices.ContainsFunc(cfg.Models, func(m ModelInfo) bool { return m.ID == cfg.Model }) {
+			return nil, errors.New("请刷新 ChatGPT 模型列表并选择可用模型")
+		}
+		return cfg.ChatGPTSource.BotClient(cfg.ChatGPTBinding, cfg.Model)
+	}
 	options := clientOptions{
 		httpClient: http.DefaultClient,
 	}
@@ -514,7 +540,11 @@ func (cfg ProviderConfig) Validate() error {
 			return fmt.Errorf("llm: api_format is only supported for provider %q", ProviderOpenAICompatible)
 		}
 	}
-	if strings.TrimSpace(cfg.APIKey) == "" {
+	if cfg.ChatGPTBinding != "" {
+		if cfg.Provider != ProviderOpenAIResponses || cfg.APIKey != "" || cfg.BaseURL != "https://api.openai.com/v1" || len(cfg.Headers) > 0 {
+			return errors.New("ChatGPT 方案仅支持官方 Responses 接口")
+		}
+	} else if strings.TrimSpace(cfg.APIKey) == "" {
 		return ErrMissingAPIKey
 	}
 	if strings.TrimSpace(cfg.Model) == "" {

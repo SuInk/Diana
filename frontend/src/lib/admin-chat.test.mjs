@@ -78,3 +78,13 @@ test('failed queued sends pause until explicit resume and retain their original 
     assert.equal(attempts,2);
   } finally { scope.stop(); }
 });
+
+test('demo never starts a live ChatGPT login or reports a connected account', async () => {
+  const call = action => adminChatDemoResponse(new URL('https://demo.invalid/api/assistant/admin-chat/chatgpt/' + action), 'POST', {});
+  const status = await call('status').json();
+  assert.equal(status.connected, false);
+  assert.equal(status.pending, false);
+  const login = call('login');
+  assert.equal(login.status, 403);
+  assert.equal((await login.json()).url, undefined);
+});

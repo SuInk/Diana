@@ -44,7 +44,7 @@ function loadFunction(name, context) {
 }
 
 const isMediaRole = role => ["tts", "stt", "video"].includes(role);
-const isPurposeRole = role => ["reply_tone", "background"].includes(role);
+const isPurposeRole = role => ["reply_tone", "scheduled_query", "background"].includes(role);
 const purposeHelpers = { isPurposeRole, UNSPECIFIED: "__unspecified__" };
 test("every role uses the edited capabilities, including text-only background models", () => {
   const context = vm.createContext({ ...purposeHelpers, isMediaRole, effectiveModelInfo, mergeModelMetadata });
@@ -389,6 +389,7 @@ test("saving writes mixed follow rows as follow_chat_route and keeps whole-role 
   let payload;
   const roleForm = { value: {
     chat: { profile_id: "p", model: "m", fallbacks: [{ model: "", follow_chat: true }] },
+    scheduled_query: { profile_id: "oauth", model: " m " },
     vision: { model: "", follow_chat: true },
     intent: { model: "", follow_chat: true, weight: 2, routing_strategy: "failover", fallbacks: [{ profile_id: "p", model: " m " }] },
     background: { profile_id: "p", model: "m", fallbacks: [{ model: "", follow_chat: true, standby: true }] }
@@ -409,6 +410,8 @@ test("saving writes mixed follow rows as follow_chat_route and keeps whole-role 
   await loadFunction("save", context)();
   const roles = JSON.parse(JSON.stringify(payload.model_roles));
   assert.equal(roles.chat.fallbacks.length, 0);
+  assert.equal(roles.chat.profile_id, "p");
+  assert.deepEqual(roles.scheduled_query, { profile_id: "oauth", model: "m" });
   assert.deepEqual(roles.vision, { model: "", follow_chat: true });
   assert.equal(roles.intent.follow_chat, undefined);
   assert.equal(roles.intent.follow_chat_route, true);

@@ -559,6 +559,7 @@ func (r *Runtime) recordTelegramProbedRecall(ctx context.Context, candidate, ori
 	if err := store.AppendMessageEvent(ctx, sessionKey(recall), withoutReplyRuntimeState(recall)); err != nil {
 		return false, fmt.Errorf("保存 Telegram 撤回探测历史失败: %w", err)
 	}
+	r.noteChatGPTRecall(recall)
 	r.pruneStickerLibrary(ctx, store, recall)
 	r.enqueueSemanticIndex(recall)
 	if r.plugins != nil {

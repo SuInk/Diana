@@ -73,6 +73,7 @@ type llmConfigPayload struct {
 	APIStyle         llm.APIStyle                 `json:"api_style,omitempty"`
 	APIFormat        llm.APIFormat                `json:"api_format,omitempty"`
 	APIKey           string                       `json:"api_key,omitempty"`
+	ChatGPTPlan      bool                         `json:"chatgpt_plan,omitempty"`
 	APIKeyConfigured bool                         `json:"api_key_configured,omitempty"`
 	APIKeyPreview    string                       `json:"api_key_preview,omitempty"`
 	BaseURL          string                       `json:"base_url,omitempty"`
@@ -315,7 +316,14 @@ func (h *LLMConfigHandler) getConfig(c *gin.Context) {
 
 // exportConfig 导出包含密钥的提供商配置集。
 func (h *LLMConfigHandler) exportConfig(c *gin.Context) {
-	c.JSON(200, payloadFromProfileSetWithSecrets(h.store.Profiles()))
+	set := h.store.Profiles()
+	var export llm.ProfileSet
+	for _, p := range set.Profiles {
+		if p.Config.ChatGPTBinding == "" {
+			export.Profiles = append(export.Profiles, p)
+		}
+	}
+	c.JSON(200, payloadFromProfileSetWithSecrets(export))
 }
 
 // saveConfig 保存当前提供商配置或新增配置档。
@@ -329,6 +337,10 @@ func (h *LLMConfigHandler) saveConfig(c *gin.Context) {
 	set := h.store.Profiles()
 	cfg := configFromPayload(payload)
 	existing := existingProfileConfig(set, payload)
+	if existing.ChatGPTBinding != "" && strings.TrimSpace(payload.ID) != "" {
+		writeError(c, 400, errors.New("请通过 ChatGPT 授权面板修改此提供商"))
+		return
+	}
 	cfg = mergeUnsubmittedLLMConfig(payload, cfg, existing)
 	// 前端留空 API Key 表示沿用已保存密钥，不表示把密钥清空。
 	if cfg.APIKey == "" && sameLLMProviderFamily(existing.Provider, cfg.Provider) {
@@ -403,6 +415,23 @@ func (h *LLMConfigHandler) reorderProfiles(c *gin.Context) {
 	c.JSON(200, h.profileSetPayload(set))
 }
 
+// An import replaces the whole set. Require explicit revocation before removing an active grant.
+func (h *LLMConfigHandler) blockPlanRemoval(c *gin.Context, set llm.ProfileSet, id string) bool {
+	store, ok := h.store.(*PersistentLLMProfileStore)
+	if !ok || store.plan == nil {
+		return false
+	}
+	for _, p := range set.Profiles {
+		if (id == "" || p.ID == id) && p.Config.ChatGPTBinding != "" {
+			if enabled, err := store.plan.BotsEnabled(); err != nil || enabled {
+				writeError(c, 400, errors.New("请先在 ChatGPT 面板停用机器人授权"))
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // deleteProfile 删除指定提供商配置档。
 func (h *LLMConfigHandler) deleteProfile(c *gin.Context) {
 	var payload llmConfigPayload
@@ -418,6 +447,9 @@ func (h *LLMConfigHandler) deleteProfile(c *gin.Context) {
 	set := h.store.Profiles()
 	if len(set.Profiles) <= 1 {
 		h.writeError(c, 400, "llm_profile_delete", fmt.Errorf("at least one llm profile must remain"), targetID, nil)
+		return
+	}
+	if h.blockPlanRemoval(c, set, targetID) {
 		return
 	}
 	next := set.Delete(targetID)
@@ -450,6 +482,10 @@ func (h *LLMConfigHandler) cloneProfile(c *gin.Context) {
 	for _, profile := range set.Profiles {
 		if profile.ID != sourceID {
 			continue
+		}
+		if profile.Config.ChatGPTBinding != "" {
+			writeError(c, 400, errors.New("ChatGPT 授权不能克隆"))
+			return
 		}
 		cloned := payloadFromConfig(profile.Config)
 		cloned.Name = profile.Name + " 副本"
@@ -514,6 +550,9 @@ func (h *LLMConfigHandler) importProfiles(c *gin.Context) {
 			UpdatedAt:   updatedAt,
 			Config:      cfg,
 		})
+	}
+	if h.blockPlanRemoval(c, h.store.Profiles(), "") {
+		return
 	}
 	if err := h.store.SaveProfiles(next); err != nil {
 		h.writeError(c, 500, "llm_profile_import", err, next.Profiles[0].ID, map[string]any{"profile_count": len(next.Profiles)})
@@ -584,6 +623,12 @@ func (h *LLMConfigHandler) test(c *gin.Context) {
 		cfg = configFromPayload(payload.llmConfigPayload)
 		existing := existingProfileConfig(h.store.Profiles(), payload.llmConfigPayload)
 		cfg = mergeUnsubmittedLLMConfig(payload.llmConfigPayload, cfg, existing)
+		if existing.ChatGPTBinding != "" && payload.ID != "" {
+			cfg = existing
+			if payload.Model != "" {
+				cfg.Model = payload.Model
+			}
+		}
 		if cfg.APIKey == "" && sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 			cfg.APIKey = existing.APIKey
 		}
@@ -671,6 +716,7 @@ func payloadFromConfig(cfg llm.ProviderConfig) llmConfigPayload {
 		Provider:         cfg.Provider,
 		APIStyle:         cfg.APIStyle,
 		APIFormat:        cfg.APIFormatWithDefault(),
+		ChatGPTPlan:      cfg.ChatGPTBinding != "",
 		APIKeyConfigured: cfg.APIKey != "",
 		APIKeyPreview:    assistant.MaskSecretPreview(cfg.APIKey),
 		BaseURL:          cfg.BaseURL,
@@ -822,20 +868,21 @@ func (h *LLMConfigHandler) attachRoleBindings(payload llmConfigPayload) llmConfi
 
 // llmRoleLabels 和机器人页「模型分配」各行用同一套说法；llmBindingRoles 是列出顺序。
 var llmRoleLabels = map[string]string{
-	"chat":        "对话",
-	"vision":      "视觉理解",
-	"media_parse": "媒体解析",
-	"intent":      "意图识别",
-	"image":       "图片生成",
-	"reply_tone":  "回复口吻",
-	"background":  "后台生成",
-	"expert":      "专家推理",
-	"tts":         "语音合成",
-	"stt":         "语音识别",
-	"video":       "视频生成",
+	"chat":            "对话",
+	"vision":          "视觉理解",
+	"media_parse":     "媒体解析",
+	"intent":          "意图识别",
+	"image":           "图片生成",
+	"reply_tone":      "回复口吻",
+	"scheduled_query": "定时查询",
+	"background":      "后台生成",
+	"expert":          "专家推理",
+	"tts":             "语音合成",
+	"stt":             "语音识别",
+	"video":           "视频生成",
 }
 
-var llmBindingRoles = []string{"chat", "vision", "media_parse", "intent", "image", "reply_tone", "background", "expert", "tts", "stt", "video"}
+var llmBindingRoles = []string{"chat", "vision", "media_parse", "intent", "image", "reply_tone", "scheduled_query", "background", "expert", "tts", "stt", "video"}
 
 // 语音插槽可以不选模型（不少语音接口没有模型这一说），只看指没指到这套配置。
 var llmModelOptionalRoles = map[string]bool{"tts": true, "stt": true}

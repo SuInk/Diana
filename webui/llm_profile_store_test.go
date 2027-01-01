@@ -255,3 +255,66 @@ func TestSavedLLMProfilesLeaveDanglingRefsAlone(t *testing.T) {
 		t.Fatalf("保存过的库里的悬空绑定被改了：%s", got)
 	}
 }
+
+func TestChatGPTProviderRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "diana.db")
+	seed := testLLMSeed("other")
+	bot := assistant.BotConfig{ID: "bot"}
+	first := restartWithSeeds(t, path, seed, bot)
+	store := first.llm
+	original := onlyLLMProfile(t, store)
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", Model: "example", Models: []llm.ModelInfo{{ID: "example"}}}
+	if err := savePlanProvider(store, cfg, false); err != nil {
+		t.Fatal(err)
+	}
+	profiles := store.Profiles().Profiles
+	if len(profiles) != 2 || profiles[0].ID != original.ID {
+		t.Fatal("changed default on opt-in")
+	}
+	id := profiles[1].ID
+	saved := onlyProfile(t, first.bot)
+	saved.ModelRoles = map[string]assistant.ModelRole{
+		"chat":                          {ProfileID: original.ID, Model: "other"},
+		assistant.PurposeScheduledQuery: {ProfileID: id, Model: "example"},
+	}
+	if err := first.bot.SaveProfileConfig(saved); err != nil {
+		t.Fatal(err)
+	}
+	if err := savePlanProvider(store, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	reopened := restartWithSeeds(t, path, seed, bot)
+	next := reopened.llm
+	roles := onlyProfile(t, reopened.bot).ModelRoles
+	if roles["chat"].ProfileID != original.ID || roles[assistant.PurposeScheduledQuery].ProfileID != id {
+		t.Fatal("lost mixed assignments after restart")
+	}
+	bindings := botRoleBindingsFor(reopened.bot.Profiles(), id, llm.GroupChat)
+	if len(bindings) != 1 || bindings[0].Role != assistant.PurposeScheduledQuery || bindings[0].RoleLabel != "定时查询" {
+		t.Fatalf("unexpected plan bindings: %+v", bindings)
+	}
+	profiles = next.Profiles().Profiles
+	if len(profiles) != 2 || profiles[0].ID != id || profiles[1].ID != original.ID {
+		t.Fatal("lost profile order or identity")
+	}
+	c := profiles[0].Config
+	if next.plan == nil || c.ChatGPTSource != next.plan || c.ChatGPTBinding != "test" || c.APIKey != "" {
+		t.Fatal("local authorization was not rebound")
+	}
+	if _, err := next.ProviderRegistry(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestChatGPTDefaultReusesEmptySeed(t *testing.T) {
+	seed := llm.ProviderConfig{Provider: llm.ProviderOpenAICompatible}.WithDefaults()
+	store := restartWithSeeds(t, filepath.Join(t.TempDir(), "diana.db"), seed, assistant.BotConfig{ID: "bot"}).llm
+	id := onlyLLMProfile(t, store).ID
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", Model: "example", Models: []llm.ModelInfo{{ID: "example"}}}
+	if err := savePlanProvider(store, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := onlyLLMProfile(t, store); got.ID != id || got.Config.ChatGPTBinding == "" {
+		t.Fatal("empty seed was not upgraded in place")
+	}
+}

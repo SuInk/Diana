@@ -312,9 +312,9 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 		if err := r.registry.OperationDisabledError(action.Tool, action.Input); err != nil {
 			return deny(err)
 		}
-		if kind := explicitUserRequestKind(child, action.Input); kind != "" && !ExtensionMutationAuthorized(currentUserRequestText(req), kind, action.Tool, action.Input) {
+		if kind := explicitUserRequestKind(child, action.Input); kind != "" && !req.extensionCodeConfirmed(ctx, kind, action.Tool, action.Input) {
 			code := extensionMutationConfirmationCode(kind, action.Tool, action.Input)
-			return deny(errors.New(extensionMutationConfirmationPrompt(kind, action.Tool, code, action.Input)))
+			return deny(errors.New(req.extensionMutationConfirmationPrompt(kind, action.Tool, code, action.Input)))
 		}
 		action.Input = minimalToolInput(action.Tool, action.Input)
 		signature := toolCallSignature(action.Tool, action.Input)

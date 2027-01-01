@@ -80,6 +80,7 @@
             <h2>管理助手</h2>
             <p :class="{ typing: adminBusy }">{{ adminBusy ? adminProgressText : "装扩展、查问题、改配置" }}</p>
           </div>
+          <ChatGPTPlan v-model="adminPlanModel" :busy="adminBusy" />
           <button v-if="adminBusy" class="qq-icon" type="button" aria-label="停止" title="停止" @click="stopAdmin"><CircleStop :size="19" aria-hidden="true" /></button>
           <button class="qq-icon" type="button" aria-label="新会话" title="新会话" :disabled="adminBusy || adminLoading" @click="newAdminSession"><SquarePen :size="18" aria-hidden="true" /></button>
         </header>
@@ -292,6 +293,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { ChevronDown, ChevronLeft, CircleAlert, CircleStop, MessagesSquare, Phone, Search, Settings2, SquarePen, UsersRound, Wrench } from "@lucide/vue";
+import ChatGPTPlan from "../components/ChatGPTPlan.vue";
 import BotAvatar from "../components/BotAvatar.vue";
 import MarkdownText from "../components/MarkdownText.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
@@ -299,7 +301,7 @@ import VoiceCallScreen from "../components/VoiceCallScreen.vue";
 import LocalRoomDialog from "../components/LocalRoomDialog.vue";
 import { getBotProfileConfig, type BotProfileConfig } from "../api";
 import { botScope } from "../lib/bot-scope";
-import { CHAT_ADMIN, chatOpenTarget, chatSelection } from "../lib/chat-target";
+import { adminPlanModel, CHAT_ADMIN, chatOpenTarget, chatSelection } from "../lib/chat-target";
 import { createAdminChatSession, getAdminChat, listAdminChatSessions, sendAdminChat, stopAdminChat, type AdminChatMessage } from "../lib/admin-chat";
 import { subscriptionPlatformLabel } from "../lib/rss-display";
 import { openCallAudio, type CallAudio } from "../lib/voice-call";
@@ -929,7 +931,8 @@ async function sendAdmin(): Promise<void> {
   const controller = new AbortController();
   sendControllers.add(controller);
   try {
-    await sendAdminChat(adminSessionID.value, text, ["", ""], controller.signal, (frame) => {
+    const target: [string, string] = adminPlanModel.value ? ["@chatgpt-plan", adminPlanModel.value] : ["", ""];
+    await sendAdminChat(adminSessionID.value, text, target, controller.signal, (frame) => {
       if (!adminSelected.value) return;
       if (frame.type === "user") {
         adminMessages.value = adminMessages.value.map((message) => (message.id === local.id ? { ...adminBubble(frame.message), pending: false } : message));

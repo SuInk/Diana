@@ -45,6 +45,9 @@ function summary(session: AdminChatSession): AdminChatSummary {
 export function adminChatDemoResponse(url: URL, method: string, body: Record<string, unknown>): Response | undefined {
   if (!url.pathname.startsWith('/api/assistant/admin-chat')) return;
   const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers:{'Content-Type':'application/json'}});
+  if (url.pathname.startsWith('/api/assistant/admin-chat/chatgpt/')) {
+    return json({connected: false, pending: false, error: '演示环境不连接真实账户，请在本机控制台登录。'}, url.pathname.endsWith('/login') ? 403 : 200);
+  }
   const profile = url.searchParams.get('profile') || '';
   if (url.pathname.endsWith('/sessions')) {
     if (method === 'GET') return json({sessions:[...sessions.values()].filter(s=>s.profile_id===profile).map(summary).sort((a,b)=>b.updated_at.localeCompare(a.updated_at))});
