@@ -58,6 +58,9 @@ func TestChatGPTGroupReplyPrefix(t *testing.T) {
 	a1 := event("102", cfg.BotAccount, cfg.Name, "周六上午九点", 2)
 	q2 := event("103", "10002", "小荷", "带什么书", 5)
 	first := call(q1, []MessageEvent{seed}, &promptContextPreload{sessionThread: "在花园读绘本"})
+	if !first[len(first)-1].ChatGPTGroupQuestion {
+		t.Fatal("no group question marker")
+	}
 	second := call(q2, []MessageEvent{seed, q1, a1}, &promptContextPreload{sessionThread: "在花园读绘本"})
 	if len(second) != len(first)+2 || len(first) < 3 {
 		t.Fatalf("message counts %d → %d", len(first), len(second))

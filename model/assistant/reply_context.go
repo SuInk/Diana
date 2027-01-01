@@ -308,6 +308,7 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 		indexBlocks = append(indexBlocks, llm.Message{
 			Role: llm.RoleUser, Content: index, Priority: llm.MessagePriorityMemory,
 			AtomicText: true, ContextGroup: transcriptStableGroup + "entity_index",
+			HistorySourceIDs: in.preload.memoryEntitySourceIDs,
 		})
 	}
 	if in.relationship.allowsAgentTools() && !gateway {
@@ -385,10 +386,11 @@ func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *r
 	if p == nil {
 		return background, contextLayerUsage{}, false
 	}
-	add := func(text string, priority llm.MessagePriority, transient bool) {
+	add := func(text string, priority llm.MessagePriority, transient bool, sourceIDs ...string) {
 		if text != "" {
 			background = append(background, llm.Message{
 				Role: llm.RoleUser, Content: text, Priority: priority, AtomicText: true, Transient: transient,
+				HistorySourceIDs: sourceIDs,
 			})
 		}
 	}
@@ -406,16 +408,21 @@ func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *r
 	}
 	add(p.notebookContext, llm.MessagePriorityMemory, false)
 	// 记忆线索和跨群核对结果只供本轮使用，不能随历史传给下一位发言者。
-	add(p.memoryCueContext, llm.MessagePriorityMemory, true)
+	add(p.memoryCueContext, llm.MessagePriorityMemory, true, p.memoryCueSourceIDs...)
 	add(p.forwardedOpinion, llm.MessagePriorityMemory, true)
 	if earlier := renderEarlierHistoryRecall(ctx, event, in.cfg, p.earlierHistory); earlier != "" {
-		add(earlier, llm.MessagePriorityMemory, false)
-		background[len(background)-1].HistorySourceIDs = historySourceIDs(p.earlierHistory...)
+		add(earlier, llm.MessagePriorityMemory, false, historySourceIDs(p.earlierHistory...)...)
 	}
 
 	window := r.promptContextWindowTokens(event, in.cfg)
 	thread, usage := replyThreadContext(p.sessionThread, window)
-	add(thread, llm.MessagePrioritySummary, true)
+	var threadSources []string
+	if p.sessionThreadMemory != nil {
+		if id := memoryGroupSourceID(event, *p.sessionThreadMemory); id != "" {
+			threadSources = []string{id}
+		}
+	}
+	add(thread, llm.MessagePrioritySummary, true, threadSources...)
 	add(r.replyLinkPolicyContext(event), llm.MessagePriorityMemory, false)
 	const summaryPrefix = "<earlier_summary>\n较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要。\n"
 	budget := contextShareBudget(window, compressedSummaryTokenShare) - llm.EstimateTextTokens(summaryPrefix)

@@ -4836,7 +4836,13 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if checkpoint != nil {
 		onExecuted = checkpoint.saveExecuted
 	}
+	var confirmationText *string
+	if transcript.appended {
+		confirmationText = chatGPTGroupConfirmationText(event)
+	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
+		ExtensionConfirmationText: confirmationText,
+
 		Hooks:            hooks,
 		LookupImageNotes: r.lookupImageNotes(ctx, event),
 		Messages:         messages,

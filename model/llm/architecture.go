@@ -65,11 +65,15 @@ type ChatMessage struct {
 	AtomicText        bool              `json:"-"`
 	CacheBreakpoint   bool              `json:"-"`
 	TrailingSystem    bool              `json:"-"`
-	Role              Role              `json:"role"`
-	Content           string            `json:"content,omitempty"`
-	Parts             []ContentPart     `json:"parts,omitempty"`
-	ToolCalls         []ToolCall        `json:"toolCalls,omitempty"`
-	ToolResult        *ToolResult       `json:"toolResult,omitempty"`
+
+	ChatGPTGroupNote     bool `json:"-"`
+	ChatGPTGroupQuestion bool `json:"-"`
+
+	Role       Role          `json:"role"`
+	Content    string        `json:"content,omitempty"`
+	Parts      []ContentPart `json:"parts,omitempty"`
+	ToolCalls  []ToolCall    `json:"toolCalls,omitempty"`
+	ToolResult *ToolResult   `json:"toolResult,omitempty"`
 }
 
 type ChatRequest struct {
@@ -396,7 +400,14 @@ func (a clientAdapter) Stream(ctx context.Context, model ModelDefinition, req Ch
 func chatMessagesToLegacy(messages []ChatMessage) []Message {
 	out := make([]Message, 0, len(messages))
 	for _, message := range messages {
-		converted := Message{ContinuationScope: message.ContinuationScope, AnthropicThinking: message.AnthropicThinking, ReasoningContent: message.ReasoningContent, ResponsesOutput: message.ResponsesOutput, Role: message.Role, Content: message.Content, Parts: message.Parts, ToolCalls: message.ToolCalls, Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText, CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem}
+		converted := Message{
+			ContinuationScope: message.ContinuationScope, AnthropicThinking: message.AnthropicThinking,
+			ReasoningContent: message.ReasoningContent, ResponsesOutput: message.ResponsesOutput,
+			Role: message.Role, Content: message.Content, Parts: message.Parts, ToolCalls: message.ToolCalls,
+			Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText,
+			CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem,
+			ChatGPTGroupNote: message.ChatGPTGroupNote, ChatGPTGroupQuestion: message.ChatGPTGroupQuestion,
+		}
 		if message.ToolResult != nil {
 			converted.ToolCallID, converted.ToolName, converted.Content = message.ToolResult.CallID, message.ToolResult.Name, message.ToolResult.Content
 		}
@@ -408,7 +419,14 @@ func chatMessagesToLegacy(messages []ChatMessage) []Message {
 func legacyMessagesToChat(messages []Message) []ChatMessage {
 	out := make([]ChatMessage, 0, len(messages))
 	for _, message := range messages {
-		converted := ChatMessage{ContinuationScope: message.ContinuationScope, AnthropicThinking: message.AnthropicThinking, ReasoningContent: message.ReasoningContent, ResponsesOutput: message.ResponsesOutput, Role: message.Role, Content: message.Content, Parts: message.Parts, ToolCalls: message.ToolCalls, Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText, CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem}
+		converted := ChatMessage{
+			ContinuationScope: message.ContinuationScope, AnthropicThinking: message.AnthropicThinking,
+			ReasoningContent: message.ReasoningContent, ResponsesOutput: message.ResponsesOutput,
+			Role: message.Role, Content: message.Content, Parts: message.Parts, ToolCalls: message.ToolCalls,
+			Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText,
+			CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem,
+			ChatGPTGroupNote: message.ChatGPTGroupNote, ChatGPTGroupQuestion: message.ChatGPTGroupQuestion,
+		}
 		if message.Role == RoleTool {
 			converted.ToolResult = &ToolResult{CallID: message.ToolCallID, Name: message.ToolName, Content: message.Content}
 		}

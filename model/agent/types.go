@@ -264,6 +264,9 @@ type Request struct {
 	Messages []llm.Message
 	TraceID  string
 	Observer RunObserver
+	// ExtensionConfirmationText 非空指针指定本人当条消息的正文，扩展变更须在其中
+	// 找到确认码。正文为空也不从模型上下文或之前的待确认操作补授权。
+	ExtensionConfirmationText *string `json:"-"`
 	// LookupImageNotes 检索时读取本轮图片最新的识图结果，不写进长期历史。
 	LookupImageNotes func(context.Context) string
 	// LoadedTools carries session discoveries, never tool instances or authority.

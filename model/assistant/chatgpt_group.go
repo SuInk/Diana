@@ -74,13 +74,22 @@ func (layout *chatGPTGroupLayout) window(lines []transcriptLine, limit int, budg
 }
 
 func (layout *chatGPTGroupLayout) assemble(head, stable, transient []llm.Message, recent []transcriptLine, lines []string, current string, background, hints []string) []llm.Message {
-	// 此处的资料只来自本轮，保持用户数据的权限。位置固定在消息序列之前，
-	// 避免每次追加问答时把上轮的日历、说话人提示或便签夹进聊天记录。
+	// 内部仍以真实提问结尾。只标记本轮的用户资料，身份提示和口吻不进备注。
+	// 发送时才从已过滤撤回、隐私替换和预算裁剪后的消息生成临时备注。
+	for i := range transient {
+		transient[i].ChatGPTGroupNote = transient[i].Role == llm.RoleUser
+	}
 	if layout.style != "" {
 		transient = append(transient, chatStyleTailMessage(layout.style))
 	}
 	human := renderReplyTurn(current, nil, background, hints)
 	_, human, _ = cutReplySection(human, replyRecentTitle)
+	if data, rest, ok := cutReplySection(human, replyBackgroundTitle); ok {
+		data.ChatGPTGroupNote = true
+		data.Transient = true
+		transient = append(transient, data)
+		human = rest
+	}
 	out := assembleReplyTranscript(head, stable, transcriptImages{}, transient, human, nil)
 	last := out[len(out)-1]
 	out = out[:len(out)-1]
@@ -99,7 +108,24 @@ func (layout *chatGPTGroupLayout) assemble(head, stable, transient []llm.Message
 	// 最新一条与下一轮中的历史行使用同一格式。只操作模板创建的标题。
 	last.Content = strings.TrimPrefix(last.Content, "# "+replyLastTitle+"\n")
 	last.TextSections = nil
+	last.ChatGPTGroupQuestion = true
 	return append(out, last)
+}
+
+// 扩展确认码只取发言者直接发送的正文。空字符串也不能回退到带引用、昵称的提示词。
+func chatGPTGroupConfirmationText(event MessageEvent) *string {
+	segments := event.Segments
+	if len(segments) == 0 {
+		segments = CQToSegments(event.RawMessage)
+	}
+	var parts []string
+	for _, segment := range segments {
+		if segment.Type == "text" && segment.Data["source_type"] == "" {
+			parts = append(parts, segment.Data["text"])
+		}
+	}
+	text := strings.Join(parts, "\n")
+	return &text
 }
 
 // 群历史默认只带月日。使用消息自身的时区、日期、星期，与

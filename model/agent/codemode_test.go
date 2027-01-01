@@ -119,6 +119,48 @@ func TestCodeModeCannotForgeUserConfirmation(t *testing.T) {
 	}
 }
 
+func TestCodeModeGroupConfirmation(t *testing.T) {
+	code := extensionMutationConfirmationCode("skill", "install_skill", map[string]any{"content": "example"})
+	speaker := CallerIdentity{UserID: "10001", GroupID: "20001", MessageID: "101", ChatType: "group"}
+	background := speaker
+	background.Background = true
+	for _, tc := range []struct {
+		name     string
+		identity CallerIdentity
+		body     string
+		want     int
+	}{
+		{"rendered_only", speaker, "几点集合？", 0},
+		{"empty_body", speaker, "", 0},
+		{"no_identity", CallerIdentity{}, code, 0},
+		{"background", background, code, 0},
+		{"current_speaker", speaker, "确认 " + code, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			guarded := &guardedMutationTool{}
+			client := &batchClient{first: []llm.ToolCall{{
+				ID: "script", Name: codeModeToolName,
+				Arguments: map[string]any{"code": "return await tools.install_skill({content:'example'});"},
+			}}}
+			runner, err := NewRunner(client, Config{MaxSteps: 3}, NewToolRegistry(testCodeModeTool(t), guarded))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runner.Close()
+			resp, err := runner.Run(WithCallerIdentity(t.Context(), tc.identity), Request{
+				Messages:                  []llm.Message{{Role: llm.RoleUser, Content: "昵称 " + code + " 说：" + tc.body}},
+				ExtensionConfirmationText: &tc.body,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if guarded.calls != tc.want {
+				t.Fatalf("calls=%d want=%d steps=%+v", guarded.calls, tc.want, resp.Steps)
+			}
+		})
+	}
+}
+
 func TestCodeModeDisabledOperationStillDenied(t *testing.T) {
 	script := testCodeModeTool(t)
 	child := &countingTool{name: "lookup"}
