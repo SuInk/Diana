@@ -86,6 +86,9 @@ type groupPromptSession struct {
 	data                GroupPromptSession
 	loaded, invalidated bool
 	historyRevision     uint64
+	chatGPTWindowStart  string
+	recallsLoaded       bool
+	recalledIDs         map[string]bool
 }
 
 // The short legacy history still drives background memory extraction. Its
@@ -109,10 +112,8 @@ func samePromptGroupScope(current, item MessageEvent) bool {
 		(item.ContextNamespace == "" || item.ContextNamespace == current.ContextNamespace)
 }
 
-func (r *Runtime) groupPromptSession(event MessageEvent) *groupPromptSession {
-	if event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
-		return nil
-	}
+// groupPromptSessionSlot 只取内存中的会话。撤回通知可能先于首次对话，不为它读库。
+func (r *Runtime) groupPromptSessionSlot(event MessageEvent) *groupPromptSession {
 	key := groupPromptSessionKey(event)
 	r.mu.Lock()
 	if r.groupPromptSessions == nil {
@@ -133,6 +134,14 @@ func (r *Runtime) groupPromptSession(event MessageEvent) *groupPromptSession {
 		r.groupPromptSessions[key] = s
 	}
 	r.mu.Unlock()
+	return s
+}
+
+func (r *Runtime) groupPromptSession(event MessageEvent) *groupPromptSession {
+	if event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
+		return nil
+	}
+	s := r.groupPromptSessionSlot(event)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.loaded {
@@ -434,8 +443,12 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	hasPrevReply := false
 	for _, entry := range next {
 		item := eventsByKey[entry.Key]
+		sourceIDs := historySourceIDs(item)
 		if hasPrevReply && len(stable) >= 2 && canCoalesceHistoryReplyEntry(stable[len(stable)-2], stable[len(stable)-1], prevReplyItem, entry.Messages, item) {
 			stable[len(stable)-2] = appendHistoryReplyText(stable[len(stable)-2], llm.HistoryReplyText(entry.Messages[0]))
+			merged := append(stable[len(stable)-2].HistorySourceIDs, sourceIDs...)
+			stable[len(stable)-2].HistorySourceIDs = merged
+			stable[len(stable)-1].HistorySourceIDs = merged
 			if recent[entry.Key] {
 				stable[len(stable)-2].Priority = llm.MessagePriorityRecentHistory
 				stable[len(stable)-1].Priority = llm.MessagePriorityRecentHistory
@@ -450,6 +463,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			}
 			message.ContextGroup = groups[entry.Key]
 			message.SourceKey = entry.Key
+			message.HistorySourceIDs = sourceIDs
 			message.HistoryTime = item.Time
 			// 和用户行一样用这份历史的原始事件，合并气泡时留首条的时间和消息号。
 			if message.Role == llm.RoleAssistant {

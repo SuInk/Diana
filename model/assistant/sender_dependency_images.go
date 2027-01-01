@@ -385,6 +385,7 @@ func (r *Runtime) senderDependencyMessages(ctx context.Context, current MessageE
 	for index, item := range items {
 		item.ContextGroup = transcriptImageGroup
 		item.SourceKey = messageHistoryDedupeKey(images[index].Source)
+		item.HistorySourceIDs = historySourceIDs(images[index].Source)
 		item.HistoryTime = images[index].Source.Time
 		out = append(out, item)
 	}

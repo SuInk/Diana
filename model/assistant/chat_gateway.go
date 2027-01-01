@@ -210,6 +210,10 @@ func chatGatewayCalendar(at time.Time) llm.Message {
 	}
 }
 
+func chatGatewayTimestamp(at time.Time) string {
+	return formatZonedTime(at, "2006-01-02 15:04:05") + " " + chineseWeekday(at.Weekday())
+}
+
 // chatGatewayCurrentMessageText 为极简聊天模式生成去工单化的当前消息行，
 // 与群聊历史行保持同一自然聊天格式，消除大段【当前需要回复的消息】表单头带来的客服味。
 func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContext semanticReferenceContext, annotation promptAnnotation) string {
@@ -233,7 +237,7 @@ func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContex
 		// 当前消息带完整日期、时区和星期，替代 Runner 每轮另插的运行时钟（见
 		// agent.Request.CallerClock）：换轮后它就是这条消息自己的时间，不会在续接前缀里
 		// 留下一条条过期的「现在」。头部规则说明这个时间就是可信的当前时间。
-		meta = append(meta, formatZonedTime(at, "2006-01-02 15:04:05")+" "+chineseWeekday(at.Weekday()))
+		meta = append(meta, chatGatewayTimestamp(at))
 	}
 	if mid := strings.TrimSpace(event.MessageID); mid != "" {
 		meta = append(meta, "#"+mid)

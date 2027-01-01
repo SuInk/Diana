@@ -124,6 +124,10 @@ type Message struct {
 	// SourceKey 是这条历史消息来自哪条聊天消息（调用方的去重键）。只在本地编排时用，
 	// 不发给供应商。
 	SourceKey string `json:"-"`
+	// HistorySourceIDs 记录历史正文涉及的原消息、引用和合并气泡，仅供本地过滤撤回。
+	HistorySourceIDs []string `json:"-"`
+	// ContentWithoutHistory 是当前提问去掉历史引用后的文本。引用被撤回时仅保留这段。
+	ContentWithoutHistory string `json:"-"`
 	// HistoryPrefix 是历史回复对应的时间和消息号，供本地还原聊天记录。
 	HistoryPrefix string `json:"-"`
 	// HistoryReplyTo 是历史回复在回哪条消息，写成「昵称（账号）#消息号」。

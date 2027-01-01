@@ -39,12 +39,17 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 		messages = append(messages, history...)
 		messages = markStablePromptPrefix(messages)
 		if lateMediaNotes != "" {
+			var sourceIDs []string
+			for _, m := range history {
+				sourceIDs = append(sourceIDs, m.HistorySourceIDs...)
+			}
 			messages = append(messages, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    lateMediaNotes,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-				Transient:  true,
+				HistorySourceIDs: sourceIDs,
+				Role:             llm.RoleUser,
+				Content:          lateMediaNotes,
+				Priority:         llm.MessagePriorityMemory,
+				AtomicText:       true,
+				Transient:        true,
 			})
 		}
 	}
@@ -67,6 +72,7 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 	}
 	sources := r.semanticReferenceContext(ctx, event)
 	if source := semanticReferenceContextMessage(sources); !runtimeLLMMessageEmpty(source) {
+		source.HistorySourceIDs = eventSemanticSourceMessageIDs(event)
 		messages = append(messages, source)
 	}
 
@@ -373,7 +379,7 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *replyContextInput, gateway bool, reference semanticReferencePromptContext) ([]llm.Message, contextLayerUsage, bool) {
 	background := pluginContextMessages(ctx, in.plugins)
 	if reference.Block != "" {
-		background = append(background, llm.Message{Role: llm.RoleUser, Content: reference.Block, Priority: llm.MessagePriorityPlugin})
+		background = append(background, llm.Message{Role: llm.RoleUser, Content: reference.Block, Priority: llm.MessagePriorityPlugin, HistorySourceIDs: eventSemanticSourceMessageIDs(event)})
 	}
 	p := in.preload
 	if p == nil {
@@ -402,7 +408,10 @@ func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *r
 	// 记忆线索和跨群核对结果只供本轮使用，不能随历史传给下一位发言者。
 	add(p.memoryCueContext, llm.MessagePriorityMemory, true)
 	add(p.forwardedOpinion, llm.MessagePriorityMemory, true)
-	add(renderEarlierHistoryRecall(ctx, event, in.cfg, p.earlierHistory), llm.MessagePriorityMemory, false)
+	if earlier := renderEarlierHistoryRecall(ctx, event, in.cfg, p.earlierHistory); earlier != "" {
+		add(earlier, llm.MessagePriorityMemory, false)
+		background[len(background)-1].HistorySourceIDs = historySourceIDs(p.earlierHistory...)
+	}
 
 	window := r.promptContextWindowTokens(event, in.cfg)
 	thread, usage := replyThreadContext(p.sessionThread, window)
@@ -491,6 +500,7 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		}
 		turnMessage.HistoryTime = candidateEvent.Time
 		turnMessage.SourceKey = messageHistoryDedupeKey(candidateEvent)
+		turnMessage.HistorySourceIDs = historySourceIDs(candidateEvent)
 		if runtimeLLMMessageEmpty(turnMessage) {
 			continue
 		}
@@ -594,6 +604,23 @@ func (r *Runtime) currentReplyMessage(ctx context.Context, in *replyContextInput
 	currentMessage.Priority = llm.MessagePriorityCurrent
 	currentMessage.HistoryTime = event.Time
 	currentMessage.SourceKey = messageHistoryDedupeKey(event)
+	if gatewayMode && event.Kind == EventKindGroup {
+		// 当前触发本身按原规则处理；它引用的旧消息则与历史一样受撤回限制。
+		ids := appendReferenceIDs(nil, event)
+		for _, item := range sourcesForMedia {
+			ids = appendReferenceIDs(ids, item)
+		}
+		if len(ids) > 0 {
+			currentMessage.HistorySourceIDs = ids
+			source := event
+			source.Quoted, source.recentTextReference = nil, nil
+			setEventSemanticSourceMessageIDs(&source, nil)
+			source.Segments = nil
+			plain := chatGatewayCurrentMessageText(source, cleanText, semanticReferenceContext{}, currentAnnotation)
+			plain = updatedReplyRequestText(plain, r.pendingReplyRequestContexts(withoutSupplementQuotes(unrenderedSupplements), event), out.chatIn)
+			currentMessage.ContentWithoutHistory = backlogReplyRequestText(plain, event, withoutSupplementQuotes(unrenderedBacklog))
+		}
+	}
 	out.event = event
 	return currentMessage, calendar, nil
 }

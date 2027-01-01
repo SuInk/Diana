@@ -1,0 +1,117 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/SuInk/diana/model/llm"
+)
+
+// 复用本轮实际选中的候选，避免按全局默认值或模型名猜计费方式。
+// 混合备援链可能转到 API Key，整条链继续用通用布局。
+func (p *runtimeAgentLLMProvider) chatGPTGroupReply(event MessageEvent, messages []llm.Message) bool {
+	if event.Kind != EventKindGroup || event.GroupID == "" || messagesContainAudio(messages) {
+		return false
+	}
+	p.runtime.mu.RLock()
+	configured := p.runtime.llmStore != nil
+	p.runtime.mu.RUnlock()
+	if !configured {
+		return false
+	}
+	provider, err := p.providerForGroup(llm.GroupChat)
+	if err != nil {
+		return false
+	}
+	switch client := unwrapLLMDecorators(provider).(type) {
+	case *profileFailoverLLMProvider:
+		return len(client.profiles) > 0 && !slices.ContainsFunc(client.profiles, func(profile llm.Profile) bool {
+			return profile.Config.ChatGPTBinding == ""
+		})
+	case *registryFailoverLLMProvider:
+		return len(client.candidates) > 0 && !slices.ContainsFunc(client.candidates, func(candidate registryFailoverCandidate) bool {
+			return candidate.profile.Config.ChatGPTBinding == ""
+		})
+	}
+	return false
+}
+
+// ChatGPT 的隐式缓存按消息结尾匹配。每次从当前可见的群记录重建相同的
+// user/assistant 序列，避免把上轮提问并回一大段 user 文本。旧请求、草稿、
+// 工具结果和个人记忆均不存入下一轮。资料变更时允许前缀失效。
+type chatGPTGroupLayout struct {
+	session   *groupPromptSession
+	profileID string
+	style     string
+}
+
+// 窗口满时分段滚动，给后续追加留出空间。只记第一条的键，不留存正文。
+// 编辑、补录或撤回以本轮的可见记录为准。首条消失时从剩余记录重新选取。
+func (layout *chatGPTGroupLayout) window(lines []transcriptLine, limit int, budget int64) []transcriptLine {
+	s := layout.session
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.invalidated {
+		return nil
+	}
+	if start := s.chatGPTWindowStart; start != "" {
+		if i := slices.IndexFunc(lines, func(line transcriptLine) bool { return line.key == start }); i >= 0 {
+			lines = lines[i:]
+		} else {
+			s.chatGPTWindowStart = ""
+		}
+	}
+	if len(lines) > 0 && (len(lines) >= limit || transcriptLinesTokens(lines) > budget) {
+		keep := max(1, limit/2)
+		lines = transcriptTail(lines[max(0, len(lines)-keep):], transcriptRestartBudget(budget))
+		s.chatGPTWindowStart = lines[0].key
+	}
+	return lines
+}
+
+func (layout *chatGPTGroupLayout) assemble(head, stable, transient []llm.Message, recent []transcriptLine, lines []string, current string, background, hints []string) []llm.Message {
+	// 此处的资料只来自本轮，保持用户数据的权限。位置固定在消息序列之前，
+	// 避免每次追加问答时把上轮的日历、说话人提示或便签夹进聊天记录。
+	if layout.style != "" {
+		transient = append(transient, chatStyleTailMessage(layout.style))
+	}
+	human := renderReplyTurn(current, nil, background, hints)
+	_, human, _ = cutReplySection(human, replyRecentTitle)
+	out := assembleReplyTranscript(head, stable, transcriptImages{}, transient, human, nil)
+	last := out[len(out)-1]
+	out = out[:len(out)-1]
+	if hint, rest, ok := cutReplySection(last, replyHintsTitle); ok {
+		out = append(out, hint)
+		last = rest
+	}
+	for i, line := range recent {
+		role := llm.RoleUser
+		if line.own != "" {
+			role = llm.RoleAssistant
+		}
+		out = append(out, llm.Message{Role: role, Content: layout.datedLine(lines[i], line.at),
+			Priority: llm.MessagePriorityRecentHistory, AtomicText: true})
+	}
+	// 最新一条与下一轮中的历史行使用同一格式。只操作模板创建的标题。
+	last.Content = strings.TrimPrefix(last.Content, "# "+replyLastTitle+"\n")
+	last.TextSections = nil
+	return append(out, last)
+}
+
+// 群历史默认只带月日。使用消息自身的时区、日期、星期，与
+// chatGatewayCurrentMessageText 保持一致，不把往日时间当作当前时间。
+func (layout *chatGPTGroupLayout) datedLine(line string, unix int64) string {
+	if unix <= 0 {
+		return line
+	}
+	at := time.Unix(unix, 0).In(profileLocation(layout.profileID))
+	rest, ok := strings.CutPrefix(line, "["+at.Format("01-02 15:04:05"))
+	if !ok {
+		return line
+	}
+	return "[" + chatGatewayTimestamp(at) + rest
+}

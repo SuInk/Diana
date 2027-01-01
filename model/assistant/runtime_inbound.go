@@ -52,6 +52,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 		return r.handleOneBotRequest(ctx, event)
 	}
 	if isRecallNotice(event) && r.isBotOwnRecall(event) {
+		r.noteChatGPTRecall(event)
 		return nil
 	}
 	// 机器人自己被禁言的通知 user_id 就是机器人，放在自发消息过滤之前处理。
@@ -93,6 +94,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 		}
 		if isRecallNotice(event) || event.SubType == telegramPinnedMessageNoticeSubType {
 			r.persistMessageEvent(event)
+			r.noteChatGPTRecall(event)
 			r.recordNoticeEvent(event)
 		}
 		if eventTriggerEventType(event) == eventTriggerEventMemberJoin && r.admitsNotice(r.effectiveConfigForEvent(event), event) {

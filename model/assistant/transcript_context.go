@@ -429,6 +429,7 @@ func (r *Runtime) rewindTranscriptTurn(undo *transcriptUndo) {
 
 // transcriptBuild 是按 chatluna 样式组织好的一轮请求。
 type transcriptBuild struct {
+	appended bool // OAuth 纯文字群聊已在消息序列前放入当轮口吻。
 	messages []llm.Message
 	// turn 是本轮的聊天记录和触发消息，回复发出后补上回复存成下一轮的上一轮。
 	turn transcriptTurn
@@ -438,6 +439,10 @@ type transcriptBuild struct {
 
 // transcriptContext 把组装好的主回复消息改成 chatluna 样式，见 transcriptTurn。
 func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfig, messages []llm.Message) transcriptBuild {
+	return r.replyTranscript(key, event, cfg, messages, nil)
+}
+
+func (r *Runtime) replyTranscript(key string, event MessageEvent, cfg BotConfig, messages []llm.Message, layout *chatGPTGroupLayout) transcriptBuild {
 	name := firstNonEmpty(strings.TrimSpace(cfg.Name), "我")
 	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
 	ownLine := func(message llm.Message, text string) string {
@@ -458,13 +463,17 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 		}
 		return prefix + speaker + ": " + stripOwnHistoryLaugh(text)
 	}
+	budget := min(transcriptBudget(cfg), r.promptContextWindowTokens(event, cfg)/4)
+	if layout != nil {
+		// 不读取上一轮 pending，撤回、重写、审核失败的内容不能从这里补回。
+		return renderTranscript(messages, ownLine, nil, transcriptRecentLimit(cfg), budget, layout)
+	}
 	var previous *transcriptTurn
 	turn, generation, ok := r.transcriptTurns.get(key)
 	// 新窗口不能沿用停聊前缓存的对话。仍保留 generation，正常执行撤销和遗忘校验。
 	if latest := turn.lastActive(); ok && !(event.Kind == EventKindGroup && latest > 0 && event.Time-latest >= groupChatPauseSeconds) {
 		previous = &turn
 	}
-	budget := min(transcriptBudget(cfg), r.promptContextWindowTokens(event, cfg)/4)
 	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg), budget)
 	build.generation = generation
 	return build
@@ -473,6 +482,10 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 // buildTranscriptContext 是 transcriptContext 不依赖运行时的部分。messages 的最后一条
 // 非临时 user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
 func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int, budget int64) transcriptBuild {
+	return renderTranscript(messages, ownLine, previous, recentLimit, budget, nil)
+}
+
+func renderTranscript(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int, budget int64, layout *chatGPTGroupLayout) transcriptBuild {
 	head := 0
 	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem && !messages[head].Transient {
 		head++
@@ -641,7 +654,10 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			background = append(fresh.updates, background...)
 		}
 	}
-	if !continued {
+	appendGroup := layout != nil && len(recentImages) == 0 && len(images) == 0 && len(turn) == 1 && current == len(messages)-1
+	if appendGroup {
+		shown = layout.window(shown, recentLimit, budget)
+	} else if !continued {
 		// 重新开始：只带最近一段，留出往后追加的余量。
 		shown = transcriptTail(shown, transcriptRestartBudget(budget))
 	}
@@ -705,6 +721,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			shownBackground = append(shownBackground, block)
 		}
 		sent[block] = true
+	}
+	if appendGroup {
+		return transcriptBuild{appended: true, messages: layout.assemble(messages[:head], stable, transient, shown, shownLines, currentText, append(shownBackground, recalled...), shownHints)}
 	}
 	placed := placeTranscriptImages(recentImages, shown, append(slices.Clone(lines), shownLines...), len(lines), images)
 	human := renderReplyTurn(currentText, placed.lines, append(shownBackground, recalled...), shownHints)

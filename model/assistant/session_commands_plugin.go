@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -253,8 +254,14 @@ func (r *Runtime) runSlashCompact(event MessageEvent) string {
 			}
 			state.mu.Lock()
 			state.invalidated = true
+			// 压缩仍保留最近的消息，不能丢掉不会入库的自撤回或删除标记。
+			// 新一轮重读归档，不沿用旧快照、工具状态或窗口起点。
+			if len(state.recalledIDs) != 0 {
+				r.groupPromptSessions[key] = &groupPromptSession{key: key, session: session, store: state.store, recalledIDs: maps.Clone(state.recalledIDs)}
+			} else {
+				delete(r.groupPromptSessions, key)
+			}
 			state.mu.Unlock()
-			delete(r.groupPromptSessions, key)
 		}
 	}
 	r.mu.Unlock()
