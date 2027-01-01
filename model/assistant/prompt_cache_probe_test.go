@@ -297,6 +297,12 @@ func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) 
 	if keys[0] == "" || keys[0] != keys[1] {
 		t.Fatalf("不同群相同审核前缀应共享 PromptCacheKey: %q vs %q", keys[0], keys[1])
 	}
+	if base.sessions[0] == "" || base.sessions[0] == base.sessions[1] || base.sessions[1] != base.sessions[2] {
+		t.Fatalf("审核会话应按群隔离，不随静态前缀变化: %q", base.sessions)
+	}
+	if base.sessions[0] == base.sessions[3] || base.sessions[3] == base.sessions[4] {
+		t.Fatalf("记忆提取会话应区分用途和群组: %q", base.sessions)
+	}
 	if keys[1] == keys[2] {
 		t.Fatalf("系统提示词覆写后应落到不同共享槽: %q", keys[2])
 	}
@@ -383,9 +389,11 @@ func TestSystemBreakpointSuppressesExpectedSingleShotDivergence(t *testing.T) {
 
 type capturingKeyProvider struct {
 	onGenerate func(req llm.GenerateRequest)
+	sessions   []string
 }
 
-func (p *capturingKeyProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+func (p *capturingKeyProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.sessions = append(p.sessions, llm.SessionRoutingKey(ctx, req))
 	if p.onGenerate != nil {
 		p.onGenerate(req)
 	}

@@ -6,6 +6,7 @@ package chatgpt
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/model/llm"
+	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 )
 
@@ -112,30 +114,36 @@ func (s *Session) Provider(owner, model string) (llm.LLMClient, error) {
 	return &provider{session: s, generation: s.generation, model: model}, nil
 }
 
-func (p *provider) access(ctx context.Context) (string, error) {
+func (p *provider) access(ctx context.Context, routingKey string) (string, string, error) {
 	s := p.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p.binding == "" && p.generation != s.generation {
-		return "", errLogin
+		return "", "", errLogin
 	}
 	profile, err := s.read()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if p.binding != "" && profile.BotBinding != p.binding {
-		return "", errBotDisabled
+		return "", "", errBotDisabled
 	}
-	return s.token(ctx, profile)
+	token, err := s.token(ctx, profile)
+	if err != nil || routingKey == "" {
+		return token, "", err
+	}
+	// Scope cache affinity to the installation and account, independent of token rotation.
+	name := profile.Host + "\x00" + profile.Subject + "\x00" + routingKey
+	return token, uuid.NewHash(sha256.New(), uuid.Nil, []byte(name), 8).String(), nil
 }
 func (p *provider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	token, err := p.access(ctx)
+	token, sessionID, err := p.access(ctx, llm.SessionRoutingKey(ctx, req))
 	if err != nil {
 		return nil, err
 	}
 	client := *p.session.http
 	client.Timeout = 5 * time.Minute
-	result, err := llm.GenerateChatGPTPlan(ctx, &client, token, p.model, req)
+	result, err := llm.GenerateChatGPTPlan(ctx, &client, token, p.model, sessionID, req)
 	if err == nil {
 		return result, nil
 	}

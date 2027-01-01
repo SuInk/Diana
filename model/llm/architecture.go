@@ -579,6 +579,22 @@ func HiddenOutput(ctx context.Context) bool {
 	return hidden
 }
 
+type sessionRoutingKey struct{}
+
+// WithSessionRoutingKey keeps conversation identity separate from a cache key
+// shared by unrelated conversations with the same static prompt.
+func WithSessionRoutingKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, sessionRoutingKey{}, key)
+}
+
+// SessionRoutingKey falls back to the normal per-conversation prompt key.
+func SessionRoutingKey(ctx context.Context, req GenerateRequest) string {
+	if key, ok := ctx.Value(sessionRoutingKey{}).(string); ok {
+		return strings.TrimSpace(key)
+	}
+	return strings.TrimSpace(req.PromptCacheKey)
+}
+
 type callPurposeKey struct{}
 
 // WithCallPurpose 为单次底层模型调用打上更具体的用途标签，

@@ -855,8 +855,11 @@ func openAIJSONPatchOptions(patch map[string]any) []option.RequestOption {
 
 // GenerateChatGPTPlan uses the public Responses endpoint with a short-lived
 // access token. Never put this client into a persistent provider registry.
-func GenerateChatGPTPlan(ctx context.Context, client *http.Client, token, model string, req GenerateRequest) (*GenerateResponse, error) {
+func GenerateChatGPTPlan(ctx context.Context, client *http.Client, token, model, sessionID string, req GenerateRequest) (*GenerateResponse, error) {
 	cfg := ProviderConfig{Provider: ProviderOpenAIResponses, Model: model, BaseURL: "https://api.openai.com/v1", APIKey: token}
+	if sessionID != "" {
+		cfg.Headers = map[string]string{"session-id": sessionID}
+	}
 	req.Model = model
 	events, err := newOpenAIResponsesClient(cfg, client).responseEvents(ctx, req, true)
 	if err != nil {

@@ -20,6 +20,9 @@ func TestPromptCacheKeySurvivesRegistryAndBothWireProtocols(t *testing.T) {
 							t.Error(err)
 						}
 						got, present := payload["prompt_cache_key"]
+						if r.Header.Get("session-id") != "" || r.Header.Get("session_id") != "" {
+							t.Error("API key request unexpectedly sent a subscription session header")
+						}
 						if (key == "" && present) || (key != "" && got != key) {
 							t.Errorf("wire cache key=%v present=%v", got, present)
 						}

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/model/llm"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 )
 
@@ -70,6 +71,67 @@ func TestRegistrationAndDeniedCallback(t *testing.T) {
 		t.Fatal("client mismatch accepted")
 	}
 }
+func TestPlanSessionAffinity(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "session"))
+	p := profile{Host: "host-a", Subject: "account-a", BotBinding: "bot", Expires: time.Now().Add(time.Hour),
+		Tokens: credentials{Access: "first", Scope: "resource.invoke chatgpt.tokens.use.direct"}}
+	client, err := s.BotClient(p.BotBinding, "example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent http.Header
+	var body map[string]any
+	s.http.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		sent = r.Header.Clone()
+		body = nil
+		if r.URL.String() != resource+"/responses" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("invalid request")
+		}
+		return reply(200, "text/event-stream", "event: response.completed\ndata: "+`{"type":"response.completed","response":{"status":"completed","model":"example","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}`+"\n\n")
+	})
+	send := func(ctx context.Context, key, text string) string {
+		t.Helper()
+		if err := s.save(p); err != nil {
+			t.Fatal(err)
+		}
+		req := llm.GenerateRequest{PromptCacheKey: key, Messages: []llm.Message{{Role: llm.RoleUser, Content: text}}}
+		if _, err := client.Generate(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		if sent.Get("Authorization") != "Bearer "+p.Tokens.Access || sent.Get("session_id") != "" {
+			t.Fatal("unexpected subscription headers")
+		}
+		if key == "" {
+			if sent.Get("session-id") != "" || body["prompt_cache_key"] != nil {
+				t.Fatal("unscoped request received an affinity key")
+			}
+			return ""
+		}
+		id := sent.Get("session-id")
+		if uuid.Validate(id) != nil || len(sent.Values("session-id")) != 1 || id == key {
+			t.Fatal("missing or invalid session-id")
+		}
+		if body["prompt_cache_key"] != key || sent.Get("X-Session-Id") != key || body["store"] != false || body["stream"] != true {
+			t.Fatal("changed the existing cache key or streaming settings")
+		}
+		return id
+	}
+	ctx := t.Context()
+	send(ctx, "", "one-off")
+	first := send(ctx, "chat-a", "hello")
+	p.Tokens.Access = "rotated"
+	if send(ctx, "chat-a", "next") != first || send(ctx, "chat-b", "hello") == first {
+		t.Fatal("session-id must follow the conversation across token rotation")
+	}
+	if send(llm.WithSessionRoutingKey(ctx, "chat-a"), "shared", "audit") == send(llm.WithSessionRoutingKey(ctx, "chat-b"), "shared", "audit") {
+		t.Fatal("shared prompts must not join different conversations")
+	}
+	p.Subject = "account-b"
+	if send(ctx, "chat-a", "hello") == first {
+		t.Fatal("session-id reused across accounts")
+	}
+}
+
 func TestPlanRefreshAndInference(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "session"))
 	p := profile{Host: "host", Owner: "first", Client: "issued", Subject: "subject", Tokens: credentials{Access: "expired", Refresh: "old", Scope: "openid"}}
