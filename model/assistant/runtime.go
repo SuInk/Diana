@@ -4742,7 +4742,10 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	if transcriptKey != "" {
 		if agentClient.chatGPTGroupReply(event, messages) {
 			messages = r.withoutChatGPTRecalls(ctx, event, messages)
-			layout = &chatGPTGroupLayout{session: r.groupPromptSessionSlot(event), profileID: event.ProfileID, style: cfg.personaChatStyle()}
+			layout = &chatGPTGroupLayout{
+				session: r.groupPromptSessionSlot(event), profileID: event.ProfileID, style: cfg.personaChatStyle(),
+				identity: relationshipPermissionContextForEvent(event, relationship, cfg),
+			}
 		}
 		transcript = r.replyTranscript(transcriptKey, event, cfg, messages, layout)
 		messages = transcript.messages

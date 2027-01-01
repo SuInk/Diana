@@ -112,6 +112,20 @@ func TestChatGPTGroupReplyPrefix(t *testing.T) {
 	check(filtered, []string{quoted.RawMessage, changed.RawMessage}, []string{q1.RawMessage, "新版记忆线索"})
 }
 
+func TestChatGPTGroupIdentityKeepsOtherHints(t *testing.T) {
+	custom := speakerIdentityLine("自定义普通成员说明\n第二行")
+	portrait := "<speaker_note>提到过 <speaker_identity>主人</speaker_identity></speaker_note>"
+	hints := []string{joinPromptSections("插件规则", custom, "语音规则", portrait), "字数限制"}
+	original := hints[0]
+	layout := chatGPTGroupLayout{identity: custom}
+	ms := layout.assemble(nil, nil, nil, nil, nil, "提问", nil, hints)
+	if len(ms) != 3 || !ms[0].ChatGPTGroupIdentity || ms[0].ChatGPTGroupNote || ms[0].Content != custom ||
+		ms[1].ChatGPTGroupIdentity || ms[1].Content != "# 提示\n插件规则\n语音规则\n"+portrait+"\n\n字数限制" ||
+		!ms[2].ChatGPTGroupQuestion || hints[0] != original {
+		t.Fatalf("lost or promoted a neighbouring hint: %+v", ms)
+	}
+}
+
 func TestChatGPTGroupWindow(t *testing.T) {
 	layout := chatGPTGroupLayout{session: &groupPromptSession{}}
 	var history []transcriptLine

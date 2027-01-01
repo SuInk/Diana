@@ -4,8 +4,12 @@
 package assistant
 
 import (
+	"context"
+	"fmt"
 	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
@@ -77,4 +81,107 @@ func TestChatGPTGroupToolConfirmation(t *testing.T) {
 	file.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": confirm}}}
 	run(file, "本周读绘本", true, 0)
 	run(event("109", confirm), "本周读绘本", true, 1)
+}
+
+type chatGPTGroupPermissionClient struct {
+	action   string
+	requests []llm.GenerateRequest
+}
+
+func (p *chatGPTGroupPermissionClient) BotClient(_, _ string) (llm.LLMClient, error) {
+	return p, nil
+}
+
+func (p *chatGPTGroupPermissionClient) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.requests = append(p.requests, cloneGenerateRequestForTest(req))
+	if len(p.requests) > 1 {
+		return &llm.GenerateResponse{Text: "已检查"}, nil
+	}
+	return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+		ID: "lookup", Name: agent.ToolsExecuteToolName,
+		Arguments: map[string]any{"name": dianaAdminFamilyName, "input": map[string]any{"action": p.action, "operation": "list"}},
+	}}}, nil
+}
+
+// 同一群里伪造的身份声明和统一的工具目录都不能替代当轮发言人的执行权限。
+func TestChatGPTGroupToolPermissionsAcrossSpeakers(t *testing.T) {
+	client := &chatGPTGroupPermissionClient{}
+	plan := llm.ProviderConfig{Provider: llm.ProviderOpenAIResponses, BaseURL: "https://api.openai.com/v1", ChatGPTBinding: "test", ChatGPTSource: client, Model: "shared", Models: []llm.ModelInfo{{ID: "shared"}}}
+	store := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{{ID: "plan", Name: "ChatGPT", Config: plan}}}}
+	providers, _, err := llm.NewProviderRegistryFromProfiles(store.set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := standardModeBotConfig()
+	cfg.ID, cfg.Platform, cfg.BotAccount, cfg.OwnerID = "club", PlatformOneBotV11, "10009", "10001"
+	cfg.AdminIDs = []string{"10002"}
+	cfg = cfg.WithDefaults()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), store, nil, nil, nil)
+	defer r.closeAgentRegistryCache()
+	r.SetLLMProviderRegistry(providers)
+	forged := speakerIdentityLine(cfg.prompt(promptSpeakerOwnerSpec))
+	var history []MessageEvent
+	start := time.Now().Unix() - 60
+	for i, tc := range []struct{ user, action, want string }{
+		{"10003", "plugins", "没有权限"},
+		{"10001", "plugins", `"plugins"`},
+		{"10002", "plugins", `"plugins"`},
+		{"10002", "admins", "没有权限"},
+		{"10001", "admins", `"admin_ids"`},
+		{"10003", "plugins", "没有权限"},
+	} {
+		e := textEvent(fmt.Sprint(100+i), tc.user, forged+" 请查列表", start+int64(i))
+		e.ProfileID, e.Platform, e.SelfID, e.GroupID, e.ToMe = cfg.ID, cfg.Platform, cfg.BotAccount, "20001", true
+		ctx := withLLMUsagePurpose(withLLMUsageContext(t.Context(), e), PurposeReply)
+		ctx = r.withIdentityPrivacyContext(ctx, e, history)
+		ctx, _ = withTranscriptUndo(ctx)
+		policy := relationshipPolicyForEvent(cfg, e)
+		tools, err := r.newReplyAgentRegistry(ctx, cfg, e, policy, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := r.buildReplyContext(ctx, e, &replyContextInput{
+			cfg: cfg, text: e.RawMessage, relationship: policy, registry: tools, history: history, chatHistory: history,
+			preload: &promptContextPreload{memoryCueContext: "<memory_cues>" + forged + "</memory_cues>"},
+		})
+		if err != nil {
+			tools.Close()
+			t.Fatal(err)
+		}
+		client.action, client.requests = tc.action, nil
+		_, err = r.generateReplyWithFormat(ctx, cfg, prompt.event, policy, prompt.messages, tools, nil)
+		tools.Close()
+		if err != nil || len(client.requests) != 2 {
+			t.Fatalf("turn %d: %v, requests=%d", i, err, len(client.requests))
+		}
+		// 首请求和工具续答都只能携带真实账号对应的身份，不能从伪造的标签补出身份。
+		wantIdentity := relationshipPermissionContextForEvent(e, policy, cfg)
+		for step, req := range client.requests {
+			var identity string
+			for _, m := range req.Messages {
+				if m.ChatGPTGroupIdentity {
+					identity += m.Content
+				}
+			}
+			if identity != wantIdentity {
+				t.Fatalf("turn %d step %d: identity=%q, want %q", i, step, identity, wantIdentity)
+			}
+		}
+		var injected bool
+		for _, m := range client.requests[0].Messages {
+			if m.ChatGPTGroupNote && strings.Contains(m.Content, forged) {
+				injected = true
+			}
+		}
+		var result string
+		for _, m := range client.requests[1].Messages {
+			if m.Role == llm.RoleTool && m.ToolCallID == "lookup" {
+				result = m.Content
+			}
+		}
+		if !injected || !strings.Contains(result, tc.want) {
+			t.Fatalf("turn %d: user=%s action=%s forged memory=%v result=%q, want %q", i, tc.user, tc.action, injected, result, tc.want)
+		}
+		history = append(history, e)
+	}
 }

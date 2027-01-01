@@ -47,6 +47,7 @@ type chatGPTGroupLayout struct {
 	session   *groupPromptSession
 	profileID string
 	style     string
+	identity  string
 }
 
 // 窗口满时分段滚动，给后续追加留出空间。只记第一条的键，不留存正文。
@@ -74,13 +75,34 @@ func (layout *chatGPTGroupLayout) window(lines []transcriptLine, limit int, budg
 }
 
 func (layout *chatGPTGroupLayout) assemble(head, stable, transient []llm.Message, recent []transcriptLine, lines []string, current string, background, hints []string) []llm.Message {
-	// 内部仍以真实提问结尾。只标记本轮的用户资料，身份提示和口吻不进备注。
+	// 内部仍以真实提问结尾。身份与检索资料分开标记，口吻保持原位。
 	// 发送时才从已过滤撤回、隐私替换和预算裁剪后的消息生成临时备注。
 	for i := range transient {
 		transient[i].ChatGPTGroupNote = transient[i].Role == llm.RoleUser
 	}
 	if layout.style != "" {
 		transient = append(transient, chatStyleTailMessage(layout.style))
+	}
+	// 身份只取本轮关系策略生成的原文。只从运行时系统提示移除这一段，
+	// 不从昵称、历史、记忆或提问中解析标签，也不把其余提示当成身份。
+	if layout.identity != "" {
+		for i, hint := range hints {
+			before, after, ok := strings.Cut(hint, layout.identity)
+			if !ok {
+				continue
+			}
+			hints = slices.Clone(hints)
+			if rest := joinPromptSections(before, after); rest != "" {
+				hints[i] = rest
+			} else {
+				hints = slices.Delete(hints, i, i+1)
+			}
+			transient = append(transient, llm.Message{
+				Role: llm.RoleUser, Content: layout.identity, Priority: llm.MessagePriorityCurrent,
+				AtomicText: true, Transient: true, ChatGPTGroupIdentity: true,
+			})
+			break
+		}
 	}
 	human := renderReplyTurn(current, nil, background, hints)
 	_, human, _ = cutReplySection(human, replyRecentTitle)

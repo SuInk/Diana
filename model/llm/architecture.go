@@ -67,6 +67,7 @@ type ChatMessage struct {
 	TrailingSystem    bool              `json:"-"`
 
 	ChatGPTGroupNote     bool `json:"-"`
+	ChatGPTGroupIdentity bool `json:"-"`
 	ChatGPTGroupQuestion bool `json:"-"`
 
 	Role       Role          `json:"role"`
@@ -407,6 +408,7 @@ func chatMessagesToLegacy(messages []ChatMessage) []Message {
 			Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText,
 			CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem,
 			ChatGPTGroupNote: message.ChatGPTGroupNote, ChatGPTGroupQuestion: message.ChatGPTGroupQuestion,
+			ChatGPTGroupIdentity: message.ChatGPTGroupIdentity,
 		}
 		if message.ToolResult != nil {
 			converted.ToolCallID, converted.ToolName, converted.Content = message.ToolResult.CallID, message.ToolResult.Name, message.ToolResult.Content
@@ -426,6 +428,7 @@ func legacyMessagesToChat(messages []Message) []ChatMessage {
 			Priority: message.Priority, ContextGroup: message.ContextGroup, AtomicText: message.AtomicText,
 			CacheBreakpoint: message.CacheBreakpoint, TrailingSystem: message.TrailingSystem,
 			ChatGPTGroupNote: message.ChatGPTGroupNote, ChatGPTGroupQuestion: message.ChatGPTGroupQuestion,
+			ChatGPTGroupIdentity: message.ChatGPTGroupIdentity,
 		}
 		if message.Role == RoleTool {
 			converted.ToolResult = &ToolResult{CallID: message.ToolCallID, Name: message.ToolName, Content: message.Content}

@@ -133,9 +133,10 @@ type Message struct {
 	// HistoryReplyTo 是历史回复在回哪条消息，写成「昵称（账号）#消息号」。
 	HistoryReplyTo string `json:"-"`
 	HistoryTime    int64  `json:"-"`
-	// ChatGPTGroupNote 和 ChatGPTGroupQuestion 只由群聊编排器设置。
+	// 群聊编排器分别标记本轮检索资料、运行时身份和真实提问。
 	// 记忆仍按 user 资料裁剪，不从正文或模型输出识别标记。
 	ChatGPTGroupNote     bool `json:"-"`
+	ChatGPTGroupIdentity bool `json:"-"`
 	ChatGPTGroupQuestion bool `json:"-"`
 	// Transient marks context to send for the current turn without carrying it into later turns.
 	Transient bool `json:"-"`
