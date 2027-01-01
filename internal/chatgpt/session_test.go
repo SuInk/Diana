@@ -138,7 +138,7 @@ func TestPlanRefreshAndInference(t *testing.T) {
 	if err := s.save(p); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.token(t.Context(), p); !errors.Is(err, errScope) {
+	if _, err := s.token(t.Context(), &p, ""); !errors.Is(err, errScope) {
 		t.Fatal("identity alone allowed inference")
 	}
 	p.Tokens.Scope += " resource.invoke chatgpt.tokens.use.direct"

@@ -96,7 +96,8 @@ func (c *openAICompatibleClient) responseEvents(ctx context.Context, req Generat
 		// 还没收到：这时去掉自定义工具重开一次，并记住这个端点不支持，下次直接按函数发。
 		// 流已经开始吐内容就不能再重来，照常报错。
 		next := stream.Next()
-		if !next && requestHasFreeformTools(req) && customToolsRejected(stream.Err()) {
+		// OAuth 重送由方案提供商按 HTTP 拒绝原因决定，不能根据错误文本重放已受理的请求。
+		if !chatGPTPlan && !next && requestHasFreeformTools(req) && customToolsRejected(stream.Err()) {
 			stream.Close()
 			stripped, _ := stripFreeformTools(req)
 			reopened, err := open(stripped)

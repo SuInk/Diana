@@ -107,6 +107,9 @@ func (s *Session) exchange(ctx context.Context, p *profile, form url.Values, non
 		return errLimit
 	}
 	if resp.StatusCode == 400 || resp.StatusCode == 401 {
+		if form.Get("grant_type") == "refresh_token" {
+			return s.refreshFailure(p, resp.Body)
+		}
 		return errLogin
 	}
 	var t credentials
@@ -144,26 +147,61 @@ func permitted(t credentials) bool {
 	return slices.Contains(scopes, "chatgpt.tokens.use.direct") && slices.Contains(scopes, "resource.invoke")
 }
 
-// Caller holds mu across renewal so concurrent requests use the rotated token.
-func (s *Session) token(ctx context.Context, p profile) (string, error) {
+// Caller holds mu and has read the current profile. If another request has
+// already replaced the rejected token, reuse its replacement.
+func (s *Session) token(ctx context.Context, p *profile, rejected string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if p.Tokens.Access == "" {
 		return "", errLogin
 	}
 	if !permitted(p.Tokens) {
 		return "", errScope
 	}
-	if time.Until(p.Expires) < time.Minute {
+	if rejected != "" && p.Tokens.Access != rejected {
+		if !p.Expires.After(time.Now()) {
+			return "", errAccessExpired
+		}
+		return p.Tokens.Access, nil
+	}
+	if rejected != "" || time.Until(p.Expires) < time.Minute {
 		if p.Tokens.Refresh == "" {
 			return "", errLogin
 		}
-		if err := s.exchange(ctx, &p, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {p.Tokens.Refresh}}, ""); err != nil {
+		if err := s.exchange(ctx, p, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {p.Tokens.Refresh}}, ""); err != nil {
 			return "", err
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if p.Tokens.Access == rejected {
+			return "", errAccessExpired
 		}
 		if !permitted(p.Tokens) {
 			return "", errScope
 		}
 	}
 	return p.Tokens.Access, nil
+}
+
+// Keep the installation and issued client registration for sign-in.
+func (s *Session) clearGrant(p *profile) error {
+	p.BotBinding = ""
+	p.Owner = ""
+	p.Tokens = credentials{}
+	p.Expires = time.Time{}
+	if p.Host == "" {
+		return nil
+	}
+	if err := s.save(*p); err != nil {
+		return err
+	}
+	s.generation++
+	s.models = nil
+	s.owner = ""
+	s.lastError = nil
+	return nil
 }
 
 func (s *Session) Logout(ctx context.Context) error {
@@ -175,20 +213,9 @@ func (s *Session) Logout(ctx context.Context) error {
 		return err
 	}
 	refresh := p.Tokens.Refresh
-	p.BotBinding = ""
-	p.Owner = ""
-	p.Tokens = credentials{}
-	p.Expires = time.Time{}
-	if p.Host == "" {
-		return nil
-	}
-	if err = s.save(p); err != nil {
+	if err := s.clearGrant(&p); err != nil {
 		return err
 	}
-	s.generation++
-	s.models = nil
-	s.owner = ""
-	s.lastError = nil
 	if refresh == "" {
 		return nil
 	}

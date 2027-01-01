@@ -16,6 +16,7 @@ import (
 	"github.com/SuInk/diana/model/llm"
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
+	"github.com/openai/openai-go/v3/packages/ssestream"
 )
 
 type Model struct {
@@ -53,19 +54,23 @@ func (s *Session) Status(ctx context.Context, owner string, reload bool) (Status
 	if !st.Connected {
 		return st, nil
 	}
-	token, err := s.token(ctx, p)
+	token, err := s.token(ctx, &p, "")
+	if err == nil && (reload || s.models == nil) {
+		s.models, err = s.list(ctx, token)
+		if errors.Is(err, errAccessExpired) {
+			if token, err = s.token(ctx, &p, token); err == nil {
+				s.models, err = s.list(ctx, token)
+			}
+		}
+		if errors.Is(err, errRevoked) {
+			err = s.endGrant(&p)
+		}
+	}
 	if err != nil {
+		st.Connected = p.Tokens.Access != ""
+		st.BotEnabled = p.BotBinding != ""
 		st.Error = err.Error()
 		return st, nil
-	}
-	if reload || s.models == nil {
-		s.models = nil
-		models, err := s.list(ctx, token)
-		if err != nil {
-			st.Error = err.Error()
-			return st, nil
-		}
-		s.models = models
 	}
 	s.owner = owner
 	st.Models = s.models
@@ -80,7 +85,7 @@ func (s *Session) list(ctx context.Context, token string) ([]Model, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 {
-		return nil, errLogin
+		return nil, unauthorized(resp)
 	}
 	if resp.StatusCode == 429 {
 		return nil, errLimit
@@ -114,54 +119,97 @@ func (s *Session) Provider(owner, model string) (llm.LLMClient, error) {
 	return &provider{session: s, generation: s.generation, model: model}, nil
 }
 
-func (p *provider) access(ctx context.Context, routingKey string) (string, string, error) {
+type planAccess struct {
+	token, sessionID, subject string
+	generation                uint64
+}
+
+func (p *provider) access(ctx context.Context, routingKey string, rejected *planAccess) (planAccess, error) {
 	s := p.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if p.binding == "" && p.generation != s.generation {
-		return "", "", errLogin
+		return planAccess{}, errLogin
 	}
 	profile, err := s.read()
 	if err != nil {
-		return "", "", err
+		return planAccess{}, err
 	}
 	if p.binding != "" && profile.BotBinding != p.binding {
-		return "", "", errBotDisabled
+		return planAccess{}, errBotDisabled
 	}
-	token, err := s.token(ctx, profile)
+	var previous string
+	if rejected != nil {
+		if rejected.generation != s.generation || rejected.subject != profile.Subject {
+			return planAccess{}, errLogin
+		}
+		previous = rejected.token
+	}
+	token, err := s.token(ctx, &profile, previous)
+	access := planAccess{token: token, subject: profile.Subject, generation: s.generation}
 	if err != nil || routingKey == "" {
-		return token, "", err
+		return access, err
 	}
 	// Scope cache affinity to the installation and account, independent of token rotation.
 	name := profile.Host + "\x00" + profile.Subject + "\x00" + routingKey
-	return token, uuid.NewHash(sha256.New(), uuid.Nil, []byte(name), 8).String(), nil
+	access.sessionID = uuid.NewHash(sha256.New(), uuid.Nil, []byte(name), 8).String()
+	return access, nil
 }
+
 func (p *provider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	token, sessionID, err := p.access(ctx, llm.SessionRoutingKey(ctx, req))
-	if err != nil {
-		return nil, err
-	}
 	client := *p.session.http
 	client.Timeout = 5 * time.Minute
-	result, err := llm.GenerateChatGPTPlan(ctx, &client, token, p.model, sessionID, req)
-	if err == nil {
-		return result, nil
+	key := llm.SessionRoutingKey(ctx, req)
+	var rejected *planAccess
+	for {
+		access, err := p.access(ctx, key, rejected)
+		if err != nil {
+			return nil, err
+		}
+		result, err := llm.GenerateChatGPTPlan(ctx, &client, access.token, p.model, access.sessionID, req)
+		if err == nil {
+			return result, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		err = inferenceError(err)
+		if errors.Is(err, errRevoked) {
+			return nil, p.session.revokeIfCurrent(access)
+		}
+		if rejected != nil || result != nil || !errors.Is(err, errAccessExpired) {
+			return nil, err
+		}
+		rejected = &access
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+}
+
+func inferenceError(err error) error {
+	// HTTP 200 with an SSE error has already started. Never replay it.
+	var streamErr *ssestream.StreamError
+	if errors.As(err, &streamErr) {
+		var event struct {
+			Error struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(streamErr.Event.Data, &event) == nil && event.Error.Code == "subscription_sharing_usage_limit_exceeded" {
+			return errLimit
+		}
+		return errors.New("ChatGPT 响应中断，请检查模型和方案权限")
 	}
 	var api *openai.Error
 	if errors.As(err, &api) {
 		switch api.StatusCode {
 		case 401:
-			return nil, errLogin
+			return unauthorized(api.Response)
 		case 403:
-			return nil, errScope
+			return errScope
 		case 429:
-			return nil, errLimit
+			return errLimit
 		}
 	}
-	return nil, errors.New("ChatGPT 请求未完成，请检查模型和方案权限")
+	return errors.New("ChatGPT 请求未完成，请检查模型和方案权限")
 }
 
 var errBotDisabled = errors.New("请在提供商页面授权机器人使用 ChatGPT 方案")
@@ -182,12 +230,7 @@ func (s *Session) ConfigureBots(ctx context.Context, owner, model string, enable
 		p.BotBinding = ""
 		return llm.ProviderConfig{}, s.save(p)
 	}
-	if _, err = s.token(ctx, p); err != nil {
-		return llm.ProviderConfig{}, err
-	}
-	// Renewal may have rotated credentials on disk.
-	p, err = s.read()
-	if err != nil {
+	if _, err = s.token(ctx, &p, ""); err != nil {
 		return llm.ProviderConfig{}, err
 	}
 	if s.owner != owner || !slices.ContainsFunc(s.models, func(m Model) bool { return m.Slug == model }) {
